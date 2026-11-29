@@ -318,11 +318,12 @@ class UpscaleFeatures(unittest.TestCase):
     def test_manual_interpolation_of_textured_source_never_calls_model(self):
         aid=self.asset['id']
         tile={'index':2,'core':[0,0,512,384],'box':[0,0,512,384],'mode':'interpolate'}
-        response=self.post(f'/api/assets/{aid}/upscale',{'factor':4,'tile_layouts':[{'level':1,'tiles':[tile]}]})
-        self.assertEqual(response.status_code,200,response.text)
-        job=self.run_fixture(jid=response.json()['ids'][0])
-        self.assertEqual(job['status'],'succeeded',job['error'])
-        self.assertEqual(job['upscale_plan']['calls'],{'images':0,'reviews':0})
+        for tiles in ([tile],[{**tile,'index':0,'mode':'model'},{**tile,'patch':True}]):
+            response=self.post(f'/api/assets/{aid}/upscale',{'factor':4,'tile_layouts':[{'level':1,'tiles':tiles}]})
+            self.assertEqual(response.status_code,200,response.text)
+            job=self.run_fixture(jid=response.json()['ids'][0])
+            self.assertEqual(job['status'],'succeeded',job['error'])
+            self.assertEqual(job['upscale_plan']['calls'],{'images':0,'reviews':0})
 
     def test_resize_split_then_merge_only_replaces_edited_returns(self):
         import upscale_api

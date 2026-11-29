@@ -1,5 +1,6 @@
-/* Use the loopback library_browser_fixture.py --mobile. For the native path, supply
-   a QA WebView DevTools forward and the serial of its isolated Android emulator. */
+/* Use the loopback library_browser_fixture.py --mobile. The QA-only APK and its isolated
+   copy of studio-native-download.js must both pin the same fixture origin. Supply a WebView
+   DevTools forward and the serial of the isolated emulator. The release origin stays pinned. */
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
 const fs = require('node:fs/promises');
@@ -90,14 +91,14 @@ async function android(){
     if(info.exceptionDetails)throw Error(info.exceptionDetails.text);
     return info.result.value;
   }
-  async function waitFor(expression){
-    const deadline=Date.now()+12000;
+  async function waitFor(expression,timeout=12000){
+    const deadline=Date.now()+timeout;
     while(Date.now()<deadline){
       const value=await evaluate(expression).catch(()=>null);
       if(value)return value;
       await pause(150);
     }
-    throw Error('Timed out waiting for '+expression+'; '+await evaluate('document.body.innerText.slice(-300)'));
+    throw Error('Timed out waiting for '+expression+'; '+await evaluate('document.body.innerText.slice(-300)').catch(()=>'(renderer unavailable)'));
   }
   async function activate(selector){
     await waitFor('(()=>{const e=document.querySelector('+JSON.stringify(selector)+');if(!e||e.disabled)return false;e.click();return true;})()');
@@ -109,15 +110,23 @@ async function android(){
     await send('Page.navigate',{url:base});
     await waitFor('!!document.querySelector("#prompt") && !document.querySelector("#tabbar").hidden && StudioNativeDownloads.isApp()');
     console.log('QA WebView opened the composer');
-    for(const selector of gallery)await activate(selector);
-    await activate('#viewer [data-act=v-more]');await activate('[data-act=im-dl]');
-    await waitFor('document.querySelector(".download-label")?.textContent.includes("已保存到下载文件夹")');
+    const panelOnly=process.env.STUDIO_QA_DOWNLOAD_PANEL==='1';
+    if(panelOnly){
+      const asset=await evaluate('fetch("/api/assets/'+aid+'/info").then(r=>r.json()).then(r=>r.asset)');
+      assert.equal(asset.id,aid);
+      await evaluate('StudioDownloads.open('+JSON.stringify(asset)+'); true');
+      console.log('Opened native download panel');
+    }else{
+      for(const selector of gallery)await activate(selector);
+      await activate('#viewer [data-act=v-dl]');
+    }
+    await waitFor('document.querySelector(".download-label")?.textContent.includes("已保存到下载文件夹")',40000);
     const saved=await evaluate('document.querySelector(".download-detail").textContent.split(" / ").pop()');
-    assert.match(saved,/^mobile-download-qa(?: \(\d+\))?\.png$/);
+    assert.match(saved,/^ImageStudio-[a-f0-9]{8}-mobile-download-qa\.png$/);
     const deviceHash=execFileSync(process.env.STUDIO_QA_ADB,['-s',serial,'shell','sha256sum',"'"+'/sdcard/Download/ImageStudio/'+saved+"'"],{encoding:'utf8',windowsHide:true}).split(/\s/)[0];
     const source=await expected();
     assert.equal(deviceHash,source.sha256);
-    console.log(JSON.stringify({engine:'Android WebView',userAgent:await evaluate('navigator.userAgent'),download:source,filename:saved,deviceHash}));
+    console.log(JSON.stringify({engine:'Android WebView',entry:panelOnly?'download panel':'gallery',userAgent:await evaluate('navigator.userAgent'),download:source,filename:saved,deviceHash}));
   } finally {socket.close();}
 }
 const timeout=setTimeout(()=>{console.error('Mobile cache regression timed out');process.exit(1);},120000);

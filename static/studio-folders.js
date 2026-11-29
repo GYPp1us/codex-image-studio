@@ -2,6 +2,7 @@
 globalThis.StudioFolders=(function folders(){
   const pages=new Map(),nodes=new Map(),originNames=new Map(),anchors=new Map(),expanded=new Set(['']),pendingFrame=new WeakMap();
   const root={id:'',name:'作品'},key=()=>S.coll||'',flow=k=>k.startsWith('~');
+  const recentGrids=new Map(),gridPaint=new WeakMap();
   let observer,revision=0,backFrame=false,serverRevision=null,dirty=false;
   function page(k){
     if(!pages.has(k))pages.set(k,{folders:[],assets:[],tasks:{},errors:{},loaded:{},total:{},rev:0});
@@ -86,6 +87,26 @@ globalThis.StudioFolders=(function folders(){
     const p=page(parent);
     return p.folders.map(id=>{const f=node(id);return `<div class="dir-branch"><div class="dir-tree-row">${button('expand',expanded.has(id)?'收起':'展开',expanded.has(id)?'chevd':'chevr',id,`aria-expanded="${expanded.has(id)}"`)}<button class="dir-tree-name" data-dir="open" data-id="${esc(id)}" ${id===selected?'aria-current="page"':''}>${icon(f.template_id?'book':'folder',16)}${esc(f.name)}</button></div>${expanded.has(id)?treeHTML(id,depth+1,selected):''}</div>`;}).join('')+(p.folders.length<p.total.folders?button('tree-more','更多文件夹','chevd',parent):'');
   }
+  // Reuse only the two most recently visited, bounded grids. Their decoded
+  // thumbnails and event targets survive a trip into a folder and back.
+  function restoreGrids(box,k){
+    const previous=recentGrids.get(k),current=[];
+    for(const id of ['colls','recent','grid']){
+      let grid=box.querySelector('#'+id);
+      if(!grid)continue;
+      const saved=previous?.find(el=>el.id===id);
+      if(saved&&!saved.isConnected&&saved.childElementCount<=120){grid.replaceWith(saved);grid=saved;}
+      current.push(grid);
+    }
+    recentGrids.delete(k);recentGrids.set(k,current);
+    while(recentGrids.size>2)recentGrids.delete(recentGrids.keys().next().value);
+  }
+  function paintGrid(box,id,token,ids,markup){
+    const grid=box.querySelector('#'+id);
+    if(!grid||gridPaint.get(grid)===token)return;
+    syncList(grid,ids,value=>value,markup);gridPaint.set(grid,token);
+    if(ids.length>120)recentGrids.delete(key());
+  }
   function draw(){
     const box=$('#page .dir-workspace');if(!box||!active()||pendingFrame.has(box))return;
     const schedule=()=>requestAnimationFrame(()=>{
@@ -97,9 +118,9 @@ globalThis.StudioFolders=(function folders(){
       if(box.dataset.paint===token)return;
       box.dataset.paint=token;
       setHTML($('#dir-path',box),crumbs(k));
-      if(!flow(k))syncList($('#colls',box),p.folders,id=>id,card);
-      if(!k)syncList($('#recent',box),recent.assets.slice(0,10),id=>id,id=>tileHTML(img(id),'dir-recent'));
-      syncList($('#grid',box),p.assets,id=>id,id=>tileHTML(img(id),'directory'));
+      if(!flow(k))paintGrid(box,'colls',token,p.folders,card);
+      if(!k)paintGrid(box,'recent',token,recent.assets.slice(0,10),id=>tileHTML(img(id),'dir-recent'));
+      paintGrid(box,'grid',token,p.assets,id=>tileHTML(img(id),'directory'));
       for(const el of $$('[data-more-slot]',box))setHTML(el,moreButton(k,el.dataset.moreSlot));
       setHTML($('#dir-empty',box),k&&!flow(k)&&p.loaded.assets&&p.loaded.folders&&!p.folders.length&&!p.assets.length?button('add','添加已有作品','imgplus',k):'');
       if(globalThis.matchMedia?.('(min-width: 860px)').matches)setHTML($('.dir-side',box),treeHTML());
@@ -118,7 +139,7 @@ globalThis.StudioFolders=(function folders(){
   function mount(){
     if(!active())return;
     const box=$('#page .dir-workspace');if(!box)return;
-    if(!box.dataset.mounted){box.dataset.mounted='1';box.dataset.restore='1';required(key()).catch(()=>{});if(key()&&globalThis.matchMedia?.('(min-width: 860px)').matches)load('','folders').then(()=>{revision++;draw();}).catch(()=>{});}
+    if(!box.dataset.mounted){restoreGrids(box,key());box.dataset.mounted='1';box.dataset.restore='1';required(key()).catch(()=>{});if(key()&&globalThis.matchMedia?.('(min-width: 860px)').matches)load('','folders').then(()=>{revision++;draw();}).catch(()=>{});}
     draw();
   }
   function saveAnchor(){
@@ -210,5 +231,5 @@ globalThis.StudioFolders=(function folders(){
     rememberOrigins(items){for(const item of items)originNames.set(item.id,item.title);},
     observeRevision(value){if(value==null)return;const old=serverRevision;serverRevision=value;if(old!=null&&old!==value){if(StudioSelection.active())dirty=true;else invalidate().catch(()=>{});}},
     changed(){revision++;if(dirty&&!StudioSelection.active()){dirty=false;invalidate().catch(()=>{});}draw();},items:kind=>kind==='dir-recent'?page('~all').assets.slice(0,10):page(key()).assets,
-    reset(){observer?.disconnect();pages.clear();nodes.clear();originNames.clear();anchors.clear();expanded.clear();expanded.add('');serverRevision=null;dirty=false;revision++;}};
+    reset(){observer?.disconnect();recentGrids.clear();pages.clear();nodes.clear();originNames.clear();anchors.clear();expanded.clear();expanded.add('');serverRevision=null;dirty=false;revision++;}};
 })();

@@ -46,10 +46,10 @@ def main():
             c.execute("INSERT INTO sessions VALUES (?,?,0,?)",(hashlib.sha256(b'fixture-local-session').hexdigest(),'fixture-csrf',studio.now()+86400))
             for t in ("A","B"):
                 c.execute("INSERT INTO templates(id,title,text,created,updated) VALUES (?,?,?,1000,1000)",(t,t,"配方 "+t))
-            c.executemany("INSERT INTO folders(id,name,created) VALUES (?,?,?)",((f"g{i}",f"目录 {i}",i) for i in range(197)))
+            c.executemany("INSERT INTO folders(id,name,created) VALUES (?,?,?)",((f"g{i}",f"目录 {i}",i) for i in range(0 if args.mobile else 197)))
             c.execute("""INSERT INTO jobs(id,batch_id,status,collection_id,template_id,prompt,refs,options,created)
                 VALUES ('source','batch','succeeded','tpl-A','A','月色','[]',?,0)""",(json.dumps({"stitch":0,"ratio":"1:1","template_title":"A"}),))
-            for i in range(5000):
+            for i in range(6 if args.mobile else 5000):
                 folder='tpl-A' if i<150 else 'g'+str(i%197)
                 c.execute("""INSERT INTO assets(id,kind,path,name,width,height,bytes,created,job_id,folder_id,origin_template_id)
                     VALUES (?,'generated',?,?,112,140,?,?,?, ?,?)""",

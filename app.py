@@ -1130,11 +1130,8 @@ def stage_from_event(event):
 
 def job_uses_subscription(body, generation):
     if body.source_asset_id and body.stitch and body.tile_layouts:
-        levels={layout.get('level') for layout in body.tile_layouts if type(layout.get('level')) is int
-                and isinstance(layout.get('tiles'),list) and layout['tiles']
-                and all(isinstance(t,dict) and t.get('mode')=='interpolate' for t in layout['tiles'])}
-        if levels==set(range(1,{4:1,16:2,64:3}[body.stitch]+1)):
-            return False
+        from tile_layout import entirely_local
+        if entirely_local(body.tile_layouts,body.stitch):return False
     needs_text = body.polish or body.stitch or body.after_upscale
     return generation['image_backend']['source'] == 'subscription' or (needs_text and not generation.get('text_api'))
 

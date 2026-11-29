@@ -132,3 +132,17 @@ class ProfileRoutesTests(unittest.TestCase):
                 self.assertEqual(len(result['provider_profiles']),1)
                 self.assertEqual(result['provider_profiles'][0]['name'],'已修改')
                 self.assertEqual(result['image_backend']['source'],'subscription')
+                text_path='/api/settings/providers/text'
+                language={'name':'润色','model':'text-one','protocol':'chat','auth':'bearer',
+                          'base_url':'https://text.example/v1','api_key':'qa-only-key','enabled':True}
+                one=api('POST',text_path,language)
+                two=api('POST',text_path,{**language,'name':'视觉验收','model':'text-two','vision_model':'vision-two'})
+                api('POST',text_path+'/'+two['id']+'/select')
+                api('POST',f"{path}/{first['id']}/select")
+                polished=api('POST','/api/jobs',{'prompt':'加入红色背景','polish':True})
+                history_url='/api/jobs/'+polished['ids'][0]
+                frozen=api('GET',history_url)['options']['generation']['text_api']
+                self.assertEqual((frozen['profile_id'],frozen['model'],frozen['vision_model']),(two['id'],'text-two','vision-two'))
+                api('POST',text_path+'/'+one['id']+'/select')
+                api('DELETE',text_path+'/'+two['id'])
+                self.assertEqual(api('GET',history_url)['options']['generation']['text_api'],frozen)

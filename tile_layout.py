@@ -43,6 +43,24 @@ def declared_tiles(plan):
     """Restore the editable geometry including cores superseded by patches."""
     return [*plan['tiles'],*plan.get('covered_tiles',())]
 
+
+def entirely_local(layouts, factor):
+    """Whether the submitted geometry declares a local-only execution for every stage."""
+    if not layouts or factor not in (4,16,64):return False
+    expected=set(range(1,{4:1,16:2,64:3}[factor]+1))
+    levels=set()
+    try:
+        for stage in layouts:
+            tiles=stage['tiles']
+            if not isinstance(tiles,list) or not tiles:return False
+            covered=covered_base_indices(tiles)
+            if any(t.get('mode')!='interpolate' and t['index'] not in covered for t in tiles):return False
+            levels.add(stage['level'])
+    except (KeyError,ValueError,TypeError,AttributeError):
+        # Actual schema and geometry errors are reported at submission validation.
+        return False
+    return levels==expected
+
 def validate_partition(rectangles, width, height):
     """Prove exact coverage without allocating memory proportional to the image."""
     events, edges = [], set()
