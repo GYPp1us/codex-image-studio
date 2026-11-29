@@ -43,6 +43,8 @@ class TextProvider(ImageProvider):
     auth: str = 'bearer'
     vision_model: str = ''
     enabled: bool = True
+    profile_id: str = ''
+    name: str = ''
 
     @property
     def destination(self):
@@ -50,10 +52,14 @@ class TextProvider(ImageProvider):
 
     def frozen(self):
         return {'destination': self.destination, 'model': self.model,
-                'vision_model': self.vision_model, 'protocol': self.protocol}
+                'vision_model': self.vision_model, 'protocol': self.protocol,
+                **({'profile_id':self.profile_id,'name':self.name} if self.profile_id else {})}
 
 
-def configured(studio):
+def configured(studio, ident=None, *, destination=None):
+    if hasattr(studio, 'provider_profiles'):
+        from provider_profiles import profile
+        return profile(studio, 'text', ident, destination=destination)
     value = studio.setting(SETTING, None)
     return TextProvider(**value) if value else None
 
@@ -86,7 +92,7 @@ def parse(body, current=None):
 
 
 def for_job(studio, frozen):
-    provider = configured(studio)
+    provider = configured(studio, frozen.get('profile_id'), destination=frozen.get('destination'))
     if not provider or provider.destination != frozen.get('destination'):
         raise BackendError('text_profile_changed')
     # Existing tasks keep their submitted models even after the default model changes.
@@ -213,12 +219,20 @@ def error_text(error):
     return ERRORS.get(error.code, '语言模型 API 调用失败：' + error.code)
 
 
+async def probe(provider):
+    started = time.monotonic()
+    try:
+        await complete(provider, 'Return a short plain-text answer.', 'Reply with OK.', test=True)
+        return {'status': 'ok', 'message': '语言模型已返回文本', 'elapsed_ms': round((time.monotonic() - started) * 1000)}
+    except BackendError as error:
+        return {'status': 'failed', 'message': error_text(error)}
+
+
 def register(app, studio):
     def response(provider):
         return JSONResponse(public_settings(provider), headers={'Cache-Control': 'no-store'})
 
-    async def read_profile(request):
-        body = await read_config(request)
+    def read_profile(body):
         try:
             return parse(body, configured(studio))
         except ValueError as error:
@@ -226,22 +240,32 @@ def register(app, studio):
 
     @app.put('/api/settings/text-api')
     async def save(request: Request, session=Depends(studio.require_user)):
-        provider = await read_profile(request)
-        studio.set_setting(SETTING, asdict(provider))
+        provider = read_profile(await read_config(request))
+        if hasattr(studio, 'provider_profiles'):
+            from provider_profiles import save
+            old = configured(studio)
+            save(studio, 'text', old.profile_id if old else None, old.name if old else '语言模型 API', provider)
+        else:
+            studio.set_setting(SETTING, asdict(provider))
         return response(provider)
 
     @app.post('/api/settings/text-api/test')
     async def test_connection(request: Request, session=Depends(studio.require_user)):
-        provider = await read_profile(request)
-        started = time.monotonic()
-        try:
-            await complete(provider, 'Return a short plain-text answer.', 'Reply with OK.', test=True)
-            result = {'status': 'ok', 'message': '语言模型已返回文本', 'elapsed_ms': round((time.monotonic() - started) * 1000)}
-        except BackendError as error:
-            result = {'status': 'failed', 'message': error_text(error)}
+        body=await read_config(request)
+        if 'name' in body:
+            from provider_profiles import test_profile
+            result=await test_profile(studio,'text',body)
+        else:
+            result=await probe(read_profile(body))
         return JSONResponse(result, headers={'Cache-Control': 'no-store'})
 
     @app.delete('/api/settings/text-api')
     def disconnect(session=Depends(studio.require_user)):
-        studio.set_setting(SETTING, None)
+        if hasattr(studio, 'provider_profiles'):
+            from provider_profiles import remove
+            old = configured(studio)
+            if old:
+                remove(studio, 'text', old.profile_id)
+        else:
+            studio.set_setting(SETTING, None)
         return response(None)

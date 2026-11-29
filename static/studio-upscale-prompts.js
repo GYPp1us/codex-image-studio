@@ -21,7 +21,9 @@ const StudioUpscalePrompts=(()=>{
     holder=holder||[...document.querySelectorAll('.prompt-composition[data-prompt-scope]')].find(el=>el.dataset.promptScope===scope);
     const layer=holder?.closest('.sheet-layer'),source=holder?.dataset.promptSource||(scope==='upscale'?S.upc.src:null);
     const factor=Number(String(scope==='upscale'?S.upc.factor:scope==='composer'?S.composer.stitch:layer?.dataset.f||'4').replace('×',''));
-    return {source:source||null,factor,upscale_requirements:requirements(scope),upscale_policy:{...policy(scope)}};
+    const edits=source?StudioTilePlans.layouts(source,factor+'×'):[];
+    return {source:source||null,factor,upscale_requirements:requirements(scope),upscale_policy:{...policy(scope)},
+      ...(edits.length?{tile_layouts:edits}:{})};
   }
   function entry(scope,{source=null}={}){
     const value=policy(scope);

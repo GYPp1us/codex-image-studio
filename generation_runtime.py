@@ -19,6 +19,7 @@ from pydantic import BaseModel, Field
 from image_backend import Backend, BackendError, ImageRequest
 import image_provider
 import text_provider
+import provider_profiles
 
 EVENT_HEARTBEAT_SECONDS = 15
 EVENT_POLL_SECONDS = .5
@@ -34,6 +35,7 @@ Original brief:
 
 class ImageSettings(BaseModel):
     source: Literal['subscription', 'api'] = 'subscription'
+    profile_id: str | None = Field(default=None, pattern=r'^(?:legacy-image|[a-f0-9]{32})$')
     transport: Literal['images', 'responses', 'cli'] = 'images'
     fallback: bool = True
     image_model: Literal['gpt-image-2', 'gpt-image-2.5-sunburst', 'gpt-image-2.5-flare', 'gpt-image-2.6-sunburst', 'gpt-image-2.6-flare'] = 'gpt-image-2.5-sunburst'
@@ -80,7 +82,7 @@ def initialize(connection):
 
 
 def generation_settings(studio):
-    return {'image_backend': ImageSettings(**studio.setting('image_backend', {})).model_dump(),
+    return {'image_backend': ImageSettings(**studio.setting('image_backend', {})).model_dump(exclude_none=True),
             'image_prompt': studio.setting('image_prompt', DEFAULT_IMAGE_PROMPT),
             'polish_text_prompt': studio.setting('polish_text_prompt', DEFAULT_POLISH_PROMPT),
             'default_image_prompt': DEFAULT_IMAGE_PROMPT, 'default_polish_text_prompt': DEFAULT_POLISH_PROMPT}
@@ -90,6 +92,7 @@ def settings_payload(studio):
     return generation_settings(studio) | {
         'image_api': image_provider.public_settings(image_provider.configured(studio)),
         'text_api': text_provider.public_settings(text_provider.configured(studio)),
+        'provider_profiles': provider_profiles.catalog(studio),
     }
 
 
@@ -98,20 +101,29 @@ def snapshot(studio, overrides=None, reroll_from=None):
     result = {'schema': 1, **{key: values[key] for key in ('image_backend', 'image_prompt', 'polish_text_prompt')}}
     if overrides is not None:
         result['image_backend'].update(overrides.model_dump(exclude_unset=True))
+    if result['image_backend']['source']=='subscription' or not result['image_backend'].get('profile_id'):
+        result['image_backend'].pop('profile_id',None)
     text = text_provider.configured(studio)
     if text and text.enabled:
         result['text_api'] = text.frozen()
     if result['image_backend']['source'] == 'api':
-        provider = image_provider.configured(studio)
-        if not provider:
-            raise HTTPException(409, '请先在设置中配置第三方图片 API')
-        profile = {'destination': provider.destination, 'model': provider.model}
+        ident = result['image_backend'].get('profile_id')
+        previous = {}
         if reroll_from:
             original = studio.query('SELECT options FROM jobs WHERE id=?', (reroll_from,), True)
             previous = json.loads(original['options']).get('generation', {}).get('api', {}) if original else {}
+            if not previous.get('model') or (ident and previous.get('profile_id') not in (None,ident)):
+                raise HTTPException(409, '原作的渠道档位不匹配，请从创作页重新生成')
+        provider = image_provider.configured(studio, ident or previous.get('profile_id'), destination=previous.get('destination'))
+        if not provider:
+            raise HTTPException(409, '请先在设置中配置第三方图片 API')
+        profile = provider.frozen() if isinstance(provider, image_provider.Channel) else {'destination': provider.destination, 'model': provider.model}
+        if profile.get('profile_id'):
+            result['image_backend']['profile_id'] = profile['profile_id']
+        if reroll_from:
             if previous.get('destination') != provider.destination or not previous.get('model'):
                 raise HTTPException(409, '原作的第三方 API 地址已更改。可在创作页选择当前来源后重新生成')
-            profile['model'] = previous['model']
+            profile = previous if previous.get('profile_id') else {**profile, 'model':previous['model']}
         result['api'] = profile
     return result
 
@@ -300,11 +312,20 @@ async def generate(studio, jid, directory, scope, instruction, references, model
                 active(studio, jid)
                 provider = None
                 if external:
-                    provider = image_provider.configured(studio)
+                    snapshot_profile = frozen.get('api', {})
+                    provider = image_provider.configured(studio, snapshot_profile.get('profile_id'), destination=snapshot_profile.get('destination'))
                     if not provider or not image_model or provider.destination != frozen.get('api', {}).get('destination'):
                         raise BackendError('api_profile_changed')
+                    if snapshot_profile.get('profile_id'):
+                        if provider.auth != snapshot_profile.get('auth', 'bearer'):
+                            raise BackendError('api_profile_changed')
+                        provider = image_provider.Channel(**{key:snapshot_profile[key] for key in
+                            ('base_url','model','preset','protocol','auth','capabilities','parameters','routes','profile_id','name')},
+                            api_key=provider.api_key)
                 if recorder := getattr(studio, 'record_cli_call', None): recorder(True)
                 request = ImageRequest(prompt=instruction, image_model=image_model, size=size, quality=quality,
+                    aspect_ratio=options.get('ratio','auto') if not expected_size else 'auto',
+                    resolution=options.get('size','auto') if not expected_size else 'auto',
                     background='transparent' if options.get('transparent') else 'auto', reference_paths=tuple(references),
                     transport=transport, response_model=model, effort='low', partial_images=partial_images)
                 backend = Backend(studio.CODEX_HOME, provider=provider) if external else Backend(studio.CODEX_HOME)

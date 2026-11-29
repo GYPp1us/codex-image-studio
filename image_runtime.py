@@ -69,12 +69,30 @@ def file_sha(path):
     return digest.hexdigest()
 
 
-def pyramid(source,folder):
-    folder=Path(folder);folder.mkdir(parents=True,exist_ok=True)
-    image=rgb(open_image(source,'sequential'))
-    image.dzsave(str(folder/'image'),tile_size=512,overlap=0,suffix='.webp[Q=85]',depth='onepixel',skip_blanks=-1)
-    return {'width':image.width,'height':image.height,'tile_size':512,
-            'max_level':math.ceil(math.log2(max(image.width,image.height)))}
+def preview_tile(source, divisor, col, row, cancelled=None):
+    """Render one visible tile without building every zoom level of an asset."""
+    image = rgb(open_image(source, access='sequential'))
+    span = 512 * divisor
+    left, top = col * span, row * span
+    width, height = min(span, image.width - left), min(span, image.height - top)
+    region = image.crop(left, top, width, height)
+    if divisor > 1:
+        region = region.resize(math.ceil(width / divisor) / width,
+                               vscale=math.ceil(height / divisor) / height)
+    if cancelled is not None:
+        if cancelled.is_set():
+            raise InterruptedError('图块请求已取消')
+        region.set_progress(True)
+        def check_cancel(image, _progress):
+            if cancelled.is_set():
+                image.set_kill(True)
+        region.signal_connect('eval', check_cancel)
+    try:
+        return region.webpsave_buffer(Q=85, strip=True)
+    except pyvips.Error:
+        if cancelled is not None and cancelled.is_set():
+            raise InterruptedError('图块请求已取消') from None
+        raise
 
 
 def raw_to_png(raw,destination,width,height,alpha_source=None):

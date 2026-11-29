@@ -12,10 +12,11 @@ import sqlite3
 import time
 from collections import Counter
 from pathlib import Path
+from threading import Event
 from typing import Literal
 
-from fastapi import Depends, HTTPException
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi import Depends, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel,Field,StrictInt
 
 import image_runtime as imaging
@@ -95,7 +96,8 @@ def storage_report(studio, task_clearable):
 
 class RepairTiles(BaseModel):
     level: int = Field(ge=1,le=3)
-    tiles: list[StrictInt] = Field(min_length=1,max_length=100000)
+    tiles: list[StrictInt] = Field(default_factory=list,max_length=100000)
+    layout: dict | None = None
     upscale_injection: str = Field(default='',max_length=12000)
     repair_request: str | None = Field(default=None,max_length=12000)
     repair_template_source: Literal['task','current'] = 'task'
@@ -112,6 +114,7 @@ class TaskInjection(BaseModel):
 
 
 class PromptPreview(BaseModel):
+    tile_layouts: list[dict] | None = Field(default=None,max_length=3)
     factor: Literal[4,16,64] = 4
     level: int = Field(default=1,ge=1,le=3)
     tile: int = Field(default=0,ge=0)
@@ -166,6 +169,8 @@ def plan_payload(studio,jid,job=None):
         source=studio.query('SELECT width,height FROM assets WHERE id=?',(options.get('source_asset_id'),),True)
         if not source:return None
         manifest=progressive_plan(source['width'],source['height'],options['stitch'],policy=Policy(max_attempts=job['max_attempts']))
+        from tile_layout import apply_layouts
+        apply_layouts(manifest,options.get('tile_layouts'))
     public=public_plan(manifest)
     for stage in public['stages']:
         index=stage['index'];ready=False
@@ -214,8 +219,100 @@ def recovery_payload(studio, jid, job=None):
             'retry_reason':reason, 'accept_review_reason':None if rejected else (reason or accept_reason)}
 
 
+def queue_layout_repair(studio,jid,job,manifest,folder,plan,body):
+    """Commit a new geometry revision. The previous workspace remains readable across failures."""
+    from tile_layout import compile_tiles, editable_tile, layout_revision, declared_tiles, covered_base_indices
+    from upscale_workflow import refresh_totals, local_checkpoint_valid
+    from task_progress import restart_detail
+
+    stage=next(s for s in manifest['stages'] if s['index']==body.level)
+    from upscale_diagnostics import fingerprint
+    if body.layout.get('level')!=body.level or body.layout.get('revision')!=fingerprint(folder):
+        raise HTTPException(409,'图块方案已更新，请重新打开诊断画布')
+    try:
+        tiles=compile_tiles(stage,body.layout.get('tiles'),declared_tiles(plan))
+    except ValueError as error:
+        raise HTTPException(400,str(error)) from error
+    original={t['index']:t for t in declared_tiles(plan)}
+    ids={tile['index'] for tile in tiles}
+    forced=set(body.tiles)
+    if not forced<=ids:raise HTTPException(400,'重绘范围含已移除的图块')
+    for tile in tiles:
+        i=tile['index']
+        if tile!=original.get(i) or not (folder/f'redraw/{i}.png').is_file():forced.add(i)
+    covered=covered_base_indices(tiles)
+    forced.difference_update(covered)
+    if not forced and layout_revision(declared_tiles(plan))==layout_revision(tiles):
+        raise HTTPException(400,'尚未编辑切法或选择重绘块')
+    options=json.loads(job['options'])
+    # The geometry revision can be committed before writing or invalidating any tile checkpoint.
+    # If the process stops between the sqlite commit and manifest replacement, load_manifest
+    # replays this intent before the worker inspects the stage.
+    previous=copy.deepcopy(manifest)
+    repair_id=studio.uid()
+    source='current' if body.use_current_prompt else body.repair_template_source
+    templates=options.get('upscale_prompts',{}).get('templates',{}) if source=='task' else upscale_prompts.load_templates(studio)
+    scope={'id':repair_id,'level':body.level,'tiles':sorted(forced),
+           'request':(body.repair_request if body.repair_request is not None else body.upscale_injection).strip(),
+           'source':source,'template':templates.get('repair',upscale_prompts.DEFAULTS['repair']),
+           'append_system':body.append_system,'created':time.time(),'previous_revision':body.layout['revision'],
+           'revision':layout_revision(tiles)}
+    options.pop('review_approval',None)
+    options.pop('repair_selection',None)
+    options.setdefault('repair_scopes',[]).append(scope)
+    layout={'level':body.level,'tiles':[editable_tile(t) for t in tiles]}
+    options['repair_layouts']=[x for x in options.get('repair_layouts',[]) if x['level']!=body.level]+[layout]
+    options['recovery_request_id']=repair_id
+    active_tiles=[t for t in tiles if t['index'] not in covered]
+    edit_images=sum(t['index'] in forced and t.get('mode')!='interpolate' for t in active_tiles)
+    review_needed=int(any(t.get('mode')!='interpolate' and (t['index'] in forced or not local_checkpoint_valid(folder,t['index']))
+                          for t in active_tiles))
+    for current in manifest['stages']:
+        if current['index']<body.level:continue
+        if current.get('folder'):
+            current['donor_folder']=current['folder']
+            if current['index']>body.level:
+                # Preserve the downstream geometry, including adaptive splits, when its input changes.
+                path=stage_folder(studio,jid,current['index'])/'plan.json'
+                if path.is_file():current['tiles']=declared_tiles(json.loads(path.read_text(encoding='utf-8')))
+                current.pop('force_tiles',None)
+        current['status']='pending'
+        for key in ('actual_size','return_stats'):current.pop(key,None)
+        if current['index']==body.level:
+            current.update(tiles=tiles,custom_layout=True,tile_count=len(tiles),layout_epoch=repair_id,
+                           force_tiles=sorted(forced))
+            previous_images=current.get('calls',{}).get('images',0)
+            current['retired_image_calls']=max(0,previous_images+edit_images-sum(t.get('mode')!='interpolate' for t in active_tiles))
+            reviews=current.get('calls',{}).get('reviews',0)+review_needed
+            current['budget']={'images':previous_images+edit_images,'reviews':reviews,'calls':previous_images+edit_images+reviews,
+                               'max_calls':previous_images+edit_images*job['max_attempts']+reviews}
+            current['review_budget']=reviews
+    manifest.update(status='queued',recovery_request_id=repair_id)
+    for key in ('error','actual_size'):manifest.pop(key,None)
+    refresh_totals(manifest)
+    root=root_for(studio,jid);journal=root/'recovery-journal.json'
+    detail=restart_detail(job,{'level':body.level,'tiles':sorted(forced)})
+    studio.STORAGE.require(0,'保存切图修复方案')
+    save_json(journal,{'id':repair_id,'previous':previous,'next':manifest})
+    try:
+        with studio.db() as connection:
+            changed=connection.execute("""UPDATE jobs SET status='queued',history_deleted=0,options=?,attempt=0,error='',
+                started=NULL,finished=NULL,stage='',stage_source='',stage_updated=0,progress_detail=?
+                WHERE id=? AND status=?""",(json.dumps(options),json.dumps(detail),jid,job['status'])).rowcount
+            if changed!=1:raise HTTPException(409,'任务状态已变化，请刷新')
+            save_json(root/'progressive.json',manifest)
+    except BaseException:
+        load_manifest(studio,jid)
+        raise
+    journal.unlink(missing_ok=True)
+    studio.STORAGE.invalidate();studio.WAKE.set()
+    return {'ok':True,'tiles':sorted(forced),'retained_tiles':sorted(ids-forced-covered),'covered_tiles':sorted(covered),'expected_images':edit_images,
+            'expected_reviews':review_needed, 'revision':scope['revision']}
+
+
 def register(app,studio):
-    pyramids={};pyramid_lock=asyncio.Semaphore(1)
+    tile_slots=asyncio.Semaphore(2)
+    tile_readers=Counter()
     auth=Depends(studio.require_user)
 
     def stopped(jid):
@@ -227,20 +324,27 @@ def register(app,studio):
         if task and not task.done():raise HTTPException(409,'正在回收任务进程，请稍后重试')
         return job
 
-    def diagnostic(jid,level):
+    def diagnostic(jid,level,editable=False):
         from upscale_diagnostics import render
+        from tile_layout import editable_tile, declared_tiles
         with studio.STORAGE.lock:
             stopped(jid);folder=stage_folder(studio,jid,level)
             if not (folder/'plan.json').is_file():raise HTTPException(409,'本级尚无切图检查点')
             studio.STORAGE.require(12*1024*1024,'渲染失败诊断图')
             result=render(folder);studio.STORAGE.invalidate()
-            return result
+            if not editable:return result
+            plan=json.loads((folder/'plan.json').read_text(encoding='utf-8'))
+            return result|{'layout':{'level':level,'revision':result['version'],
+                    'tile_output_limit':plan.get('tile_output_limit',Policy().tile_output_limit),
+                    'tiles':[editable_tile(t) for t in declared_tiles(plan)]}}
 
     @app.get('/api/upscale/jobs/{jid}/diagnostics')
     async def failure_diagnostic(jid:str,level:int=1,session=auth):
         from stitch_workflow import ENGINE_LOCK
-        async with ENGINE_LOCK:result=await asyncio.to_thread(diagnostic,jid,level)
-        return result|{'images':{name:f'/api/upscale/jobs/{jid}/diagnostics/{level}/{result["version"]}/{name}' for name in ('source','raw','affine','top','center-raw','center-affine')}}
+        async with ENGINE_LOCK:result=await asyncio.to_thread(diagnostic,jid,level,True)
+        images={name:f'/api/upscale/jobs/{jid}/diagnostics/{level}/{result["version"]}/{name}' for name in ('source','raw','affine','top','center-raw','center-affine')}
+        if result.get('has_result'):images['result']=f'/api/upscale/jobs/{jid}/diagnostics/{level}/{result["version"]}/result'
+        return result|{'images':images}
 
     @app.get('/api/upscale/jobs/{jid}/diagnostics/{level}/{version}/{artifact}')
     def diagnostic_image(jid:str,level:int,version:str,artifact:str,session=auth):
@@ -344,10 +448,14 @@ def register(app,studio):
         from upscale_workflow import sync_stage,refresh_totals
         with studio.STORAGE.lock:
             job=stopped(jid)
-            if job['status'] not in ('failed','cancelled'):raise HTTPException(409,'只有失败或已取消的任务可以选块重绘')
+            if job['status'] not in ('failed','cancelled') and not (body.layout and job['status']=='succeeded'):
+                raise HTTPException(409,'请先等待本任务停止后再重绘')
             folder=stage_folder(studio,jid,body.level);manifest=load_manifest(studio,jid)
             if manifest.get('cache_cleared'):raise HTTPException(409,'缓存已清理，请重新开始任务')
             plan=json.loads((folder/'plan.json').read_text(encoding='utf-8'));indices=sorted(set(body.tiles))
+            if body.layout is not None:
+                return queue_layout_repair(studio,jid,job,manifest,folder,plan,body)
+            if not indices:raise HTTPException(400,'请选择要重绘的图块')
             if not set(indices).issubset({t['index'] for t in plan['tiles']}):raise HTTPException(400,'所选块已变化，请重新打开诊断窗口')
             studio.STORAGE.require(0,'提交选块重绘');repair_id=studio.uid();options=json.loads(job['options'])
             options['repair_selection']={'level':body.level,'tiles':indices}
@@ -398,6 +506,9 @@ def register(app,studio):
         source=studio.query('SELECT * FROM assets WHERE id=? AND deleted=0',(aid,),True)
         if not source:raise HTTPException(404,'原图不存在')
         plan=progressive_plan(source['width'],source['height'],body.factor,policy=Policy(max_attempts=studio.setting('max_attempts',3)))
+        from tile_layout import apply_layouts
+        try:apply_layouts(plan,body.tile_layouts)
+        except ValueError as error:raise HTTPException(400,str(error)) from error
         stage=next((s for s in plan['stages'] if s['index']==body.level),None)
         if not stage:raise HTTPException(400,'所选倍率不包含本级')
         from stitch_planner import execution_plan
@@ -458,12 +569,17 @@ def register(app,studio):
     async def storage_full(request,error):return JSONResponse({'detail':str(error)},status_code=507)
 
     @app.get('/api/assets/{aid}/upscale-plan')
-    def estimate(aid:str,factor:int=4,session=auth):
+    def estimate(aid:str,factor:int=4,editable:bool=False,session=auth):
         source=studio.query('SELECT * FROM assets WHERE id=? AND deleted=0',(aid,),True)
         if not source:raise HTTPException(404,'原图不存在')
         try:plan=progressive_plan(source['width'],source['height'],factor,policy=Policy(max_attempts=studio.setting('max_attempts',3)))
         except PlanError as error:raise HTTPException(400,str(error)) from error
         value=public_plan(plan)
+        if editable:
+            from stitch_planner import iter_tiles
+            from tile_layout import editable_tile
+            for stage,full in zip(value['stages'],plan['stages']):
+                stage['tiles']=[editable_tile(t) for t in iter_tiles(full)]
         value['source']=studio.serialize_asset(source)
         for stage in value['stages']:stage['workspace_bytes_estimate']=math.prod(stage['output_size'])*7
         return value
@@ -496,43 +612,47 @@ def register(app,studio):
         if not path.is_file():raise HTTPException(404,'预览尚未生成')
         return FileResponse(path,media_type='image/png',headers={'Cache-Control':'no-store'})
 
-    async def prepare_pyramid(aid,source):
-        async with pyramid_lock:
-            folder=studio.DATA/'previews'/aid
-            if (folder/'ready.json').exists():return
-            staging=studio.DATA/'previews'/f'{aid}.building'
-            measured=imaging.info(source)
-            await asyncio.to_thread(studio.STORAGE.require,measured['width']*measured['height']*2,'准备大图细节预览')
-            try:
-                if staging.exists():await asyncio.to_thread(studio.STORAGE.remove,staging)
-                result=await asyncio.to_thread(imaging.pyramid,source,staging)
-                await asyncio.to_thread(studio.STORAGE.require,0,'保存大图预览缓存')
-                save_json(staging/'ready.json',result)
-                if folder.exists():await asyncio.to_thread(studio.STORAGE.remove,folder)
-                staging.replace(folder)
-            except BaseException:
-                if staging.exists():await asyncio.to_thread(studio.STORAGE.remove,staging)
-                raise
-            finally:studio.STORAGE.invalidate()
+    def read_tile(aid,level,x,y,cancelled):
+        with studio.STORAGE.lock:
+            asset=studio.query('SELECT path,width,height FROM assets WHERE id=?',(aid,),True)
+            if not asset:raise HTTPException(404)
+            tile_readers[aid]+=1
+        try:
+            maximum=math.ceil(math.log2(max(asset['width'],asset['height'])))
+            if not 0<=level<=maximum or min(x,y)<0:raise HTTPException(404)
+            divisor=2**(maximum-level)
+            if x>=math.ceil(asset['width']/divisor/512) or y>=math.ceil(asset['height']/divisor/512):
+                raise HTTPException(404)
+            existing=studio.DATA/'previews'/aid/'image_files'/str(level)/f'{x}_{y}.webp'
+            if existing.is_file():
+                return existing.read_bytes()
+            return imaging.preview_tile(asset['path'],divisor,x,y,cancelled)
+        finally:
+            with studio.STORAGE.lock:
+                tile_readers[aid]-=1
+                if not tile_readers[aid]:del tile_readers[aid]
 
     @app.get('/api/assets/{aid}/tiles/{level}/{x}/{y}')
-    async def tile(aid:str,level:int,x:int,y:int,session=auth):
-        asset=studio.query('SELECT * FROM assets WHERE id=?',(aid,),True)
-        if not asset or not re.fullmatch('[a-f0-9]{32}',aid):raise HTTPException(404)
-        maximum=math.ceil(math.log2(max(asset['width'],asset['height'])))
-        if not 0<=level<=maximum or min(x,y)<0:raise HTTPException(404)
-        divisor=2**(maximum-level)
-        if x>=math.ceil(asset['width']/divisor/512) or y>=math.ceil(asset['height']/divisor/512):raise HTTPException(404)
-        folder=studio.DATA/'previews'/aid
-        if not (folder/'ready.json').exists():
-            task=pyramids.get(aid)
-            if task is None:
-                task=asyncio.create_task(prepare_pyramid(aid,asset['path']));pyramids[aid]=task
-                task.add_done_callback(lambda done,key=aid:pyramids.pop(key,None))
-            await asyncio.shield(task)
-        path=folder/'image_files'/str(level)/f'{x}_{y}.webp'
-        if not path.is_file():raise HTTPException(404)
-        return FileResponse(path,media_type='image/webp',headers={'Cache-Control':'private, no-store'})
+    async def tile(request:Request,aid:str,level:int,x:int,y:int,session=auth):
+        if not re.fullmatch('[a-f0-9]{32}',aid):raise HTTPException(404)
+        async with tile_slots:
+            if await request.is_disconnected():
+                return Response(status_code=204)
+            cancelled=Event()
+            work=asyncio.create_task(asyncio.to_thread(read_tile,aid,level,x,y,cancelled))
+            try:
+                while not work.done():
+                    done,_=await asyncio.wait((work,),timeout=.1)
+                    if not done and await request.is_disconnected():cancelled.set()
+                data=work.result()
+            except InterruptedError:
+                return Response(status_code=204)
+            except asyncio.CancelledError:
+                cancelled.set()
+                with contextlib.suppress(InterruptedError):
+                    await asyncio.shield(work)
+                raise
+        return Response(data,media_type='image/webp',headers={'Cache-Control':'private, no-store'})
 
     def task_clearable(job):
         task = studio.JOB_TASKS.get(job['id'])
@@ -635,7 +755,7 @@ def register(app,studio):
     def purge_trash():
         with studio.STORAGE.lock:
             active=studio.query("SELECT id,refs,options,outputs FROM jobs WHERE status IN ('queued','running','retrying')")
-            protected=set(pyramids)
+            protected=set(tile_readers)
             for job in active:
                 protected.update(json.loads(job['refs']));protected.update(json.loads(job['outputs']))
                 if source:=json.loads(job['options']).get('source_asset_id'):protected.add(source)

@@ -14,8 +14,28 @@ function paint(image){
   if(fill)fill.className='motion-fill p'+percent;
   if(track){if(total||state.done)track.setAttribute('aria-valuenow',percent);else track.removeAttribute('aria-valuenow');track.setAttribute('aria-valuetext',label?.textContent||'');}
 }
+// The slide or tile owns the object URL until it leaves the viewport.
+function frameSource(url, receive, fail, priority='high'){
+  const network=new AbortController(),worker=navigator.serviceWorker?.controller;
+  const token=globalThis.crypto?.randomUUID?.()||Date.now()+'-'+Math.random().toString(36).slice(2);
+  let objectURL=null,finished=false;
+  const release=()=>{
+    if(network.signal.aborted)return;
+    network.abort();
+    if(!finished&&worker)worker.postMessage({type:'IMAGE_FRAME_CANCEL',token});
+    if(objectURL){URL.revokeObjectURL(objectURL);objectURL=null;}
+  };
+  (async()=>{
+    const headers=worker?{'X-Studio-Frame':token}:{};
+    const blob=await StudioImages.original(url,{signal:network.signal,priority,headers});
+    if(network.signal.aborted)return;
+    finished=true;objectURL=URL.createObjectURL(blob);receive(objectURL);
+  })().catch(error=>{if(!network.signal.aborted)fail(error);});
+  return release;
+}
 globalThis.StudioImages={
-  async original(url,{signal,onProgress=()=>{}}={}){
+  frameSource,
+  async original(url,{signal,onProgress=()=>{},headers,priority}={}){
     const key=canonical(url);if(new URL(key).origin!==new URL(location.href).origin)throw new Error('原图地址无效');
     const controller=new AbortController(),cancelError=()=>{const error=new Error('已取消');error.name='AbortError';return error;};
     const cancel=()=>controller.abort();if(signal?.aborted)throw cancelError();signal?.addEventListener('abort',cancel,{once:true});
@@ -29,7 +49,7 @@ globalThis.StudioImages={
     let reported=0;const progress=state=>{reported=Math.max(reported,state.loaded||0);onProgress({...state,loaded:reported});};
     if(!listeners.has(key))listeners.set(key,new Set());listeners.get(key).add(progress);progress({loaded:0,total:0,done:false});
     try{
-      const response=await wait(()=>fetch(key,{credentials:'same-origin',signal:controller.signal}));
+      const response=await wait(()=>fetch(key,{credentials:'same-origin',signal:controller.signal,headers,priority}));
       if(!response.ok)throw new Error(response.status===401?'登录已失效，请重新登录':`原图下载失败（${response.status}）`);
       const type=response.headers.get('content-type')||'';if(!type.startsWith('image/'))throw new Error('服务器未返回有效图片');
       const total=Number(response.headers.get('content-length'))||0;
@@ -48,10 +68,10 @@ globalThis.StudioImages={
       const frame=image.closest('[data-image-view]');if(!frame)continue;
       if(frame.classList.contains('detail-image-frame')){const w=Number(image.getAttribute('width')),h=Number(image.getAttribute('height'));if(w>0&&h>0)frame.style.aspectRatio=`${w} / ${h}`;}
       const url=canonical(image.src);frame.dataset.imageUrl=url;
-      if(bound.get(image)!==url){
-        bound.set(image,url);
-        image.addEventListener('load',()=>{if(bound.get(image)===url)paint(image);});
-        image.addEventListener('error',()=>{if(bound.get(image)===url){transfers.set(url,{error:true});paint(image);}});
+      if(!bound.has(image)){
+        bound.set(image,true);
+        image.addEventListener('load',()=>paint(image));
+        image.addEventListener('error',()=>{transfers.set(canonical(image.src),{error:true});paint(image);});
       }
       paint(image);
     }
