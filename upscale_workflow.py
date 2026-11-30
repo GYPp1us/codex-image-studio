@@ -20,6 +20,7 @@ from stitch_workflow import (DEFAULT_STITCH_PROMPT, WorkflowError, cli_call, eng
                              ensure_active, normalize_redraw_prompt, progress, tile_instruction,apply_local_repairs)
 from task_progress import call_stage
 from stitch_workflow import finish_progress
+from tile_layout import apply_layouts, validate_partition, covered_base_indices, declared_tiles
 
 
 def link_or_copy(source,destination):
@@ -62,8 +63,11 @@ def sync_stage(stage,plan,maximum):
     images=count-local
     reviews=0 if local==count and not plan.get('manual_calls') else stage.get('review_budget',1)
     stage.update(tile_count=count,local_tile_count=local,adaptive_splits=plan.get('adaptive_splits',[]))
-    stage['budget']={'images':images+superseded,'reviews':reviews,'calls':images+superseded+reviews,
-                     'max_calls':images*maximum+superseded+reviews}
+    superseded+=stage.get('retired_image_calls',0)
+    expected=max(stage.get('calls',{}).get('images',0),images+superseded)
+    reviews=max(stage.get('calls',{}).get('reviews',0),reviews)
+    stage['budget']={'images':expected,'reviews':reviews,'calls':expected+reviews,
+                     'max_calls':max(expected,images*maximum+superseded)+reviews}
 
 
 def refresh_totals(manifest):
@@ -73,12 +77,14 @@ def refresh_totals(manifest):
 
 def validate_tile_coverage(plan, stage):
     """Prove non-overlapping core rectangles cover the input, including adaptive splits."""
-    size=stage['input_size']; output=stage['output_size']; tiles=plan['tiles']
+    size=stage['input_size']; output=stage['output_size']; tiles=declared_tiles(plan)
+    if plan.get('covered_tiles') and {t['index'] for t in plan['covered_tiles']} != covered_base_indices(tiles):
+        raise ValueError('补丁未完整覆盖跳过的基础块')
     if (not isinstance(size,list) or len(size)!=2 or any(type(v) is not int or v<1 for v in size)
             or output != [size[0]*2,size[1]*2] or plan.get('input_size')!=size
             or not isinstance(tiles,list) or not 1<=len(tiles)<=100000):
         raise ValueError('切图计划尺寸无效')
-    width,height=size;events=[];ys=set();seen=set();area=0
+    width,height=size;seen=set();cores=[]
     for tile in tiles:
         if not isinstance(tile,dict) or type(tile.get('index')) is not int or tile['index']<0 or tile['index'] in seen:
             raise ValueError('图块索引重复或无效')
@@ -90,23 +96,8 @@ def validate_tile_coverage(plan, stage):
             raise ValueError('图块范围越界')
         if tile.get('size')!=[(right-left)*2,(bottom-top)*2] or tile.get('corner')!=[left*2,top*2]:
             raise ValueError('图块输出尺寸或位置无效')
-        area+=(x1-x0)*(y1-y0);ys.update((y0,y1));events.extend(((x0,1,y0,y1),(x1,-1,y0,y1)))
-    if area!=width*height:raise ValueError('图块核心覆盖不完整')
-    coords=sorted(ys);lookup={y:i for i,y in enumerate(coords)};n=len(coords)-1
-    maximum=[0]*(4*n+4);lazy=[0]*(4*n+4)
-    def add(node,left,right,lo,hi,delta):
-        if lo<=left and right<=hi:
-            maximum[node]+=delta;lazy[node]+=delta;return
-        mid=(left+right)//2
-        if lo<=mid:add(node*2,left,mid,lo,hi,delta)
-        if hi>mid:add(node*2+1,mid+1,right,lo,hi,delta)
-        maximum[node]=lazy[node]+max(maximum[node*2],maximum[node*2+1])
-    events.sort();i=0
-    while i<len(events):
-        x=events[i][0]
-        while i<len(events) and events[i][0]==x:
-            _,delta,y0,y1=events[i];add(1,0,n-1,lookup[y0],lookup[y1]-1,delta);i+=1
-        if maximum[1]>1:raise ValueError('图块核心互相重叠')
+        if not tile.get('patch'):cores.append(core)
+    validate_partition(cores,width,height)
 
 
 def validate_review_checkpoint(folder, stage, options, *, with_hash=True, require_rejected=True):
@@ -160,6 +151,45 @@ def validate_review_checkpoint(folder, stage, options, *, with_hash=True, requir
         raise ValueError('无法放行视觉审核：检查点缺失或无效') from error
 
 
+def reuse_unchanged_returns(previous, folder, plan, options, level, excluded, reserve=None):
+    """Transfer a completed return only for identical geometry, crop bytes and prompt identity."""
+    old_plan=json.loads((previous/'plan.json').read_text(encoding='utf-8'))
+    old_tiles={t['index']:t for t in old_plan['tiles']}
+    for tile in plan['tiles']:
+        i=tile['index']
+        output=f'redraw/{i}.png';crop=f'crops/{i}.png';provenance=f'redraw/{i}.prompt.json'
+        if i in excluded or old_tiles.get(i)!=tile or (folder/output).exists() or not (previous/output).is_file():continue
+        if not (previous/crop).is_file() or imaging.file_sha(previous/crop)!=imaging.file_sha(folder/crop):continue
+        files=[]
+        if upscale_prompts.is_versioned(options):
+            repair=upscale_prompts.repair_for(options,level,i)
+            identity={'execution':upscale_prompts.execution_identity(options),'tile':tile,'repair_id':repair.get('id') if repair else None}
+            if not (previous/provenance).is_file():continue
+            try:saved=json.loads((previous/provenance).read_text(encoding='utf-8'))
+            except ValueError:continue
+            if not isinstance(saved,dict) or saved.get('identity')!=identity:continue
+            files.append(provenance)
+        if (previous/f'diagnostics/local-{i}.json').is_file():
+            if not local_checkpoint_valid(previous,i):continue
+            files.append(f'diagnostics/local-{i}.json')
+        elif imaging.assess_return(previous/output,tile['size']).decision!='accept':
+            continue
+        if alignment_current(previous,i) and all((previous/p).is_file() for p in (f'registered/{i}.png',f'masks/valid-{i}.png')):
+            files.extend((f'registered/{i}.png',f'masks/valid-{i}.png',f'diagnostics/alignment-{i}.json'))
+            if (previous/f'corrected/{i}.png').is_file():files.append(f'corrected/{i}.png')
+        if (previous/f'diagnostics/return-{i}.json').is_file():files.append(f'diagnostics/return-{i}.json')
+        # Copy isolated checkpoint files; future retries are free to rewrite either revision.
+        # Publish the return last, so interruption cannot expose a partial transfer.
+        files.append(output)
+        if reserve:reserve(sum((previous/name).stat().st_size for name in files),'复用超分图块检查点')
+        for name in files:
+            target=folder/name
+            target.parent.mkdir(parents=True,exist_ok=True)
+            temp=target.with_suffix(target.suffix+'.copying')
+            shutil.copy2(previous/name,temp)
+            temp.replace(target)
+
+
 async def run_level(studio,jid,job,options,folder,stage,manifest,manifest_file):
     proxy=LevelStudio(studio,manifest,stage,manifest_file)
     maximum=job['max_attempts'];model=options.get('model',studio.MODEL);effort=options.get('effort',studio.EFFORT)
@@ -176,12 +206,17 @@ async def run_level(studio,jid,job,options,folder,stage,manifest,manifest_file):
         local_repairs=json.loads(repairs_file.read_text(encoding='utf-8')) if repairs_file.exists() else []
         repaired={item['tile'] for item in local_repairs}
         for tile in prepared['tiles']:
-            if tile['index'] in repaired or upscale_prompts.repair_for(options,stage['index'],tile['index']):
+            if tile.get('mode')!='interpolate' and (tile['index'] in repaired or upscale_prompts.repair_for(options,stage['index'],tile['index'])):
                 prepared.get('smooth_backgrounds',{}).pop(str(tile['index']),None)
         save_json(plan_file,prepared)
         sync_stage(stage,prepared,maximum);refresh_totals(manifest);save_json(manifest_file,manifest)
         return prepared
     plan=await prepare_plan()
+    donor=stage.get('donor_folder','')
+    if re.fullmatch(r'stages/\d{2}-[a-f0-9]{16}',donor) and donor!=stage['folder']:
+        previous=manifest_file.parent/donor
+        if (previous/'plan.json').is_file():
+            await asyncio.to_thread(reuse_unchanged_returns,previous,folder,plan,options,stage['index'],stage.get('force_tiles',[]),studio.STORAGE.require)
     async def repair_call(name,instruction,refs,phase,done,units):
         if no_generation:raise WorkflowError('审核放行要求保留现有检查点，不能自动重绘')
         plan['manual_calls']=plan.get('manual_calls',0)+1;save_json(plan_file,plan)
@@ -231,7 +266,7 @@ async def run_level(studio,jid,job,options,folder,stage,manifest,manifest_file):
             try:
                 local_file=folder/'diagnostics'/f'local-{index}.json'
                 if local_file.is_file():
-                    if repair:raise ValueError('明确重绘要求不能复用本地背景插值')
+                    if repair and tile.get('mode')!='interpolate':raise ValueError('明确重绘要求不能复用本地背景插值')
                     if not local_checkpoint_valid(folder,index):
                         raise ValueError('平滑背景检查点与原图不一致')
                 if modern and (not provenance.is_file() or json.loads(provenance.read_text(encoding='utf-8')).get('identity')!=identity):
@@ -249,7 +284,7 @@ async def run_level(studio,jid,job,options,folder,stage,manifest,manifest_file):
                 if local_file.is_file():states[index].update(processing='local_interpolation',label='已复用本地插值')
                 publish();return None
         if no_generation:raise WorkflowError('审核放行所需图块检查点无效，未自动重绘')
-        if str(index) in plan.get('smooth_backgrounds',{}) and not repair:
+        if str(index) in plan.get('smooth_backgrounds',{}) and (not repair or tile.get('mode')=='interpolate'):
             ensure_active(studio,jid)
             studio.STORAGE.require(math.prod(tile['size'])*4,'插值平滑背景')
             states[index].update(state='running',stage='saving',processing='local_interpolation',label='正在插值平滑背景');publish()
@@ -258,6 +293,7 @@ async def run_level(studio,jid,job,options,folder,stage,manifest,manifest_file):
             except asyncio.CancelledError:
                 states[index].update(state='cancelled',label='本地插值已停止');publish();raise
             except (WorkflowError,ValueError,OSError) as error:
+                if tile.get('mode')=='interpolate':raise WorkflowError(f'第 {index+1} 块手动插值失败：{error}') from error
                 use_model(index);output.unlink(missing_ok=True)
                 states[index].pop('processing',None);states[index].update(state='queued',label='本地插值未完成，改用模型补绘');publish()
             else:
@@ -276,6 +312,7 @@ async def run_level(studio,jid,job,options,folder,stage,manifest,manifest_file):
                 instruction=compiled['worker_instruction']
             else:
                 brief=tile_instruction(options,plan,tile,job['prompt'])+'\n修复参考图中不自然的断线、重影和拼接痕迹，保持其它画面结构。'
+                if tile.get('note'):brief+='\n本块补充说明：'+tile['note']
                 if repair and repair.get('request'):brief+='\n'+upscale_prompts.render(repair['template'],{'repair_request':repair['request'],'level':stage['index'],'tile_index':index+1,'bounds':str(tile['box'])})
                 if error:brief+='\n上次返回不符合要求：'+error+'。请保持完整画幅，不裁剪、不添加边框。'
                 call_options={**options,'polish':False,'size':'auto','ratio':'auto',
@@ -295,6 +332,7 @@ async def run_level(studio,jid,job,options,folder,stage,manifest,manifest_file):
                 if Path(result).resolve().is_relative_to(studio.CODEX_HOME.resolve()/'generated_images'):
                     Path(result).unlink(missing_ok=True)
                 if measured.decision=='split':
+                    if plan.get('custom_layout'):raise WorkflowError(f'第 {index+1} 块返回尺寸不足，请在诊断画布拆块或改切')
                     states[index].update(state='split',label='原生尺寸不足，细分');publish();return index
                 states[index].update(state='done',stage='receiving',checkpoint=True,label=f'{measured.actual[0]}×{measured.actual[1]} 已返回');publish();return None
             except asyncio.CancelledError:
@@ -334,6 +372,7 @@ async def run_level(studio,jid,job,options,folder,stage,manifest,manifest_file):
             for attempt in range(maximum+1):
                 try:await engine(proxy,jid,folder,'register','--tile',index);break
                 except WorkflowError as failure:
+                    if tile.get('mode')=='interpolate':raise
                     progress(proxy,jid,'registration',number,len(plan['tiles']),detail=f'第 {number+1} 块未通过：{failure}')
                     feedback[str(index)]=str(failure);save_json(feedback_file,feedback)
                     if selected is not None and index not in selected:
@@ -358,6 +397,7 @@ async def run_level(studio,jid,job,options,folder,stage,manifest,manifest_file):
                     if not match:raise
                     index=int(match[1])-1;tile=next((t for t in plan['tiles'] if t['index']==index),None)
                     if tile is None or selected is not None and index not in selected:raise
+                    if tile.get('mode')=='interpolate':raise
                     local=(folder/'diagnostics'/f'local-{index}.json').is_file()
                     if coverage_attempts.get(index,0)>=maximum-(0 if local else 1):raise
                     coverage_attempts[index]=coverage_attempts.get(index,0)+1
@@ -471,6 +511,8 @@ async def run(studio,jid):
             previous_calls=manifest.get('calls',{}) if manifest else {}
             manifest=progressive_plan(measured['width'],measured['height'],options['stitch'],
                                       policy=Policy(max_attempts=job['max_attempts']))
+            apply_layouts(manifest,options.get('tile_layouts'))
+            apply_layouts(manifest,options.get('repair_layouts'))
             manifest['previous_calls']=previous_calls
             manifest['original_budget']=dict(manifest['budget'])
             for stage in manifest['stages']:stage.update(status='pending',original_budget=dict(stage['budget']))
@@ -480,6 +522,8 @@ async def run(studio,jid):
             ensure_active(studio,jid)
             digest=await asyncio.to_thread(imaging.file_sha,source)
             cache_id=upscale_prompts.digest({'input':digest,'execution':upscale_prompts.execution_identity(options)}) if upscale_prompts.is_versioned(options) else digest
+            if stage.get('layout_epoch'):
+                cache_id=upscale_prompts.digest({'base':cache_id,'layout_epoch':stage['layout_epoch']})
             relative=f"stages/{stage['index']:02d}-{cache_id[:16]}"
             folder=root/relative;folder.mkdir(parents=True,exist_ok=True)
             stage.update(folder=relative,input_sha256=digest,status='running')

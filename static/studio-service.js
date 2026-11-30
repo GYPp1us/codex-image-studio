@@ -161,11 +161,19 @@ const StudioService=(()=>{
     S.settings={concurrency:config.concurrency,maxAttempts:config.max_attempts,notify:data.notify,appearance:data.appearance||{mode:'system',accent:'#5d7350'},motion:['system','reduce','full'].includes(data.motion_mode)?data.motion_mode:data.motion===false?'reduce':'system',
       defaults:{...d,ratio:labelRatio(d.ratio),size:labelSize(d.size),stitch:d.stitch?d.stitch+'×':'关',effort:config.effort,model:config.model},
       quick:{...q,effort:q.effort||config.effort,keepSpec:q.keep_spec??true,useRef:q.use_ref??true,into:q.use_source_template?'same':'none',notify:q.notify??true},
-      upscale:{factor:u.factor+'×',autoSelect:u.auto_select,injection:u.default_injection,appendSystem:u.append_system??true,includeSourceContext:u.include_source_context??false},quickSettings:data.quick_settings||[],imageAPI:data.image_api,textAPI:data.text_api,imageBackend:{source:'subscription',transport:'images',fallback:true,image_model:'gpt-image-2.5-sunburst',quality:'max',partial_images:2,...data.image_backend},prompts:{call:data.image_prompt||data.call_prompt,polish:data.polish_text_prompt||data.polish_prompt,tile:data.stitch_prompt},cache:S.settings.cache};applyMotion();if(typeof StudioTheme!=='undefined')StudioTheme.apply(S.settings.appearance);
+      upscale:{factor:u.factor+'×',autoSelect:u.auto_select,injection:u.default_injection,appendSystem:u.append_system??true,includeSourceContext:u.include_source_context??false},quickSettings:data.quick_settings||[],providers:data.provider_profiles||[],imageAPI:data.image_api,textAPI:data.text_api,imageBackend:{source:'subscription',transport:'images',fallback:true,image_model:'gpt-image-2.5-sunburst',quality:'max',partial_images:2,...data.image_backend},prompts:{call:data.image_prompt||data.call_prompt,polish:data.polish_text_prompt||data.polish_prompt,tile:data.stitch_prompt},cache:S.settings.cache};applyMotion();if(typeof StudioTheme!=='undefined')StudioTheme.apply(S.settings.appearance);
+    confirmedPreferences=JSON.parse(JSON.stringify(settingsPayload()));
   }
   function defaultComposer(){const d=S.settings.defaults;return {prompt:'',template:null,imageBackend:null,refs:[],ratio:d.ratio,count:d.count,size:d.size,polish:d.polish,transparent:d.transparent,stitch:d.stitch,effort:config.effort,model:config.model,ack:false,upscaleRequirements:S.settings.upscale.injection||'',upscalePolicy:{append_system:S.settings.upscale.appendSystem,include_source_context:S.settings.upscale.includeSourceContext}};}
   function draftKey(){return `studio-demo-composer:${authState.cache_scope}`;}
-  function flushDraft(){clearTimeout(draftTimer);if(!authenticated||!hasPainted||!authState?.cache_scope)return;try{localStorage.setItem(draftKey(),JSON.stringify({composer:S.composer,upc:S.upc,mode:S.mode}));}catch{}}
+  let lastDraftScope='',lastDraftValue='';
+  function flushDraft(){
+    clearTimeout(draftTimer);
+    if(!authenticated||!hasPainted||!authState?.cache_scope)return;
+    const key=draftKey(), value=JSON.stringify({composer:S.composer,upc:S.upc,mode:S.mode});
+    if(key===lastDraftScope&&value===lastDraftValue)return;
+    try{localStorage.setItem(key,value);lastDraftScope=key;lastDraftValue=value;}catch{}
+  }
   function saveDraft(){if(!authenticated)return;clearTimeout(draftTimer);draftTimer=setTimeout(flushDraft,250);}
   function restoreDraft(){let d;try{d=JSON.parse(localStorage.getItem(draftKey())||'null');if(!d){const old=JSON.parse(localStorage.getItem('studio_draft')||'null');if(old)d={composer:{...old,ratio:labelRatio(old.ratio||'auto'),size:labelSize(old.size||'auto'),stitch:old.stitch?old.stitch+'×':'关',template:old.template?.id||null},mode:'gen'};}}catch{}
 
@@ -336,7 +344,7 @@ const StudioService=(()=>{
     }catch(error){if(version!==bootVersion||stopped||error.name==='AbortError')return;if(!authenticated&&authState?.authenticated===false)return login();$('#page').innerHTML=`<div class="boot-state"><p>${esc(error.message)}</p><button class="secondary" data-act="boot-retry">重新连接</button></div>`;}
     finally{if(bootFlight===task)bootFlight=null;}})();bootFlight=task;return task;
   }
-  function login(){network?.stop();S.network=null;templateFlight=null;templateLoaded=false;pendingGeneration=null;globalThis.StudioFolders?.reset();globalThis.StudioFolderActions?.reset();globalThis.StudioStartup?.remember(false);stopViewerMotion();StudioSelection.reset();StudioChrome.leaveViewer();StudioDownloads.cancel();StudioZoom.reset();workPages.clear();batchOffset=0;batchTotal=0;historyRevision=null;auxReady.clear();assetsAttempted=false;account={};setup={};sessionEpoch++;bootVersion++;authenticated=false;hasPainted=false;cancelReads();csrf="";clearTimeout(polling);assets.clear();jobs.clear();batchMap.clear();details.clear();plans.clear();planPending.clear();collectionPages.clear();knownStates.clear();lastActive=new Set();firstSync=true;catalogReady=false;models=[];S.images=[];S.library=[];S.batches=[];S.collections=[];S.templates=[];$('#tabbar').hidden=true;$('#screens').innerHTML='';$('#layers').innerHTML='';vw.classList.remove('open');V.open=false;V.gen++;layers.splice(0);syncSurfaces();history.replaceState({depth:0},'');
+  function login(){lastDraftScope='';lastDraftValue='';network?.stop();S.network=null;templateFlight=null;templateLoaded=false;pendingGeneration=null;globalThis.StudioFolders?.reset();globalThis.StudioFolderActions?.reset();globalThis.StudioStartup?.remember(false);stopViewerMotion();StudioSelection.reset();StudioChrome.leaveViewer();StudioDownloads.cancel();StudioZoom.reset();clearViewerImages();workPages.clear();batchOffset=0;batchTotal=0;historyRevision=null;auxReady.clear();assetsAttempted=false;account={};setup={};sessionEpoch++;bootVersion++;authenticated=false;hasPainted=false;cancelReads();csrf="";clearTimeout(polling);assets.clear();jobs.clear();batchMap.clear();details.clear();plans.clear();planPending.clear();collectionPages.clear();knownStates.clear();lastActive=new Set();firstSync=true;catalogReady=false;models=[];S.images=[];S.library=[];S.batches=[];S.collections=[];S.templates=[];$('#tabbar').hidden=true;$('#screens').innerHTML='';$('#layers').innerHTML='';vw.classList.remove('open');V.open=false;V.gen++;layers.splice(0);syncSurfaces();history.replaceState({depth:0},'');
     $('#page').innerHTML=`<div class="auth-wrap"><div class="auth-brand">${icon('sparkle',28)}<h1>Image Studio</h1><p>${authState?.initialized?'登录私人图片工作台':'设置私人图片工作台'}</p></div><form id="login-form" class="card"><div class="field-label">用户名</div><input class="input" name="username" autocomplete="username" minlength="2" maxlength="64" required><div class="field-label">密码</div><input class="input" name="password" type="password" autocomplete="${authState?.initialized?'current-password':'new-password'}" minlength="10" maxlength="256" required>${authState?.initialized?'':'<div class="field-label">初始化密钥</div><input class="input" name="setup_token" type="password" required>'}<p class="form-err" role="alert"></p><button class="primary" type="submit">${authState?.initialized?'登录':'创建工作台'}</button></form></div>`;
     bindPendingForm($('#login-form'),'form:login',async values=>{await post('/api/auth/'+(authState.initialized?'login':'setup'),values);authState=null;$('#page').innerHTML='<div class="boot-state"><span class="spin"></span>正在打开工作台</div>';firstSync=true;await boot();});
   }
@@ -353,17 +361,17 @@ const StudioService=(()=>{
     catch(error){if(tracked){if(error.status&&error.status<500)pendingGeneration=null;else network.check(true);}throw error;}
     if(tracked)pendingGeneration=null;holdBadge();onAccepted?.(result);try{await refreshData();}catch(error){syncFailed();toast('任务已提交，等待更新状态');}return result;}
   async function generate(){if(!S.composer.prompt.trim()){toast('先写下画面要求');$('#prompt')?.focus();return;}const btn=$('#gen');if(btn?.disabled||btn?.classList.contains('done')||StudioFeedback.busy('generate'))return;
-    if(StudioQuickSettings.source()==='api'&&!StudioImageProvider.current().configured){StudioImageProvider.open();return;}
+    if(StudioQuickSettings.source()==='api'&&!StudioChannels.selected()&&!StudioImageProvider.current().configured){StudioImageProvider.open();return;}
     const input=jobInput();
     return StudioFeedback.run('generate',btn,()=>submit('/api/jobs',input,()=>{if(!btn.isConnected)return;$('#gen-done').textContent=`已加入 ${input.count} 张`;btn.classList.add('done');flyDot(btn,$('.tab[data-tab="queue"] .ti'));setTimeout(()=>btn.classList.remove('done'),1700);}));}
-  async function sendQuick(id,text){if(!text?.trim()||StudioFeedback.busy('quick:'+id))return false;return StudioFeedback.run('quick:'+id,null,async()=>{const result=await submit(`/api/assets/${id}/quick-edit`,{prompt:text.trim(),spec:{ratio:ratio(S.composer.ratio),size:size(S.composer.size)}});toast('速改已加入任务',{action:'查看任务',run:()=>goBatch(result.batch_id)});return true;});}
+  async function sendQuick(id,text){if(!text?.trim()||StudioFeedback.busy('quick:'+id))return false;return StudioFeedback.run('quick:'+id,null,async()=>{const result=await submit(`/api/assets/${id}/quick-edit`,{prompt:text.trim(),...(S.composer.imageBackend?{image_backend:S.composer.imageBackend}:{}),spec:{ratio:ratio(S.composer.ratio),size:size(S.composer.size)}});toast('速改已加入任务',{action:'查看任务',run:()=>goBatch(result.batch_id)});return true;});}
   function reroll(id,button=null){const key='reroll:'+id;if(StudioFeedback.busy(key))return false;return StudioFeedback.run(key,button,async()=>{await rerollRequest(id);return true;});}
   async function rerollRequest(id){const im=assets.get(id),data=await api('/api/assets/'+id+'/info'),j=data.job;if(!j)throw new Error('这张图片没有生成记录，请用作参考图创作');
     const o=j.options,backend={source:'subscription',...o.generation?.image_backend};
     const input={prompt:j.prompt,refs:j.refs,count:1,ratio:o.ratio,size:o.size,polish:o.polish,transparent:o.transparent,model:j.model,effort:j.effort,template_id:j.template_id||null,image_backend:backend};
     if(backend.source==='api')input.reroll_from=j.id;
-    if(o.stitch){const policy=o.upscale_prompts?.policy||o.upscale_prompt_summary?.policy||{append_system:S.settings.upscale.appendSystem??true,include_source_context:S.settings.upscale.includeSourceContext??false};await startUpscale(o.source_asset_id,o.stitch+'×',o.upscale_requirements??o.upscale_injection??'',null,'reroll',{upscale_policy:{...policy}});return;}
-    if(o.region||o.regions){const result=await submit('/api/assets/'+o.source_asset_id+'/inpaint',{prompt:j.prompt,region:o.region,regions:o.regions,model:j.model,effort:j.effort});toast('局部重绘已重新加入',{action:'查看',run:()=>goBatch(result.batch_id)});return;}
+    if(o.stitch){const policy=o.upscale_prompts?.policy||o.upscale_prompt_summary?.policy||{append_system:S.settings.upscale.appendSystem??true,include_source_context:S.settings.upscale.includeSourceContext??false};await startUpscale(o.source_asset_id,o.stitch+'×',o.upscale_requirements??o.upscale_injection??'',null,'reroll',{image_backend:backend,tile_layouts:o.tile_layouts||[],upscale_policy:{...policy}});return;}
+    if(o.region||o.regions){const result=await submit('/api/assets/'+o.source_asset_id+'/inpaint',{prompt:j.prompt,region:o.region,regions:o.regions,model:j.model,effort:j.effort,image_backend:backend});toast('局部重绘已重新加入',{action:'查看',run:()=>goBatch(result.batch_id)});return;}
     if(o.quick_edit){const result=await submit('/api/jobs',{...input,source_asset_id:o.source_asset_id,quick_edit:true,quick_keep_spec:o.quick_keep_spec??true,quick_use_ref:o.quick_use_ref??true});toast('速改已重新加入',{action:'查看',run:()=>goBatch(result.batch_id)});return;}
     const result=await submit('/api/jobs',input);toast('已再抽一张',{action:'查看任务',run:()=>goBatch(result.batch_id)});}
   function deleteImage(id,button=null){const key='delete-image:'+id;if(StudioFeedback.busy(key))return false;const owner=button?.closest?.('.sheet-layer'),revision=owner?.dataset.revision;return StudioFeedback.run(key,button,async()=>{await closeOwnedSheet(owner,revision);if(V.open&&V.list[V.i]===id&&layers.at(-1)?.type==='viewer')await back();toast('正在移入最近删除…');await deleteImageRequest(id);return true;});}
@@ -433,22 +441,37 @@ const StudioService=(()=>{
   function taskInfo(id,showLog=false){return StudioTasks.open(id,taskAdapter(),{showLog});}
   function planKey(im,f){return `${im.id}:${factor(f)}:${config.max_attempts}`;}
   function getPlan(im,f){const k=planKey(im,f);if(plans.has(k))return plans.get(k);if(!planPending.has(k)){const promise=api(`/api/assets/${im.id}/upscale-plan?factor=${factor(f)}`).then(p=>{plans.set(k,p);refresh();for(const L of $$('#layers .sheet-layer[data-up-source]'))if(L.dataset.upSource===im.id)paintSheetPlan(L);}).catch(error=>{plans.set(k,{error:error.message});refresh();}).finally(()=>planPending.delete(k));planPending.set(k,promise);}return null;}
-  function makeUp(im,f,inj){const p=getPlan(im,f);return p?.stages?{factor:f,levels:p.stages.map(s=>({from:s.input_size,to:s.output_size,tiles:Array.from({length:s.tile_count}),grid:[s.columns,s.rows]}))}:null;}
-  function cutSvg(s,source,previous){const [w,h]=s.input_size,cuts=s.cuts||{},old=previous?.cuts||{},lines=(cuts.x||[]).map(x=>`M${x} 0V${h}`).concat((cuts.y||[]).map(y=>`M0 ${y}H${w}`)).join(' '),older=(old.x||[]).map(x=>`M${x*2} 0V${h}`).concat((old.y||[]).map(y=>`M0 ${y*2}H${w}`)).join(' ');
-    return `<svg class="plan-cut" viewBox="0 0 ${w} ${h}" role="img" aria-label="第 ${s.index} 级切法：${s.columns} 列 ${s.rows} 行，${s.tile_count} 块"><image href="${esc(s.preview_url||picture(source))}" width="${w}" height="${h}" preserveAspectRatio="none"/><path d="${older}" stroke="#e5a45b" stroke-dasharray="5 4" fill="none" vector-effect="non-scaling-stroke"/><path d="${lines}" stroke="#fffefa" stroke-width="1.5" fill="none" vector-effect="non-scaling-stroke"/></svg>`;}
+  function makeUp(im,f){
+    const p=getPlan(im,f);
+    if(!p?.stages)return null;
+    const edits=StudioTilePlans.layouts(im.id,f);
+    const levels=p.stages.map(stage=>StudioTilePlans.describe(stage,edits.find(s=>s.level===stage.index)));
+    return {factor:f,calls:levels.reduce((n,s)=>n+s.budget.images+s.budget.reviews,0),
+      levels:levels.map(s=>({from:s.input_size,to:s.output_size}))};
+  }
+  function cutSvg(s,source,previous){
+    if(s.custom_layout && !s.custom){
+      const url=s.preview_url ? s.layout_url : picture(source);
+      return url?'<img class="plan-cut" src="'+esc(url)+'" alt="'+(s.preview_url?'已执行的自定义切法':'自定义切图原图')+'">':'';
+    }
+    const [w,h]=s.input_size,cuts=s.cuts||{},old=previous?.cuts||{},lines=(cuts.x||[]).map(x=>`M${x} 0V${h}`).concat((cuts.y||[]).map(y=>`M0 ${y}H${w}`)).join(' '),older=(old.x||[]).map(x=>`M${x*2} 0V${h}`).concat((old.y||[]).map(y=>`M0 ${y*2}H${w}`)).join(' ');
+    return `<svg class="plan-cut" viewBox="0 0 ${w} ${h}" role="img" aria-label="第 ${s.index} 级切法：${s.columns} 列 ${s.rows} 行，${s.tile_count} 块"><image href="${esc(s.preview_url||picture(source))}" width="${w}" height="${h}" preserveAspectRatio="none"/><path d="${older}" stroke="#e5a45b" stroke-dasharray="5 4" fill="none" vector-effect="non-scaling-stroke"/><path d="${s.custom?StudioTilePlans.previewPaths(s):lines}" stroke="#fffefa" stroke-width="1.5" fill="none" vector-effect="non-scaling-stroke"/></svg>`;}
   function budget(b){return b?`${b.images} 次生图 + ${b.reviews} 次验收`:'—';}
   function planHTML(im,f,provided){if(!im&&!provided)return '<p class="note">尚无可用的原图或分级检查点</p>';const p=provided||getPlan(im,f);if(!p)return '<div class="up-plan"><div><span class="muted">正在计算切法、尺寸与调用预算…</span></div></div>';if(p.error)return `<div class="up-plan"><div class="danger">${esc(p.error)}</div></div>`;
-    const stages=p.stages.map((stage,index)=>{
+    const custom=provided?[]:StudioTilePlans.layouts(im.id,f);
+    const levels=p.stages.map(s=>StudioTilePlans.describe(s,custom.find(v=>v.level===s.index)));
+    const stages=levels.map((stage,index)=>{
       const local=stage.local_tile_count?`<span>${stage.local_tile_count} 块平滑背景 · 本地双线性插值</span>`:'';
       const actual=stage.actual_size?`<span>实际 ${stage.actual_size.join('×')}</span>`:'';
-      return `<div class="plan-level">${cutSvg(stage,im,p.stages[index-1])}<span class="plan-level-copy"><b>第 ${stage.index} 级 · ${stage.columns}×${stage.rows} · ${stage.tile_count} 块</b><span>${stage.input_size.join('×')} → ${stage.output_size.join('×')}</span><span>${budget(stage.budget)}</span>${local}${actual}</span></div>`;
+      return `<div class="plan-level">${cutSvg(stage,im,p.stages[index-1])}<span class="plan-level-copy"><b>第 ${stage.index} 级 · ${(stage.custom||stage.custom_layout)?'自定义':stage.columns+'×'+stage.rows} · ${stage.tile_count} 块</b><span>${stage.input_size.join('×')} → ${stage.output_size.join('×')}</span><span>${budget(stage.budget)}</span>${local}${actual}${provided?'':StudioTilePlans.entry(im.id,f,stage)}</span></div>`;
     }).join('');
-    return `<div class="up-plan">${stages}<div class="tot"><span>总预算</span><b>${budget(p.budget)}</b></div><div class="tot"><span>预期最终</span><b>${p.output_size.join('×')}</b></div>${p.actual_size?`<div class="tot"><span>实际最终</span><b>${p.actual_size.join('×')}</b></div>`:''}<div><span class="muted">含重试最多 ${p.budget.max_calls} 次调用 · 每级重新切图；平滑背景检测后扣除对应生图预算</span></div></div>`;
+    const total=levels.reduce((v,s)=>({images:v.images+s.budget.images,reviews:v.reviews+s.budget.reviews}),{images:0,reviews:0});
+    return `<div class="up-plan">${stages}<div class="tot"><span>总预算</span><b>${budget(total)}</b></div><div class="tot"><span>预期最终</span><b>${p.output_size.join('×')}</b></div>${p.actual_size?`<div class="tot"><span>实际最终</span><b>${p.actual_size.join('×')}</b></div>`:''}<div><span class="muted">含重试最多 ${custom.length?total.images*config.max_attempts+total.reviews:p.budget.max_calls} 次调用 · 每级重新切图；平滑背景检测后扣除对应生图预算</span></div></div>`;
   }
   function paintSheetPlan(L){if(!$('#up-plan',L))return;const im=assets.get(L.dataset.upSource),p=im&&getPlan(im,L.dataset.f);setHTML($('#up-plan',L),planHTML(im,L.dataset.f));const btn=$('[data-act="up-go"]',L);btn.disabled=!p?.stages;}
   function upscaleSheet(id){const im=assets.get(id);if(!im)return;const f=S.settings.upscale.factor,scope=StudioUpscalePrompts.newScope();
     return openSheet({title:'发送到超分',cls:'up-entry-sheet',html:`<div class="up-entry-workspace"><main><div class="up-src"><img src="${src(im)}" alt=""><div><b>${esc(im.name)}</b><span>${im.w} × ${im.h}</span></div></div><div class="field-label">面积倍率</div><div class="opts" id="upo">${Object.keys(FACTORS).map(v=>`<button class="opt tall${v===f?' on':''}" data-act="up-f" data-v="${v}">${v}<small>宽高 ×${2**FACTORS[v]} · ${FACTORS[v]} 级</small></button>`).join('')}</div><div id="up-plan"></div></main><aside><div class="field-label">任务统一要求</div><textarea class="input" id="up-inj" rows="3" maxlength="12000" placeholder="统一细节、材质与画风；留空按原图保真增强">${esc(S.settings.upscale.injection)}</textarea>${StudioUpscalePrompts.entry(scope,{source:id})}<p class="note">每级重新切图，通过验收后进入下一级。失败会保留已完成图块。</p><button class="primary" data-act="up-go" data-id="${id}" disabled>加入任务${icon('arrow',18)}</button></aside></div>`,onMount:L=>{L.dataset.f=f;L.dataset.upSource=id;L.dataset.promptScope=scope;L.cleanup=()=>StudioUpscalePrompts.release(scope);paintSheetPlan(L);}});}
-  async function startUpscale(id,f,inj,onAccepted,scope='upscale',promptOptions=null){const result=await submit(`/api/assets/${id}/upscale`,{factor:factor(f),upscale_requirements:inj||'',...(promptOptions||StudioUpscalePrompts.entryValue(scope)),model:S.composer.model,effort:S.composer.effort},onAccepted);if(!onAccepted)toast(`${f} 超分已加入任务`,{action:'查看',run:()=>goBatch(result.batch_id)});return result;}
+  async function startUpscale(id,f,inj,onAccepted,scope='upscale',promptOptions=null){const result=await submit(`/api/assets/${id}/upscale`,{factor:factor(f),...(S.composer.imageBackend?{image_backend:S.composer.imageBackend}:{}),tile_layouts:scope==='reroll'?(promptOptions?.tile_layouts||[]):StudioTilePlans.layouts(id,f),upscale_requirements:inj||'',...(promptOptions||StudioUpscalePrompts.entryValue(scope)),model:S.composer.model,effort:S.composer.effort},onAccepted);if(!onAccepted)toast(`${f} 超分已加入任务`,{action:'查看',run:()=>goBatch(result.batch_id)});return result;}
   function upDetail(id){return taskInfo(id);}
   async function cloneUpscale(id){
     const job=await api('/api/upscale/jobs/'+id),source=job.options.source_asset_id||job.source_image?.id;
@@ -466,11 +489,12 @@ const StudioService=(()=>{
   function settingsHTML(){const st=S.settings,ef=(models.find(m=>m.id===config.model)?.efforts||[config.effort]).map(v=>[v,v]),qef=(models.find(m=>m.id===(st.quick.model||config.model))?.efforts||[st.quick.effort]).map(v=>[v,v]);
   return `<header class="top scr-top"><button class="icon-btn" data-act="scr-back" aria-label="返回">${icon("back")}</button><h1>设置</h1><span class="grow"></span><span class="saved" id="saved">${icon("check",14)}已保存</span></header>
 <div class="scroll set-scroll">
+<nav class="settings-jumps" aria-label="设置分区">${[['account','账户'],['sub','订阅'],['image-source','图片渠道'],['text-source','语言模型'],['defaults','创作'],['quick','速改'],['upscale','超分'],['queue','队列'],['prompts','提示词'],['appearance','外观'],['storage','存储'],['portable','迁移']].map(([id,label])=>`<button class="pill-btn" data-act="settings-jump" data-to="set-${id}">${label}</button>`).join('')}</nav>
 ${group("set-account","账户",`<button class="s-row" data-act="account-edit"><span class="prof"><span class="avatar" data-user-avatar>${avatar()}</span>${lbl(esc(account.username),"管理员 · 本设备已登录")}</span></button>${sLink("更换头像","","avatar-edit")}${sLink("修改密码","","password")}${sLink("退出其他设备",Math.max(0,account.session_count-1)+" 台","sessions")}`)}
 ${group("set-sub","ChatGPT 订阅",`<div class="s-row">${lbl("连接状态","服务器上的 Codex CLI 会话")}<span id="sub-pill" class="${!setup.authenticated?"pill-warn":"pill-ok"}">${!setup.authenticated?"已断开":"已连接"}</span></div>${sLink(!setup.authenticated?"重新连接":"重新授权","","reconnect-set")}${sLink("运行生图检查","会使用一次额度","probe")}`)}
 ${group("set-defaults","生成默认值",sSeg("defaults.ratio",["1:1","3:2","2:3","16:9","9:16","自动"].map(v=>[v,v]),"画幅")+sStep("defaults.count","数量","每张为独立会话",1,20)+sLink("润色 / 验收 / CLI 文本模型",esc(modelName(config.model)),"model-settings")+sSeg("defaults.effort",ef,"文本模型思考强度")+sSwitch("defaults.polish","帮我润色","默认关闭"),`<p class="g-foot">新建创作和“恢复默认值”使用这些参数；参数面板里的“设为默认”会写回这里。</p>`)}
-${group("set-image-source","图片模型来源",sSeg("imageBackend.source",StudioImageProvider.sources,"默认来源")+sLink("第三方 API",`<span data-image-api-label="settings">${esc(StudioImageProvider.current().configured?StudioImageProvider.label():'未配置')}</span>`,"image-api","", "地址、模型 ID 与 API 密钥"),`<p class="g-foot">创作时可单独切换图片模型来源。</p>`)}
-${group("set-text-source","语言模型来源",sLink("自定义语言模型 API",`<span data-text-api-label>${esc(StudioImageProvider.textLabel())}</span>`,"text-api","", "润色与超分验收"),`<p class="g-foot">启用后，新任务按调用是否带图选择已配置的语言模型。</p>`)}
+${group("set-image-source","图片模型来源",sLink("管理图片渠道",String(st.providers?.filter(p=>p.kind==='image').length||0)+" 个档位","channels-image")+sSeg("imageBackend.source",StudioImageProvider.sources,"默认来源")+sLink("第三方 API",`<span data-image-api-label="settings">${esc(StudioImageProvider.current().configured?StudioImageProvider.label():'未配置')}</span>`,"image-api","", "地址、模型 ID 与 API 密钥"),`<p class="g-foot">创作时可单独切换图片模型来源。</p>`)}
+${group("set-text-source","语言模型来源",sLink("管理语言模型",String(st.providers?.filter(p=>p.kind==='text').length||0)+" 个档位","channels-text")+sLink("自定义语言模型 API",`<span data-text-api-label>${esc(StudioImageProvider.textLabel())}</span>`,"text-api","", "润色与超分验收"),`<p class="g-foot">启用后，新任务按调用是否带图选择已配置的语言模型。</p>`)}
 ${group("set-backend","图片生成参数",sSeg("imageBackend.transport",[["images","图片直连"],["responses","Responses 流式"],["cli","CLI 兼容"]],"订阅生成通道")+sSeg("imageBackend.image_model",StudioQuickSettings.imageModels,"订阅图片模型")+sSeg("imageBackend.quality",[["auto","自动"],["low","低"],["medium","中"],["high","高"],["xhigh","极高"],["max","最大"]],"请求质量")+sStep("imageBackend.partial_images","订阅显影帧","0 为关闭",0,3)+sSwitch("imageBackend.fallback","允许订阅通道降级至 CLI","仅在确定未生成时切换"),`<p class="g-foot">第三方 API 的质量使用自动、低、中或高。选择极高或最大时，第三方 API 会使用自动质量。</p>`)}
 ${group("set-quick","速改",sSwitch("quick.keepSpec","保持原图规格","画幅与尺寸跟随原图")+sSwitch("quick.useRef","以原图为参考","关闭后只按文字重新生成")+sSeg("quick.into",[["same","原列表"],["none","无模板"]],"结果归入")+sLink("模型",esc(st.quick.model?modelName(st.quick.model):"跟随生成设置"),"model-quick")+sSeg("quick.effort",qef,"思考强度","速改通常不需要最高强度")+sSwitch("quick.notify","完成后提示","带“查看”按钮的提示"),`<p class="g-foot" id="qe-preview">${quickPreview()}</p>`)}
 ${group("set-upscale","超分",sSeg("upscale.factor",Object.keys(FACTORS).map(v=>[v,`${v} · ${FACTORS[v]} 级`]),"默认倍率")+sSwitch("upscale.autoSelect","失败时预选问题块","打开失败处理时自动勾选")+sSwitch("upscale.appendSystem","默认拼接超分系统提示","每个入口仍可单独选择")+sSwitch("upscale.includeSourceContext","默认附带原图历史描述","作为背景，不重复执行历史编辑")+sLink("默认任务统一要求",esc(st.upscale.injection.slice(0,12))+"…","inj-edit"))}
@@ -480,23 +504,36 @@ ${group("set-upscale-prompts","超分系统提示词",StudioUpscalePrompts.setti
 ${group("set-appearance","外观",sSeg("appearance.mode",[["system","跟随系统"],["light","浅色"],["dark","暗色"]],"颜色模式")+appearanceHTML())}
 ${group("set-display","显示",sSeg("motion",[["system","跟随系统"],["reduce","减少动效"],["full","完整动效"]],"动效"))}
 ${group("set-storage","服务器存储",`<div id="server-storage"><p class="note">正在读取空间使用情况…</p></div>`)}
+${group("set-portable","个人偏好",sLink("迁移偏好与提示词","JSON","portable-settings")+sLink("已固定的快捷设置",String(st.quickSettings?.length||0)+" 项","quick-review"))}
 ${group("set-more","其他",sLink("最近删除","","trash")+sLink("安装应用","Android / 主屏幕","install"))}
 <div class="g-card" data-layout="margin-bottom:12px"><button class="s-row danger" data-act="logout">退出登录</button></div>
 <p class="g-foot" data-layout="text-align:center">Image Studio</p>
 </div>`;}
 
   function meSheet(){openSheet({html:`<div class="sheet-hd"><button class="avatar" data-user-avatar data-act="avatar-edit" aria-label="更换头像" data-layout="width:48px;height:48px;font-size:18px">${avatar()}</button><div><b>${esc(account.username)}</b><span>${setup.authenticated?'订阅已连接':'订阅未连接'} · ${S.settings.concurrency} 路并发</span></div></div><button class="menu-row" data-act="settings">${icon('sliders',20)}<span>设置</span><span class="rt">账户、默认值、调用提示词</span></button><button class="menu-row" data-act="reconnect">${icon('refresh',20)}<span>重新连接工作台</span></button><button class="menu-row" data-act="trash">${icon('archive',20)}<span>最近删除</span></button><button class="menu-row" data-act="install">${icon('phone',20)}<span>安装应用</span></button><div class="menu-sep"></div><button class="menu-row danger" data-act="logout">${icon('logout',20)}<span>退出登录</span></button>`});}
-  let settingsVersion=0;
+  let settingsVersion=0,confirmedPreferences={};
   function settingsPayload(){const d=S.settings.defaults,q=S.settings.quick,u=S.settings.upscale;return {
     concurrency:S.settings.concurrency,max_attempts:S.settings.maxAttempts,model:config.model,effort:d.effort,
     defaults:{...prefs.defaults,ratio:ratio(d.ratio),count:d.count,size:size(d.size),transparent:d.transparent,polish:d.polish,stitch:factor(d.stitch)},
     quick:{...prefs.quick,keep_spec:q.keepSpec,use_ref:q.useRef,use_source_template:q.into==='same',effort:q.effort,notify:q.notify},
     upscale:{...prefs.upscale,factor:factor(u.factor),auto_select:u.autoSelect,default_injection:u.injection,append_system:u.appendSystem,include_source_context:u.includeSourceContext},
     appearance:S.settings.appearance,motion:S.settings.motion!=='reduce',motion_mode:S.settings.motion,notify:S.settings.notify,image_backend:S.settings.imageBackend,image_prompt:S.settings.prompts.call,polish_text_prompt:S.settings.prompts.polish,stitch_prompt:S.settings.prompts.tile};}
-  function settingChanged(p){const version=++settingsVersion,payload=settingsPayload(),el=topScreen(),sv=el&&$('#saved',el);if(sv){sv.innerHTML='保存中…';sv.classList.add('on');}
+  function settingChanged(p){const version=++settingsVersion,all=settingsPayload(),el=topScreen(),sv=el&&$('#saved',el);if(sv){sv.innerHTML='保存中…';sv.classList.add('on');}
     if(p==='motion')applyMotion();if(p.startsWith('appearance'))StudioTheme.apply(S.settings.appearance);if(p.startsWith('quick')){updQuickMeta();const qp=el&&$('#qe-preview',el);if(qp)qp.textContent=quickPreview();}
+    const fields={concurrency:['concurrency'],maxAttempts:['max_attempts'],notify:['notify'],appearance:['appearance'],motion:['motion_mode'],imageBackend:['image_backend'],defaults:['defaults','model','effort'],quick:['quick'],upscale:['upscale'],prompts:['image_prompt','polish_text_prompt','stitch_prompt']};
+    const chosen=new Set(p==='defaults'?['defaults','model','effort','image_backend']:(fields[p.split('.')[0]]||[]));
+    for(const key of Object.keys(all))if(JSON.stringify(all[key])!==JSON.stringify(confirmedPreferences[key]))chosen.add(key);
+    const payload=Object.fromEntries([...chosen].map(key=>[key,all[key]]));
     const promise=saveQueue.catch(()=>{}).then(()=>api('/api/settings',{method:'PATCH',body:payload}));saveQueue=promise;
-    promise.then(()=>{prefs={...prefs,...payload};config.effort=payload.effort;config.concurrency=payload.concurrency;config.max_attempts=payload.max_attempts;if(version===settingsVersion&&sv?.isConnected){sv.innerHTML=icon('check',14)+'已保存';sv.classList.remove('save-error');setTimeout(()=>sv.classList.remove('on'),1400);}refresh();}).catch(error=>{if(sv?.isConnected){sv.textContent='保存失败';sv.classList.add('save-error');}report(error);});return promise;}
+    promise.then(()=>{Object.assign(confirmedPreferences,JSON.parse(JSON.stringify(payload)));prefs={...prefs,...payload};for(const key of ['effort','concurrency','max_attempts'])if(key in payload)config[key]=payload[key];if(version===settingsVersion&&sv?.isConnected){sv.innerHTML=icon('check',14)+'已保存';sv.classList.remove('save-error');setTimeout(()=>sv.classList.remove('on'),1400);}refresh();}).catch(error=>{if(sv?.isConnected){sv.textContent='保存失败 · '+error.message;sv.classList.add('save-error');}report(error);});return promise;}
+  async function reloadPreferences({render=true}={}){
+    await saveQueue.catch(()=>{});
+    mapSettings(await api('/api/settings'));
+    if(!render)return;
+    const screen=Array.from(document.querySelectorAll('#screens .settings')).at(-1);
+    if(screen?.isConnected){const scroll=screen.querySelector('.set-scroll')?.scrollTop||0;screen.innerHTML=settingsHTML();hydrateIcons(screen);screen.querySelector('.set-scroll').scrollTop=scroll;await refreshSettings(screen);}
+    renderPage();
+  }
   async function refreshSettings(el){
     if(!el?.isConnected)return;
     const local=$('#cache-txt',el)?refreshLocalCache(el).catch(report):null;
@@ -613,7 +650,7 @@ ${group("set-more","其他",sLink("最近删除","","trash")+sLink("安装应用
     const im=img(V.list[V.i]),r=V.fitRect||fitRect(im);
     const regions=V.regions.map(g=>({x:Math.round((g.x-r.x)/r.w*im.w),y:Math.round((g.y-r.y)/r.h*im.h),width:Math.round(g.w/r.w*im.w),height:Math.round(g.h/r.h*im.h),prompt:(V.shared?V.sharedText:g.text).trim()}));
     for(const q of regions){q.x=clamp(q.x,0,im.w);q.y=clamp(q.y,0,im.h);q.width=Math.min(q.width,im.w-q.x);q.height=Math.min(q.height,im.h-q.y);if(q.width<16||q.height<16)throw new Error('每个选区的原图宽高至少需要 16 像素');if(!q.prompt)throw new Error('请填写每个选区的重绘要求');}
-    const result=await submit(`/api/assets/${im.id}/inpaint`,{regions,model:S.composer.model,effort:S.composer.effort});
+    const result=await submit(`/api/assets/${im.id}/inpaint`,{regions,model:S.composer.model,effort:S.composer.effort,...(S.composer.imageBackend?{image_backend:S.composer.imageBackend}:{})});
     await traverseHistory(()=>editor?.type==='redraw'&&layers.at(-1)===editor?1:0);
     toast(`${regions.length} 个区域已加入重绘任务`,{action:'查看',run:()=>goBatch(result.batch_id)});
   }
@@ -632,7 +669,7 @@ ${group("set-more","其他",sLink("最近删除","","trash")+sLink("安装应用
       if(stage?.diagnostic_available){try{diagnostic=await api(`/api/upscale/jobs/${jid}/diagnostics?level=${stage.index}`);}catch(error){diagnosticError='诊断图暂不可用：'+error.message;}}
       else diagnosticError=d.upscale_plan?.cache_cleared?'中间缓存已清理，本级没有可复用的图块。':'本级尚未建立切图检查点。';
       if(!valid())return;
-      if(diagnostic&&u)u.levels[u.cur].tiles=diagnostic.tiles.map(t=>({...t,i:t.index,state:{ready:'done'}[t.state]||t.state,stage:0}));
+      if(diagnostic&&u)u.levels[u.cur].tiles=diagnostic.tiles.map(t=>({...t,i:t.index,state:{ready:'done',covered:'done'}[t.state]||t.state,stage:0}));
       Object.assign(FX,{job:d,task:{...task(d),up:u},diag:diagnostic,diagnosticError,level:stage?.index||d.recovery?.level||1,comparison:null,jid});
       await back();renderFailure(b?.id||d.batch_id);
     }catch(error){if(valid())swapSheet(wait,'失败处理',`<p class="form-err">${esc(error.message)}</p><button class="secondary" data-act="task-info" data-id="${jid}">返回任务详情</button>`);else report(error);}
@@ -649,9 +686,13 @@ ${group("set-more","其他",sLink("最近删除","","trash")+sLink("安装应用
       case 'avatar-edit':StudioAvatar.open({api,current:()=>account.avatar_url,updated:url=>{account.avatar_url=url;$$('[data-user-avatar]').forEach(el=>el.innerHTML=avatar());},report});break;
       case 'accent-set':S.settings.appearance.accent=a.dataset.color;paintAccent();await settingChanged('appearance.accent');break;
       case 'settings':await back();openSettings();break;
-      case 'image-api':StudioImageProvider.open();break;
-      case 'text-api':StudioImageProvider.open({kind:'text'});break;
-      case 'params-reset':Object.assign(S.composer,defaultComposer(),{prompt:S.composer.prompt,refs:S.composer.refs,template:S.composer.template,ack:S.composer.ack});if(a.closest('.sheet-layer'))swapSheet(a.closest('.sheet-layer'),null,paramsBody());refresh();saveDraft();toast('已恢复默认参数');break;
+      case 'settings-jump':document.getElementById(a.dataset.to)?.scrollIntoView({block:'start'});break;
+      case 'channels-image':case 'channels-text':await reloadPreferences();StudioChannels.manage(k==='channels-image'?'image':'text');break;
+      case 'portable-settings':StudioChannels.portable();break;
+      case 'quick-review':openSheet({title:'快捷设置',html:(S.settings.quickSettings||[]).map(pin=>`<div class="s-row">${esc(pin.label||pin.key)} <span>${esc(String(pin.value))}</span></div>`).join('')+'<p class="note">在创作参数中长按选项可固定，在快捷栏长按可改名、排序或移除。</p>'});break;
+      case 'image-api':StudioChannels.editCurrent('image');break;
+      case 'text-api':StudioChannels.editCurrent('text');break;
+      case 'params-reset':Object.assign(S.composer,defaultComposer(),{prompt:S.composer.prompt,refs:S.composer.refs,template:S.composer.template,ack:S.composer.ack});if(a.closest('.sheet-layer'))swapSheet(a.closest('.sheet-layer'),null,paramsBody());refresh();toast('已恢复默认参数');break;
       case 'params-default':{const c=S.composer;if(c.imageBackend)S.settings.imageBackend={...S.settings.imageBackend,...c.imageBackend};Object.assign(S.settings.defaults,{ratio:c.ratio,count:c.count,size:c.size,polish:c.polish,transparent:c.transparent,stitch:c.stitch,effort:c.effort});config.model=c.model;await settingChanged('defaults');toast('已设为默认',{action:'去设置',run:()=>closeOverlays().then(()=>openSettings('set-defaults'))});break;}
       case 'pe-save':{const key=a.dataset.k,text=$('#pe-text').value;if(text.trim().length<20||!text.includes('{prompt}'))throw new Error('至少 20 字符，且必须包含 {prompt}');const old=S.settings.prompts[key];S.settings.prompts[key]=text;try{await settingChanged('prompts');await back();const badge=$('#pb-'+key);if(badge)badge.innerHTML=promptBadge(key);toast('已保存，只影响之后的新任务');}catch(e){S.settings.prompts[key]=old;}break;}
       case 'inj-save':S.settings.upscale.injection=$('#inj-text').value.trim();await settingChanged('upscale.injection');await back();{const r=$('[data-act="inj-edit"] .s-r',topScreen());if(r)r.innerHTML=esc(S.settings.upscale.injection.slice(0,12))+'…'+icon('chevr',16);}break;
@@ -723,6 +764,8 @@ ${group("set-more","其他",sLink("最近删除","","trash")+sLink("安装应用
       case 'im-fav':{const layer=a.closest('.sheet-layer'),revision=layer?.dataset.revision;rememberAsset(await api('/api/assets/'+id,{method:'PATCH',body:{favorite:!assets.get(id).fav}}));projectImages();await closeOwnedSheet(layer,revision);if(S.worksTab==='favorites')await loadWorks('favorites');if(!V.open)refresh();toast(assets.get(id).fav?'已收藏':'已取消收藏');break;}
       case 'copy-prompt':await navigator.clipboard.writeText(assets.get(id)?.prompt||'');toast('提示词已复制');break;
       case 'rd-submit':await redraw();break;
+      case 'tile-plan':await StudioTilePlans.edit({asset:id=>assets.get(id),api,refresh:()=>{refresh();for(const layer of $$('#layers .sheet-layer[data-up-source]'))paintSheetPlan(layer);}},a);break;
+      case 'tile-repair':await StudioTilePlans.repair({api,post,asset:id=>assets.get(id),job:id=>details.get(id)||jobs.get(id),refreshData},a);break;
       case 'up-f':{const L=a.closest('.sheet-layer');L.dataset.f=a.dataset.v;$$('#upo .opt',L).forEach(b=>b.classList.toggle('on',b===a));paintSheetPlan(L);break;}
       case 'up-go':{const L=a.closest('.sheet-layer'),revision=L.dataset.revision;await startUpscale(id,L.dataset.f,$('#up-inj',L).value.trim(),null,L.dataset.promptScope);await closeOwnedSheet(L,revision);break;}
       case 'up-start':{if(!S.upc.src)throw new Error('先选择要超分的原图');if(!getPlan(assets.get(S.upc.src),S.upc.factor)?.stages)throw new Error('请等待切图预算计算完成');a.disabled=true;try{const f=S.upc.factor;await startUpscale(S.upc.src,f,$('#cu-inj').value.trim(),()=>{if(!a.isConnected)return;$('#gen-done').textContent='已加入 '+f;a.classList.add('done');flyDot(a,$('.tab[data-tab="queue"] .ti'));setTimeout(()=>a.classList.remove('done'),1700);});}finally{a.disabled=false;}break;}
@@ -753,10 +796,11 @@ ${group("set-more","其他",sLink("最近删除","","trash")+sLink("安装应用
   addEventListener('beforeinstallprompt' ,e=>{e.preventDefault();installPrompt=e;});
   app.addEventListener('input',saveDraft);app.addEventListener('click',()=>setTimeout(saveDraft,0));
   addEventListener('pagehide',suspendPage);
+  document.addEventListener('freeze',suspendPage);document.addEventListener('resume',wake);
   document.addEventListener('visibilitychange',()=>{if(document.hidden)suspendPage();else wake();});
   const safe=fn=>(...args)=>Promise.resolve().then(()=>fn(...args)).catch(report);
-  return {boot,api,report,action,ensureTemplates,fetchTemplate,useFolderRecipe,refreshTasks:refreshData,asset:id=>assets.get(id),ingestLibrary:list=>{list.forEach(a=>rememberAsset(a));},
-    pageConnection:ok=>network?.visibleData(ok),confirmTaskDeletion,makeUp,planHTML,settingsHTML,avatar,setComposerRefs,saveDraft,sessionScope:()=>authState?.cache_scope||'',saveQuickSettings:items=>api('/api/settings',{method:'PATCH',body:{quick_settings:items}}),taskInfo,cloneUpscale,username:()=>account.username||"",requestedRatio:id=>labelRatio(jobs.get(assets.get(id)?.job_id)?.options.ratio||"auto"),settingChanged,refreshSettings,modelName,backendLabel:()=>StudioQuickSettings.source()==='api'?'第三方 API · '+StudioImageProvider.label():`${StudioQuickSettings.backend().image_model} · ${StudioQuickSettings.quality()}`,models:()=>models,config:()=>config,loadCollection,batchMore:()=>batchOffset<batchTotal,
+  return {boot,api,report,action,reloadPreferences,ensureTemplates,fetchTemplate,useFolderRecipe,refreshTasks:refreshData,asset:id=>assets.get(id),ingestLibrary:list=>{list.forEach(a=>rememberAsset(a));},
+    pageConnection:ok=>network?.visibleData(ok),confirmTaskDeletion,makeUp,planHTML,settingsHTML,avatar,setComposerRefs,saveDraft,sessionScope:()=>authState?.cache_scope||'',saveQuickSettings:items=>api('/api/settings',{method:'PATCH',body:{quick_settings:items}}),taskInfo,cloneUpscale,username:()=>account.username||"",requestedRatio:id=>labelRatio(jobs.get(assets.get(id)?.job_id)?.options.ratio||"auto"),settingChanged,refreshSettings,modelName,backendLabel:()=>StudioQuickSettings.source()==='api'?(StudioChannels.selected()?.name||'第三方 API')+' · '+(StudioChannels.selected()?.model||StudioImageProvider.label()):`${StudioQuickSettings.backend().image_model} · ${StudioQuickSettings.quality()}`,models:()=>models,config:()=>config,loadCollection,batchMore:()=>batchOffset<batchTotal,
     generate:safe(generate),reroll:safe(reroll),deleteImage:safe(deleteImage),loadTemplate:safe(loadTemplate),infoSheet:safe(infoSheet),upscaleSheet,pickerSheet:safe(pickerSheet),meSheet,tplSheet,tplSaveForm,openFailure:safe(openFailure),fxView,fxSubmit:safe(fxSubmit),sendQuick,editImage,
     workItems,workState,loadWorks,bulkAssets,stop(){network?.stop();stopped=true;sessionEpoch++;bootVersion++;clearTimeout(polling);cancelReads();for(const request of [...requests])request.cancel();}};
 })();

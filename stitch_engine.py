@@ -89,7 +89,11 @@ def prepare(folder, factor):
         box=tile['box'];crop=imaging.to_pil(image.crop(box[0],box[1],box[2]-box[0],box[3]-box[1]))
         crop.save(folder/"crops"/f'{tile["index"]}.png')
         index=tile['index'];source=folder/'crops'/f'{index}.png';cache=folder/'diagnostics'/f'background-{index}.json'
-        if not (folder/'redraw'/f'{index}.png').exists() or (folder/'diagnostics'/f'local-{index}.json').exists():
+        mode=tile.get('mode','auto')
+        if mode=='interpolate':
+            backgrounds[str(index)]={'eligible':True,'manual':True,'source_sha256':imaging.file_sha(source),
+                                     'version':smooth_background.VERSION}
+        elif mode!='model' and (not (folder/'redraw'/f'{index}.png').exists() or (folder/'diagnostics'/f'local-{index}.json').exists()):
             digest=imaging.file_sha(source)
             try:background=json.loads(cache.read_text(encoding='utf-8'))
             except (OSError,ValueError):background={}
@@ -203,7 +207,11 @@ def register_tile(folder,index):
     native_ratio=min(redraw.shape[1]/tile['size'][0],redraw.shape[0]/tile['size'][1])
     minimum=plan.get('min_native_ratio',.75)
     if native_ratio<minimum:raise StitchError(f"第 {index+1} 块原生尺寸不足目标的 {minimum:.0%}，需要细分或重新生成")
-    affine,metrics=affine_register(original,redraw)
+    if tile.get('mode')=='interpolate' and (folder/'diagnostics'/f'local-{index}.json').is_file():
+        # Local interpolation was produced directly from this exact crop in source coordinates.
+        affine=np.eye(2,3);metrics={'method':'manual_interpolation','accepted':True,'matrix':affine.tolist()}
+    else:
+        affine,metrics=affine_register(original,redraw)
     metrics.update(generated_dimensions=[redraw.shape[1],redraw.shape[0]],target_dimensions=tile['size'],native_resolution_ratio=native_ratio)
     h,w=original.shape[:2];rh,rw=redraw.shape[:2]
     scales=np.array([plan['output_size'][0]/plan['width'],plan['output_size'][1]/plan['height']])
@@ -224,6 +232,9 @@ def register_tile(folder,index):
         for neighbour in plan['tiles']:
             if neighbour['index']==index:continue
             nx,ny=neighbour['corner'];nw,nh=neighbour['size']
+            if neighbour.get('patch'):
+                nx,ny,nr,nb=[round(v*scales[n%2]) for n,v in enumerate(neighbour['core'])]
+                nw,nh=nr-nx,nb-ny
             left,top=max(cx0,nx),max(cy0,ny)
             right,bottom=min(cx1,nx+nw),min(cy1,ny+nh)
             if right>left and bottom>top:
@@ -293,12 +304,42 @@ def validate_actual_coverage(folder,plan):
         for tile in plan['tiles']:
             tx,ty=tile['corner'];tw,th=tile['size'];left,top=max(x0,tx),max(y0,ty);right,bottom=min(x1,tx+tw),min(y1,ty+th)
             if right<=left or bottom<=top:continue
-            mask=cv2.imread(str(Path(folder)/'masks'/f"valid-{tile['index']}.png"),cv2.IMREAD_GRAYSCALE)
+            mask=read_mask(Path(folder),'valid',tile['index'])
             if mask is None:raise StitchError(f"第 {tile['index']+1} 块缺少实际覆盖掩码，需重新补绘")
+            if tile.get('patch'):
+                l,t,r,b=[round(v*(sx if n%2==0 else sy)) for n,v in enumerate(tile['core'])]
+                left,top,right,bottom=max(left,l),max(top,t),min(right,r),min(bottom,b)
+                if right<=left or bottom<=top:continue
             target=covered[top-y0:bottom-y0,left-x0:right-x0]
             cv2.bitwise_or(target,mask[top-ty:bottom-ty,left-tx:right-tx],dst=target)
         missing=int(np.count_nonzero(covered==0))
         if missing:raise StitchError(f"第 {owner['index']+1} 块实际覆盖仍缺失 {missing} 像素，需重新补绘该块")
+
+
+def apply_patch_masks(folder,tiles):
+    """Later patch cores own their valid pixels. Keep previous coverage under invalid pixels."""
+    underlying=[t for t in tiles if not t.get('patch')]
+    for patch in (tile for tile in tiles if tile.get('patch')):
+        i=patch['index'];px,py=patch['corner']
+        valid=read_mask(folder,'valid',i)
+        left,top,right,bottom=[2*v for v in patch['core']]
+        mask=np.zeros_like(valid)
+        mask[top-py:bottom-py,left-px:right-px]=valid[top-py:bottom-py,left-px:right-px]
+        write_png(folder/'masks'/f'seam-{i}.png',mask)
+        for lower in underlying:
+            j=lower['index'];x,y=lower['corner'];w,h=lower['size']
+            l,t,r,b=max(x,left),max(y,top),min(x+w,right),min(y+h,bottom)
+            if l>=r or t>=b:continue
+            base=read_mask(folder,'seam',j)
+            base[t-y:b-y,l-x:r-x][mask[t-py:b-py,l-px:r-px]!=0]=0
+            write_png(folder/'masks'/f'seam-{j}.png',base)
+        underlying.append(patch)
+
+
+def read_mask(folder,kind,index):
+    path=folder/'masks'/f'{kind}-{index}.png'
+    # imdecode supports Windows workspace paths containing Unicode.
+    return cv2.imdecode(np.fromfile(path,dtype=np.uint8),cv2.IMREAD_GRAYSCALE)
 
 
 def compose(folder):
@@ -314,31 +355,33 @@ def compose(folder):
         if not corrected_path.exists():
             image=read_bgr(folder/"registered"/f"{i}.png")
             reference=cv2.resize(read_bgr(folder/"crops"/f"{i}.png"),tuple(tile["size"]),interpolation=cv2.INTER_CUBIC)
-            mask=cv2.imread(str(folder/"masks"/f"valid-{i}.png"),cv2.IMREAD_GRAYSCALE)
+            mask=read_mask(folder,'valid',i)
             write_png(corrected_path,color_match(image,reference,mask))
     report(folder,"color",count,count)
     width,height=plan["output_size"]
     report(folder,"seams")
     # Graph Cut uses downsampled color/gradient costs. Registration stays affine at full resolution.
     seam_scale=min(1,1600/max(width,height));images=[];masks=[];corners=[];seam_sizes=[]
-    for tile in plan["tiles"]:
+    base_tiles=[tile for tile in plan['tiles'] if not tile.get('patch')]
+    for tile in base_tiles:
         i=tile["index"];x,y=tile["corner"]
         corner=(round(x*seam_scale),round(y*seam_scale))
         size=(max(1,round((x+tile["size"][0])*seam_scale)-corner[0]),max(1,round((y+tile["size"][1])*seam_scale)-corner[1]))
         image=cv2.resize(read_bgr(folder/"corrected"/f"{i}.png"),size,interpolation=cv2.INTER_AREA)
-        mask=cv2.imread(str(folder/"masks"/f"valid-{i}.png"),cv2.IMREAD_GRAYSCALE)
+        mask=read_mask(folder,'valid',i)
         images.append(cv2.UMat(image.astype(np.float32)));masks.append(cv2.UMat(cv2.resize(mask,size,interpolation=cv2.INTER_NEAREST)))
         corners.append(corner);seam_sizes.append(size)
     finder=cv2.detail_GraphCutSeamFinder("COST_COLOR_GRAD")
-    found=finder.find(images,corners,masks)
+    found=finder.find(images,corners,masks) if images else None
     if found is not None: masks=found
-    for tile,mask in zip(plan["tiles"],masks):
+    for tile,mask in zip(base_tiles,masks):
         i=tile["index"];small=mask.get() if hasattr(mask,"get") else mask
         small=cv2.dilate(small,np.ones((3,3),np.uint8))
         seam=cv2.resize(small,tuple(tile["size"]),interpolation=cv2.INTER_NEAREST)
-        valid=cv2.imread(str(folder/"masks"/f"valid-{i}.png"),cv2.IMREAD_GRAYSCALE)
+        valid=read_mask(folder,'valid',i)
         write_png(folder/"masks"/f"seam-{i}.png",cv2.bitwise_and(seam,valid))
     del finder,found,images,masks
+    apply_patch_masks(folder,plan['tiles'])
     report(folder,"seams",1,1)
     # A halo wider than 2**7 keeps seven-band block boundaries outside each saved core.
     output=np.memmap(folder/"canvas.rgb",dtype=np.uint8,mode="w+",shape=(height,width,3))
@@ -354,7 +397,7 @@ def compose(folder):
                 tx,ty=tile["corner"];tw,th=tile["size"];left=max(tx,bx0);top=max(ty,by0);right=min(tx+tw,bx1);bottom=min(ty+th,by1)
                 if right<=left or bottom<=top: continue
                 i=tile["index"];image=read_bgr(folder/"corrected"/f"{i}.png")[top-ty:bottom-ty,left-tx:right-tx]
-                mask=cv2.imread(str(folder/"masks"/f"seam-{i}.png"),cv2.IMREAD_GRAYSCALE)[top-ty:bottom-ty,left-tx:right-tx]
+                mask=read_mask(folder,'seam',i)[top-ty:bottom-ty,left-tx:right-tx]
                 blender.feed(image.astype(np.int16),mask,(left,top))
             result,coverage=blender.blend(None,None)
             core=result[y0-by0:y1-by0,x0-bx0:x1-bx0]

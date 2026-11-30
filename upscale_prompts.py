@@ -167,6 +167,8 @@ def compile_image(options, plan, tile, source_description='', level=1, feedback=
         ('requirements', bool(values['task_requirements']), 'task'), ('repair', bool(values['repair_request']), 'repair'), ('retry', bool(feedback), 'call')):
         template = (repair.get('template', templates[key]) if repair.get('append_system', True) else '{repair_request}') if key == 'repair' and repair else templates[key]
         components.append({'key': key, 'label': LABELS[key], 'enabled': bool(enabled), 'scope': scope, 'text': render(template, values)})
+    if tile.get('note'):
+        components.append({'key':'tile_note','label':'本块补充说明','enabled':True,'scope':'tile','text':tile['note']})
     values['prompt'] = '\n\n'.join(item['text'] for item in components if item['enabled'])
     instruction = render(templates['image_call'], values)
     return {'schema': frozen['schema'], 'snapshot_revision': frozen['revision'], 'execution_identity': execution_identity(options),

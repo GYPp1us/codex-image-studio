@@ -7,6 +7,7 @@ from typing import Literal
 from fastapi import Depends, HTTPException
 from pydantic import BaseModel, Field
 from quick_settings import QuickSetting
+from generation_runtime import ImageSettings
 from generation_choices import AspectRatio,ImageSize,UpscaleFactor
 
 
@@ -48,14 +49,15 @@ class Appearance(BaseModel):
 
 
 def preferences(studio):
+    motion_mode = studio.setting('motion_mode', 'system' if studio.setting('motion', True) else 'reduce')
     pins=[]
     for pin in studio.setting('quick_settings', []) or []:
         try:pins.append(QuickSetting.model_validate(pin).model_dump())
         except (ValueError,TypeError):continue
     return {key: model(**studio.setting(key, {})).model_dump() for key, model in
             (('defaults', GenerationDefaults), ('quick', QuickDefaults), ('upscale', UpscaleDefaults), ('appearance', Appearance))} | {
-                'motion': studio.setting('motion', True),
-                'motion_mode': studio.setting('motion_mode', 'system'), 'notify': studio.setting('notify', False),
+                'motion': motion_mode!='reduce',
+                'motion_mode': motion_mode, 'notify': studio.setting('notify', False),
                 'quick_settings': pins}
 
 
@@ -70,6 +72,7 @@ def validate_regions(size, regions):
 
 
 class QuickEditInput(BaseModel):
+    image_backend: ImageSettings | None = None
     prompt: str = Field(min_length=1, max_length=24000)
     spec: QuickEditSpec | None = None
 
@@ -121,7 +124,7 @@ def register(app, studio):
         model, effort = quick_model(studio, config)
         spec = body.spec or QuickEditSpec(**studio.setting('defaults', {}))
         return await studio.add_jobs(studio.JobInput(prompt=body.prompt, refs=[aid] if config.use_ref else [], source_asset_id=aid,
-            quick_edit=True, quick_keep_spec=config.keep_spec, quick_use_ref=config.use_ref,
+            quick_edit=True, quick_keep_spec=config.keep_spec, quick_use_ref=config.use_ref, image_backend=body.image_backend,
             ratio='auto' if config.keep_spec else spec.ratio, size='auto' if config.keep_spec else spec.size, polish=config.polish,
             transparent=bool(json.loads(origin['options']).get('transparent')) if origin else False,
             model=model, effort=effort, template_id=template), session)

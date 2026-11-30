@@ -60,6 +60,13 @@ const StudioQuickSettings=(()=>{
     return order.flatMap(unit=>unit.pins);
   }
   function available(pin){
+    const caps=typeof StudioChannels!=='undefined'&&StudioChannels.selected()?.capabilities;
+    if(caps){
+      if(pin.key==='ratio'&&!caps.ratios.includes(pin.value))return false;
+      if(pin.key==='size'&&!caps.sizes.includes(pin.value))return false;
+      if(pin.key==='transparent'&&!caps.transparent)return false;
+      if(pin.key==='stitch'&&pin.value&&(!caps.edit||!caps.max_references))return false;
+    }
     if(pin.key==='model')return StudioService.models().some(model=>model.id===pin.value);
     if(pin.key==='effort')return StudioService.models().find(model=>model.id===S.composer.model)?.efforts.includes(pin.value);
     if(source()==='api'&&(['image_model','transport','partial_images','fallback'].includes(pin.key)||pin.key==='quality'&&!apiQuality.has(pin.value)))return false;
@@ -127,7 +134,7 @@ const StudioQuickSettings=(()=>{
       const value=String(S.composer.count);
       if(output.textContent!==value)output.textContent=value;
     }
-    StudioImageProvider.paint();
+    StudioImageProvider.paint();if(typeof StudioChannels!=='undefined')StudioChannels.paint();
   }
   function apply(pin){
     if(pin.key==='source'&&pin.value==='api'&&!StudioImageProvider.current().configured){

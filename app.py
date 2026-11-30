@@ -26,10 +26,11 @@ from urllib.parse import parse_qs, urlsplit
 import httpx
 
 from fastapi import Depends, FastAPI, File, HTTPException, Request, UploadFile
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from PIL import Image, ImageOps, UnidentifiedImageError
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 from stitch_workflow import DEFAULT_STITCH_PROMPT, normalize_redraw_prompt
 from cli_scheduler import CallPool
 import image_runtime as imaging
@@ -41,6 +42,7 @@ import account_profile
 import upscale_prompts
 import generation_runtime
 import image_provider
+import provider_profiles
 import text_provider
 import workspace_shell
 import library_tree
@@ -165,6 +167,7 @@ def initialize():
         CREATE TABLE IF NOT EXISTS templates(id TEXT PRIMARY KEY,text TEXT,title TEXT,favorite INTEGER DEFAULT 0,created REAL,updated REAL,refs TEXT NOT NULL DEFAULT '[]',options TEXT NOT NULL DEFAULT '{}');
         """)
         generation_runtime.initialize(c)
+        provider_profiles.initialize(c)
         prompt_columns = {r[1] for r in c.execute("PRAGMA table_info(prompts)")}
         new_prompt_refs = "refs" not in prompt_columns
         if new_prompt_refs:
@@ -362,6 +365,23 @@ async def lifespan(app):
 
 
 app = FastAPI(title="Image Studio", version="2.0.0-rc3", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+
+
+@app.exception_handler(RequestValidationError)
+async def readable_validation_error(request, error):
+    # Validation inputs can contain credentials. Preserve the framework's field/message array.
+    messages = {'missing':'缺少必填值', 'literal_error':'请选择受支持的选项', 'extra_forbidden':'含有未支持的设置',
+                'int_parsing':'请输入整数','int_type':'请输入整数','bool_parsing':'请输入有效的开关值',
+                'greater_than_equal':'数值低于允许范围','less_than_equal':'数值超过允许范围',
+                'string_too_short':'文本太短','string_too_long':'文本过长','json_invalid':'JSON 格式无效'}
+    detail=[]
+    for item in error.errors()[:8]:
+        kind=item['type']
+        loc=[part for part in item.get('loc',()) if type(part) is int or isinstance(part,str) and part in VALIDATION_FIELDS]
+        field='.'.join(str(part) for part in loc if part not in ('body','query','path'))
+        message=messages.get(kind,'请检查字段格式与允许范围')
+        detail.append({'loc':loc,'type':kind,'msg':f'{field}：{message}' if field else message})
+    return JSONResponse({'detail':detail},status_code=422,headers={'Cache-Control':'no-store'})
 
 
 @app.middleware("http")
@@ -566,6 +586,7 @@ async def models(refresh: bool = False, session=Depends(require_user)):
 
 
 class Settings(BaseModel):
+    model_config = ConfigDict(extra='forbid')
     concurrency: int = Field(default=2, ge=1, le=4)
     max_attempts: int = Field(default=3, ge=1, le=5)
     paused: bool = False
@@ -588,12 +609,28 @@ class Settings(BaseModel):
     notify: bool | None = None
     quick_settings: list[QuickSetting] | None = Field(default=None,max_length=24)
 
+    @field_validator('image_backend','defaults','quick','upscale','appearance','upscale_system_prompts',mode='before')
+    @classmethod
+    def known_fields(cls, value, info):
+        models={'image_backend':generation_runtime.ImageSettings,'defaults':GenerationDefaults,'quick':QuickDefaults,
+                'upscale':UpscaleDefaults,'appearance':Appearance,'upscale_system_prompts':upscale_prompts.PromptPatch}
+        if isinstance(value,dict) and set(value)-set(models[info.field_name].model_fields):
+            raise ValueError('含有未支持的设置')
+        return value
+
     @field_validator('quick_settings')
     @classmethod
     def unique_quick_settings(cls,pins):
         if pins is not None and len({(pin.key,pin.value) for pin in pins})!=len(pins):
             raise ValueError('快速设置不能重复固定同一个值')
         return pins
+
+
+VALIDATION_FIELDS = {'body','query','path','username','password','api_key','token','prompt','refs','regions','region',
+                     'width','height','x','y','ratio','size','factor','name','revision','value','key','label','count',
+                     'file','id','offset','limit','source_asset_id', *Settings.model_fields,*generation_runtime.ImageSettings.model_fields,
+                     *GenerationDefaults.model_fields,*QuickDefaults.model_fields,*UpscaleDefaults.model_fields,*Appearance.model_fields,
+                     *upscale_prompts.PromptPatch.model_fields}
 
 
 @app.patch("/api/settings")
@@ -604,20 +641,73 @@ def settings(body: Settings, session=Depends(require_user)):
     for template in (body.call_prompt, body.polish_prompt, body.stitch_prompt, body.image_prompt, body.polish_text_prompt):
         if template is not None and "{prompt}" not in template:
             raise HTTPException(400, "调用提示词必须包含 {prompt} 变量")
-    updated_prompts=None
-    if body.upscale_system_prompts is not None:
-        updated_prompts=upscale_prompts.load_templates(sys.modules[__name__]) | body.upscale_system_prompts.model_dump(exclude_none=True,exclude_unset=True)
-        try:upscale_prompts.validate_templates(updated_prompts)
-        except ValueError as error:raise HTTPException(400,str(error)) from error
-    for key, value in body.model_dump(exclude_none=True,exclude_unset=True).items():
-        if key=='stitch_prompt':value=normalize_redraw_prompt(value)
-        if key=='upscale_system_prompts':value=updated_prompts
-        if key=='image_backend':value=setting('image_backend', {}) | value
-        set_setting(key, value)
+    changes = body.model_dump(exclude_unset=True)
+    if 'motion' in changes and not changes.get('motion_mode'):
+        changes['motion_mode'] = 'system' if changes['motion'] else 'reduce'
+    changes.pop('motion', None)
+    with db() as conn:
+        conn.execute('BEGIN IMMEDIATE')
+        for key,value in changes.items():
+            if value is None:
+                continue
+            if key == 'stitch_prompt':
+                value = normalize_redraw_prompt(value)
+            if isinstance(value,dict):
+                row = conn.execute('SELECT value FROM settings WHERE key=?',(key,)).fetchone()
+                value = (json.loads(row[0]) if row else {}) | value
+            if key == 'upscale_system_prompts':
+                try:
+                    upscale_prompts.validate_templates(upscale_prompts.DEFAULTS | value)
+                except ValueError as error:
+                    raise HTTPException(400,str(error)) from None
+            if key == 'image_backend' and value.get('source') == 'api' and value.get('profile_id'):
+                if not conn.execute("SELECT 1 FROM provider_profiles WHERE kind='image' AND id=?",(value['profile_id'],)).fetchone():
+                    raise HTTPException(409,'选择的图片档位已移除，请重新选择')
+            conn.execute('INSERT OR REPLACE INTO settings VALUES (?,?)',(key,json.dumps(value)))
+        if 'motion_mode' in changes:
+            conn.execute("DELETE FROM settings WHERE key='motion'")
     STORAGE.invalidate()
     WAKE.set()
     if CALL_POOL:CALL_POOL.notify()
     return {"ok": True}
+
+
+PORTABLE_SETTINGS = ('defaults','quick','upscale','appearance','motion_mode','notify','quick_settings','concurrency','max_attempts',
+                     'model','effort','image_backend',
+                     'image_prompt','polish_text_prompt','stitch_prompt','call_prompt','polish_prompt','upscale_system_prompts')
+
+
+@app.get('/api/settings/preferences/export')
+def export_preferences(session=Depends(require_user)):
+    values = preferences(sys.modules[__name__]) | call_settings(session)
+    values.update(concurrency=setting('concurrency',2),max_attempts=setting('max_attempts',3),
+                  model=setting('model',MODEL),effort=setting('effort',EFFORT))
+    values['image_backend']={key:value for key,value in values['image_backend'].items() if key not in ('source','profile_id')}
+    portable = provider_profiles.redact_preferences(sys.modules[__name__],{key:values[key] for key in PORTABLE_SETTINGS})
+    return {'format':'image-studio/preferences','version':1,'preferences':portable}
+
+
+@app.post('/api/settings/preferences/import')
+async def import_preferences(request: Request, session=Depends(require_user)):
+    data = bytearray()
+    async for chunk in request.stream():
+        data.extend(chunk)
+        if len(data)>512*1024:
+            raise HTTPException(413,'偏好文件超过 512 KiB')
+    try:
+        doc = json.loads(data)
+        if not isinstance(doc,dict) or doc.get('format') != 'image-studio/preferences' or doc.get('version') != 1:
+            raise ValueError()
+        fields = doc['preferences']
+        if not isinstance(fields,dict) or not fields or set(fields) - set(PORTABLE_SETTINGS):
+            raise ValueError()
+        if isinstance(fields.get('image_backend'),dict) and {'source','profile_id'} & set(fields['image_backend']):
+            raise ValueError()
+        body = Settings.model_validate(provider_profiles.redact_preferences(sys.modules[__name__], fields))
+    except (KeyError,ValueError,TypeError,RecursionError,ValidationError):
+        raise HTTPException(400,'偏好文件格式、版本或字段值无效') from None
+    settings(body, session)
+    return {'ok':True, 'fields':list(fields)}
 
 
 @app.post("/api/setup/finish")
@@ -722,7 +812,7 @@ async def cancel_login(session=Depends(require_user)):
 def serialize_asset(a):
     if not a:
         return None
-    large=a['width']*a['height']>16_000_000 or max(a['width'],a['height'])>8192
+    large=max(a['width'],a['height'])>1600
     if 'job_options' in a:
         options=a.pop('job_options')
     else:
@@ -946,6 +1036,7 @@ from generation_choices import ImageSize,UpscaleFactor
 
 
 class JobInput(BaseModel):
+    tile_layouts: list[dict] | None = Field(default=None, max_length=3)
     prompt: str = Field(min_length=1, max_length=24000)
     refs: list[str] = Field(default_factory=list, max_length=8)
     count: int = Field(default=1, ge=1, le=20)
@@ -993,9 +1084,11 @@ def serialize_job(j,full=False):
     if not full:
         if frozen_generation:=j['options'].get('generation'):
             j['options']['generation']={key:frozen_generation[key] for key in ('schema','image_backend') if key in frozen_generation}
+            if profile := frozen_generation.get('api'):
+                j['options']['generation']['api']={key:profile[key] for key in ('profile_id','name','model','protocol','preset') if key in profile}
         frozen=j['options'].pop('upscale_prompts',None)
         if frozen:j['options']['upscale_prompt_summary']={key:frozen.get(key) for key in ('schema','revision','policy')}
-        for key in ('call_prompt','redraw_call_prompt','stitch_prompt','source_description','repair_scopes'):j['options'].pop(key,None)
+        for key in ('call_prompt','redraw_call_prompt','stitch_prompt','source_description','repair_scopes','tile_layouts','repair_layouts'):j['options'].pop(key,None)
         j.pop('progress_detail',None)
     return j
 
@@ -1036,6 +1129,9 @@ def stage_from_event(event):
 
 
 def job_uses_subscription(body, generation):
+    if body.source_asset_id and body.stitch and body.tile_layouts:
+        from tile_layout import entirely_local
+        if entirely_local(body.tile_layouts,body.stitch):return False
     needs_text = body.polish or body.stitch or body.after_upscale
     return generation['image_backend']['source'] == 'subscription' or (needs_text and not generation.get('text_api'))
 
@@ -1065,6 +1161,8 @@ def _create_jobs(body, generation=None):
         raise HTTPException(400,'速改需要一张原图，且不能同时超分')
     if body.source_asset_id and not body.stitch and not editing and not body.quick_edit:
         raise HTTPException(400, "发送现有图片到超分时必须选择倍率")
+    if body.tile_layouts and not (body.stitch and body.source_asset_id):
+        raise HTTPException(400,'自定义切图需要选择超分原图')
     if body.source_asset_id:
         source=query('SELECT * FROM assets WHERE id=?',(body.source_asset_id,),True)
         if not source or source.get('deleted'):raise HTTPException(400,'原图不存在或已删除')
@@ -1073,13 +1171,15 @@ def _create_jobs(body, generation=None):
             except ValueError as error:raise HTTPException(400,str(error)) from error
         elif body.stitch:
             from stitch_planner import progressive_plan, PlanError
-            try:progressive_plan(source['width'],source['height'],body.stitch)
-            except PlanError as error:raise HTTPException(400,str(error)) from error
+            from tile_layout import apply_layouts
+            try:apply_layouts(progressive_plan(source['width'],source['height'],body.stitch), body.tile_layouts)
+            except ValueError as error:raise HTTPException(400,str(error)) from error
         if (not body.quick_edit or body.quick_use_ref) and body.source_asset_id not in refs:refs.append(body.source_asset_id)
         if len(refs)>8:raise HTTPException(400,'每次最多使用 8 张参考图')
     for aid in refs:
         if not query("SELECT id FROM assets WHERE id=?", (aid,), True):
             raise HTTPException(400, "参考图不存在，请重新选择")
+    image_provider.check_job(generation, body, refs)
     STORAGE.require(0,'提交新任务')
     if query("SELECT COUNT(*) AS n FROM jobs WHERE status IN ('queued','running','retrying')", one=True)["n"] + body.count > 100:
         raise HTTPException(429, "队列最多容纳 100 个任务，请等待部分任务完成")
@@ -1088,6 +1188,8 @@ def _create_jobs(body, generation=None):
         raise HTTPException(400, "模板已删除，请移除模板标签后独立提交")
     options = {"ratio": body.ratio, "transparent": body.transparent, "model": model, "effort": effort, "polish": body.polish, "size": body.size, "call_prompt": setting("polish_prompt", DEFAULT_POLISH_PROMPT) if body.polish else setting("call_prompt", DEFAULT_CALL_PROMPT), "image_requirements": IMAGE_REQUIREMENTS, "template_title": template['title'] if template else ''}
     options['generation'] = generation
+    if body.tile_layouts:
+        options['tile_layouts'] = body.tile_layouts
     options.update(stitch=body.stitch,after_upscale=body.after_upscale,source_asset_id=body.source_asset_id,upscale_injection=body.upscale_injection,stitch_prompt=normalize_redraw_prompt(setting('stitch_prompt',DEFAULT_STITCH_PROMPT)) if body.stitch or body.after_upscale else '',redraw_call_prompt=setting('call_prompt',DEFAULT_CALL_PROMPT) if body.stitch or body.after_upscale else '')
     if body.stitch or body.after_upscale:
         frozen=upscale_prompts.snapshot(sys.modules[__name__],body.upscale_policy)
@@ -1137,6 +1239,8 @@ def generation_signature(body):
     # Preserve receipts issued before the image source field was introduced.
     if body.image_backend is not None and 'source' not in body.image_backend.model_fields_set:
         request['image_backend'].pop('source')
+    if body.image_backend is not None and 'profile_id' not in body.image_backend.model_fields_set:
+        request['image_backend'].pop('profile_id',None)
     if body.reroll_from is None:
         request.pop('reroll_from')
     return hashlib.sha256(json.dumps(request, sort_keys=True).encode()).hexdigest()
@@ -1182,6 +1286,8 @@ async def add_jobs(body: JobInput, session=Depends(require_user)):
 
 
 class UpscaleInput(BaseModel):
+    image_backend: generation_runtime.ImageSettings | None = None
+    tile_layouts: list[dict] | None = Field(default=None, max_length=3)
     factor: Literal[4,16,64] = 4
     upscale_injection: str = Field(default='',max_length=12000)
     upscale_requirements: str | None = Field(default=None,max_length=12000)
@@ -1193,6 +1299,7 @@ class UpscaleInput(BaseModel):
 
 
 class LocalEditInput(BaseModel):
+    image_backend: generation_runtime.ImageSettings | None = None
     prompt: str = Field(default='',max_length=24000)
     region: Rectangle | None = None
     regions: list[EditRegion] | None = Field(default=None,min_length=1,max_length=6)
@@ -1209,7 +1316,7 @@ async def inpaint_asset(aid: str, body: LocalEditInput, session=Depends(require_
         raise HTTPException(400,'每个区域需要单独要求或共用要求')
     prompt=body.prompt.strip() or '\n'.join(f'区域 {i+1}：{region.prompt}' for i,region in enumerate(body.regions or []))
     if not prompt:raise HTTPException(400,'请输入重绘要求')
-    return await add_jobs(JobInput(prompt=prompt,source_asset_id=aid,region=body.region,regions=body.regions,model=body.model,effort=body.effort),session)
+    return await add_jobs(JobInput(prompt=prompt,source_asset_id=aid,region=body.region,regions=body.regions,model=body.model,effort=body.effort,image_backend=body.image_backend),session)
 
 
 @app.post('/api/assets/{aid}/upscale')
@@ -1221,8 +1328,8 @@ async def upscale_asset(aid: str, body: UpscaleInput, session=Depends(require_us
     template=origin.get('template_id') if origin else None
     if template and not query('SELECT id FROM templates WHERE id=?',(template,),True):template=None
     request=JobInput(prompt=f"保真超分 · {asset['name']}",source_description=body.source_description if body.source_description is not None else ((origin.get('polished_prompt') or origin['prompt']) if origin else ''),refs=[aid],stitch=body.factor,
-        upscale_injection=body.upscale_injection,upscale_requirements=body.upscale_requirements,upscale_policy=body.upscale_policy,expected_prompt_revision=body.expected_prompt_revision,
-        source_asset_id=aid,model=body.model or options.get('model') or setting('model',MODEL),effort=body.effort or options.get('effort') or setting('effort',EFFORT),template_id=template,transparent=options.get('transparent',False))
+        tile_layouts=body.tile_layouts,upscale_injection=body.upscale_injection,upscale_requirements=body.upscale_requirements,upscale_policy=body.upscale_policy,expected_prompt_revision=body.expected_prompt_revision,
+        source_asset_id=aid,model=body.model or options.get('model') or setting('model',MODEL),effort=body.effort or options.get('effort') or setting('effort',EFFORT),template_id=template,transparent=options.get('transparent',False),image_backend=body.image_backend)
     return await add_jobs(request,session)
 
 
@@ -1644,6 +1751,7 @@ async def run_job(jid):
 
 generation_runtime.register(app, sys.modules[__name__])
 image_provider.register(app, sys.modules[__name__])
+provider_profiles.register(app, sys.modules[__name__])
 text_provider.register(app, sys.modules[__name__])
 library_tree.register(app, sys.modules[__name__])
 app.mount("/static", StaticFiles(directory=ROOT / "static"), name="static")

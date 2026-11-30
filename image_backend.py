@@ -15,7 +15,7 @@ from typing import Any, Callable
 
 import httpx
 from PIL import Image, UnidentifiedImageError
-from image_provider import public_target
+from image_provider import public_target, authorization, Channel
 
 BASE = 'https://chatgpt.com/backend-api/codex/'
 MAX_IMAGE = 64 * 1024 * 1024
@@ -43,6 +43,8 @@ class ImageRequest:
     response_model: str | None = None
     effort: str | None = None
     partial_images: int = 2
+    aspect_ratio: str = 'auto'
+    resolution: str = 'auto'
 
 @dataclass
 class BackendResult:
@@ -158,13 +160,16 @@ def _clean_fields(source, keys):
 
 def _scrub(value, token, account):
     if isinstance(value, str):
-        return value.replace(token, '[redacted]').replace(account, '[redacted]') if account else value.replace(token, '[redacted]')
+        for secret in (token, account):
+            if secret:
+                value = value.replace(secret, '[redacted]')
+        return value
     if isinstance(value, dict):
         return {k: _scrub(v, token, account) for k, v in value.items()}
     return value
 
 def _scrub_event(value, token, account, key=None):
-    if key in ('b64_json', 'partial_image_b64', 'result'):
+    if key in ('b64_json', 'partial_image_b64', 'result') or (key == 'data' and isinstance(value,str)):
         return value
     if isinstance(value, dict):
         return {k: _scrub_event(v, token, account, k) for k, v in value.items()}
@@ -230,7 +235,9 @@ class Backend:
         if self.provider:
             token, account = self.provider.api_key, ''
             try:
-                url, headers, extensions = await public_target(self.provider.base_url + '/' + endpoint)
+                route = self.provider.route(endpoint) if isinstance(self.provider, Channel) else endpoint
+                url, headers, extensions = await public_target(self.provider.base_url + '/' + route)
+                headers.update(authorization(self.provider))
             except ValueError:
                 raise _error('api_address_rejected') from None
             except httpx.ConnectError:
@@ -239,11 +246,11 @@ class Backend:
             token, account = _auth(self.codex_home)
             turn = str(uuid.uuid4())
             url = BASE + endpoint
-            headers = {'ChatGPT-Account-Id': account, 'session_id': turn, 'x-client-request-id': turn,
+            headers = {'Authorization':'Bearer ' + token,'ChatGPT-Account-Id': account, 'session_id': turn, 'x-client-request-id': turn,
                        'x-codex-image-turn-id': str(uuid.uuid4()), 'originator': 'codex-image-studio',
                        'OpenAI-Beta': 'responses=experimental'}
             extensions = {}
-        headers.update(Authorization='Bearer ' + token, Accept='text/event-stream, application/json')
+        headers.update(Accept='text/event-stream, application/json')
         body = {'data': payload, 'files': files} if files else {'json': payload}
         await _emit(callback, {'type':'stage', 'stage':'polishing' if mode == 'polish' else 'sending'})
         try:
@@ -369,9 +376,39 @@ class Backend:
             files = [(field, (f'reference-{i + 1}.{fmt}', raw, mime)) for i, (raw, mime, fmt) in enumerate(uploads)]
         refs = [] if files else _refs(request.reference_paths)
         requested = {'image_model':request.image_model, 'response_model':request.response_model if request.transport == 'responses' else None, 'quality':request.quality, 'size':request.size, 'background':request.background, 'output_format':'png' if request.transport == 'responses' else None, 'transport':request.transport, 'partial_images':request.partial_images if request.partial_images or request.transport == 'responses' else None, 'effort':request.effort if request.transport == 'responses' else None, 'stream':True if request.transport == 'responses' or request.partial_images else None, 'tool_choice':'image_generation' if request.transport == 'responses' else None, 'reference_count':len(files or refs)}
-        if request.transport == 'images':
+        gemini = isinstance(self.provider, Channel) and self.provider.protocol == 'gemini'
+        if gemini:
+            endpoint = 'edit' if files else 'generate'
+            parts = [{'text':request.prompt}] + [
+                {'inlineData':{'mimeType':mime, 'data':base64.b64encode(raw).decode('ascii')}}
+                for _, (_, raw, mime) in files or []]
+            files = None
+            ratio, edge = request.aspect_ratio, request.resolution
+            if request.size != 'auto':
+                width,height = map(int,request.size.split('x'))
+                ratios = [v for v in self.provider.capabilities['ratios'] if v != 'auto']
+                if ratio == 'auto' and ratios:
+                    def distance(value):
+                        x,y = map(int,value.split(':'))
+                        return abs(math.log((width/height)/(x/y)))
+                    ratio = min(ratios,key=distance)
+                if edge == 'auto':
+                    edge = str(min((1024,2048,4096),key=lambda n:abs(n - max(width,height))))
+            image_config = {}
+            if ratio != 'auto':
+                image_config['aspectRatio'] = ratio
+            if edge in ('1024','2048','4096'):
+                image_config['imageSize'] = {'1024':'1K','2048':'2K','4096':'4K'}[edge]
+            config = {'responseModalities':['TEXT','IMAGE'], **self.provider.parameters}
+            if image_config:
+                config['imageConfig'] = image_config
+            payload = {'contents':[{'role':'user','parts':parts}],'generationConfig':config}
+            requested.update(transport='gemini', quality=None, **image_config)
+        elif request.transport == 'images':
             endpoint = 'images/edits' if refs or files else 'images/generations'
             payload = {'model':request.image_model, 'prompt':request.prompt, 'size':request.size, 'quality':request.quality, 'background':request.background}
+            if isinstance(self.provider, Channel):
+                payload.update(self.provider.parameters)
             if request.partial_images:
                 payload.update(stream=True, partial_images=request.partial_images)
             if refs:
@@ -393,7 +430,18 @@ class Backend:
             response = event.get('response') if isinstance(event.get('response'), dict) else event
             usage.update(_clean_fields(response.get('usage'), ('input_tokens', 'output_tokens', 'total_tokens')))
             ids.update(_clean_fields(response, ('id',)))
-            if endpoint == 'responses':
+            if gemini:
+                info.update(_clean_fields(event, ('modelVersion',)))
+                for candidate in event.get('candidates') or []:
+                    if not isinstance(candidate,dict) or candidate.get('finishReason','STOP') != 'STOP':
+                        continue
+                    for part in (candidate.get('content') or {}).get('parts') or []:
+                        if not isinstance(part,dict) or part.get('thought'):
+                            continue
+                        image = part.get('inlineData') or part.get('inline_data') or {}
+                        if isinstance(image,dict) and str(image.get('mimeType') or image.get('mime_type','')).startswith('image/'):
+                            final = image.get('data')
+            elif endpoint == 'responses':
                 info.update({'response_model':response['model']} if isinstance(response.get('model'), str) and len(response['model']) <= 256 else {})
                 candidates = []
                 if typ == 'response.output_item.done':

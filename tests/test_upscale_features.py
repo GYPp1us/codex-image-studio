@@ -26,6 +26,25 @@ from test_stitch_engine import texture
 
 
 class ReturnContractTests(unittest.TestCase):
+    def test_downstream_reuse_checks_crop_content_and_expected_geometry(self):
+        from stitch_engine import save_json
+        from upscale_workflow import reuse_unchanged_returns
+        with tempfile.TemporaryDirectory() as directory:
+            previous=Path(directory)/'previous';current=Path(directory)/'current'
+            tiles=[{'index':i,'size':[64,64],'box':[32*i,0,32*(i+1),32]} for i in range(4)]
+            for folder in (previous,current):
+                for group in ('crops','redraw'): (folder/group).mkdir(parents=True)
+            save_json(previous/'plan.json',{'tiles':tiles})
+            for tile in tiles:
+                i=tile['index']
+                Image.new('RGB',(32,32),'blue').save(previous/f'crops/{i}.png')
+                Image.new('RGB',(32,32),'white' if i==1 else 'blue').save(current/f'crops/{i}.png')
+                Image.new('RGB',(64,64),'green').save(previous/f'redraw/{i}.png')
+            changed=copy.deepcopy(tiles);changed[2]['box']=[63,0,95,32]
+            reuse_unchanged_returns(previous,current,{'tiles':changed},{},2,[3])
+            self.assertEqual([p.name for p in (current/'redraw').iterdir()],['0.png'])
+            self.assertEqual((current/'redraw/0.png').read_bytes(),(previous/'redraw/0.png').read_bytes())
+
     def test_large_rectangular_edit_streams_and_keeps_unselected_pixels(self):
         import local_edit
         with tempfile.TemporaryDirectory() as folder:
@@ -208,7 +227,7 @@ class UpscaleFeatures(unittest.TestCase):
         self.assertEqual(self.client.get(f"/api/assets/{asset['id']}/tiles/{maximum}/99999/0").status_code,404)
         source.unlink()
 
-    def run_fixture(self,factor=4,undersize=False,wrong_aspect=False,malformed=False,jid=None,instructions=None,reject_review=False):
+    def run_fixture(self,factor=4,undersize=False,wrong_aspect=False,malformed=False,jid=None,instructions=None,reject_review=False,tile_fault=None):
         import upscale_workflow as workflow
         jid=jid or self.studio.create_jobs(self.studio.JobInput(prompt='Texture enhancement fixture',source_asset_id=self.asset['id'],stitch=factor,max_attempts=2))['ids'][0]
         self.studio.write("UPDATE jobs SET status='running' WHERE id=?",(jid,))
@@ -219,6 +238,8 @@ class UpscaleFeatures(unittest.TestCase):
             recorder=getattr(studio,'record_cli_call',None)
             if recorder:recorder(image)
             if not image:return '{"pass":false,"issues":["fixture concern"]}' if reject_review else '{"pass":true,"issues":[]}'
+            fault=tile_fault if name.startswith('tile-0-') else None
+            if fault=='missing':raise workflow.WorkflowError('fixture provider unavailable: no image returned')
             if on_progress:on_progress('fixture',True,'test')
             destination=Path(folder)/'calls'/name;destination.mkdir(parents=True,exist_ok=True)
             if malformed and first:
@@ -228,6 +249,12 @@ class UpscaleFeatures(unittest.TestCase):
             if undersize and first:size=tuple(round(v*.85) for v in size)
             first=False
             with Image.open(references[0]) as source:source.resize(size,Image.Resampling.BICUBIC).save(destination/'output.png')
+            if fault=='untrusted':Image.new('RGB',size,'white').save(destination/'output.png')
+            if fault=='edge':
+                from stitch_engine import read_bgr,write_png
+                pixels=read_bgr(destination/'output.png')
+                moved=cv2.warpAffine(pixels,np.array([[1,0,0],[0,1,-95]],np.float64),size,borderMode=cv2.BORDER_REFLECT_101)
+                write_png(destination/'output.png',moved)
             return destination/'output.png'
         with patch.object(workflow,'cli_call',fake_cli):asyncio.run(workflow.run(self.studio,jid))
         return self.client.get('/api/upscale/jobs/'+jid).json()
@@ -238,6 +265,153 @@ class UpscaleFeatures(unittest.TestCase):
         self.assertEqual(job['upscale_plan']['actual_size'],[2048,1536])
         self.assertTrue(all(s['status']=='succeeded' for s in job['upscale_plan']['stages']))
         self.assertEqual(job['upscale_plan']['calls']['reviews'],2)
+
+    def test_edited_geometry_modes_notes_and_scoped_patch_repair(self):
+        import upscale_api
+        aid=self.asset['id']
+        defaults=self.client.get(f'/api/assets/{aid}/upscale-plan?factor=4&editable=true').json()
+        self.assertEqual(defaults['stages'][0]['tiles'][0]['core'],[0,0,512,384])
+        tiles=[
+            {'index':4,'core':[0,0,230,384],'box':[0,0,246,384],'mode':'interpolate'},
+            {'index':8,'core':[230,0,512,384],'box':[205,0,512,384],'mode':'model','note':'keep each ink mark'},
+        ]
+        gap=copy.deepcopy(tiles);gap[0]['core'][2]-=1
+        def submit(selected):
+            with patch.object(self.studio,'command',return_value=(0,'fixture subscription')):
+                return self.post(f'/api/assets/{aid}/upscale',{'factor':4,'tile_layouts':[{'level':1,'tiles':selected}]})
+        self.assertEqual(submit(gap).status_code,400)
+        response=submit(tiles);self.assertEqual(response.status_code,200,response.text)
+        jid=response.json()['ids'][0];calls=[]
+        job=self.run_fixture(jid=jid,instructions=calls,reject_review=True)
+        self.assertEqual(job['status'],'failed',job['error'])
+        self.assertEqual(job['upscale_plan']['calls'],{'images':1,'reviews':1})
+        self.assertTrue(any('keep each ink mark' in instruction for instruction in calls))
+        original=upscale_api.stage_folder(self.studio,jid,1)
+        peers={p.name:p.read_bytes() for p in (original/'redraw').glob('*.png')}
+        diagnostic=self.client.get(f'/api/upscale/jobs/{jid}/diagnostics?level=1').json()
+        self.assertIn('result',diagnostic['images'])
+        layout=diagnostic['layout'];self.assertEqual([t['index'] for t in layout['tiles']],[4,8])
+        layout['tiles'].append({'index':10,'core':[187,105,290,202],'box':[172,84,315,228],
+                                'mode':'model','patch':True,'note':'repair the seam'})
+        url=f'/api/upscale/jobs/{jid}/redraw'
+        self.assertEqual(self.post(url,{'level':1,'layout':{**layout,'revision':'stale'}}).status_code,409)
+        response=self.post(url,{'level':1,'layout':layout})
+        self.assertEqual(response.status_code,200,response.text)
+        self.assertEqual(response.json()['retained_tiles'],[4,8])
+        self.assertEqual(response.json()['expected_images'],1)
+        job=self.run_fixture(jid=jid)
+        self.assertEqual(job['status'],'succeeded',job['error'])
+        self.assertEqual(job['upscale_plan']['calls'],{'images':2,'reviews':2})
+        folder=upscale_api.stage_folder(self.studio,jid,1)
+        self.assertNotEqual(folder,original)
+        for name,data in peers.items():
+            self.assertEqual((original/'redraw'/name).read_bytes(),data)
+            self.assertEqual((folder/'redraw'/name).read_bytes(),data)
+        quality=json.loads((folder/'diagnostics/quality.json').read_text())
+        self.assertEqual(quality['uncovered_pixels'],0)
+        self.assertEqual(quality['dimensions'],[1024,768])
+        with Image.open(folder/'masks/seam-10.png') as patch_mask:
+            self.assertGreater(patch_mask.getpixel((110,110)),0)
+        with Image.open(folder/'masks/seam-4.png') as base_mask:
+            self.assertEqual(base_mask.getpixel((420,290)),0)
+
+    def test_manual_interpolation_of_textured_source_never_calls_model(self):
+        aid=self.asset['id']
+        tile={'index':2,'core':[0,0,512,384],'box':[0,0,512,384],'mode':'interpolate'}
+        for tiles in ([tile],[{**tile,'index':0,'mode':'model'},{**tile,'patch':True}]):
+            response=self.post(f'/api/assets/{aid}/upscale',{'factor':4,'tile_layouts':[{'level':1,'tiles':tiles}]})
+            self.assertEqual(response.status_code,200,response.text)
+            job=self.run_fixture(jid=response.json()['ids'][0])
+            self.assertEqual(job['status'],'succeeded',job['error'])
+            self.assertEqual(job['upscale_plan']['calls'],{'images':0,'reviews':0})
+
+    def test_resize_split_then_merge_only_replaces_edited_returns(self):
+        import upscale_api
+        aid=self.asset['id']
+        original=[
+            {'index':0,'core':[0,0,244,384],'box':[0,0,259,384],'mode':'model'},
+            {'index':1,'core':[244,0,512,384],'box':[228,0,512,384],'mode':'model'}]
+        jid=self.studio.create_jobs(self.studio.JobInput(prompt='Geometry repair',source_asset_id=aid,stitch=4,
+            tile_layouts=[{'level':1,'tiles':original}]))['ids'][0]
+        job=self.run_fixture(jid=jid,reject_review=True)
+        self.assertEqual(job['status'],'failed',job['error'])
+        peer=(upscale_api.stage_folder(self.studio,jid,1)/'redraw/1.png').read_bytes()
+        edits=[
+            [{**original[0],'box':[0,0,275,384]},original[1]],
+            [{'index':2,'core':[0,0,244,176],'box':[0,0,275,198],'mode':'model'},
+             {'index':3,'core':[0,176,244,384],'box':[0,154,275,384],'mode':'model'},original[1]],
+            [{**original[0],'index':7},original[1]]]
+        expected_images=2
+        for tiles,expected in zip(edits,([0],[2,3],[7])):
+            with self.subTest(changed=expected):
+                report=self.client.get(f'/api/upscale/jobs/{jid}/diagnostics').json()
+                layout={**report['layout'],'tiles':tiles}
+                result=self.post(f'/api/upscale/jobs/{jid}/redraw',{'level':1,'layout':layout})
+                self.assertEqual(result.status_code,200,result.text)
+                self.assertEqual(result.json()['tiles'],expected)
+                self.assertEqual(result.json()['retained_tiles'],[1])
+                job=self.run_fixture(jid=jid)
+                self.assertEqual(job['status'],'succeeded',job['error'])
+                expected_images+=len(expected)
+                self.assertEqual(job['upscale_plan']['calls']['images'],expected_images)
+                folder=upscale_api.stage_folder(self.studio,jid,1)
+                self.assertEqual((folder/'redraw/1.png').read_bytes(),peer)
+                self.assertEqual(json.loads((folder/'diagnostics/quality.json').read_text())['uncovered_pixels'],0)
+
+    def test_patch_recovers_no_return_bad_registration_and_missing_edge(self):
+        import upscale_api
+        for fault in ('missing','untrusted','edge'):
+            with self.subTest(fault=fault):
+                layout=[{'index':0,'core':[0,0,244,384],'box':[0,0,260,384],'mode':'model'},
+                        {'index':1,'core':[244,0,512,384],'box':[228,0,512,384],'mode':'interpolate'}]
+                jid=self.studio.create_jobs(self.studio.JobInput(prompt='Patch coverage regression',
+                    source_asset_id=self.asset['id'],stitch=4,max_attempts=1,tile_layouts=[{'level':1,'tiles':layout}]))['ids'][0]
+                seed=self.run_fixture(jid=jid)
+                self.assertEqual(seed['status'],'succeeded',seed['error'])
+                url=f'/api/upscale/jobs/{jid}'
+                initial=self.client.get(url+'/diagnostics').json()
+                self.assertEqual(self.post(url+'/redraw',{'level':1,'tiles':[0],'layout':initial['layout']}).status_code,200)
+                failed=self.run_fixture(jid=jid,tile_fault=fault)
+                self.assertEqual(failed['status'],'failed',failed['error'])
+                folder=upscale_api.stage_folder(self.studio,jid,1)
+                peer=(folder/'redraw/1.png').read_bytes()
+                diagnostic=self.client.get(url+'/diagnostics').json()
+                tile=next(t for t in diagnostic['tiles'] if t['index']==0)
+                self.assertEqual(tile['state'],'missing' if fault=='missing' else 'untrusted')
+                if fault=='edge':
+                    # The context box spans the edge. Only the part owned by the core can count.
+                    partial={'index':5,'patch':True,'core':[0,0,100,80],'box':[0,0,260,100],'mode':'model'}
+                    draft={**diagnostic['layout'],'tiles':[*diagnostic['layout']['tiles'],partial]}
+                    response=self.post(url+'/redraw',{'level':1,'layout':draft})
+                    self.assertEqual(response.status_code,200,response.text)
+                    failed=self.run_fixture(jid=jid,tile_fault=fault)
+                    self.assertEqual(failed['status'],'failed',failed['error'])
+                    self.assertIn('缺失',failed['error'])
+                    diagnostic=self.client.get(url+'/diagnostics').json()
+                    unresolved=next(t for t in diagnostic['tiles'] if t['index']==0)
+                    self.assertGreater(unresolved['missing_core_pixels'],0)
+                # A partial strip fixes a localized gap; absent or globally untrusted returns
+                # require replacement of the whole core. The other successful tile stays intact.
+                core=[0,0,244,80] if fault=='edge' else [0,0,244,384]
+                box=[0,0,260,100] if fault=='edge' else [0,0,260,384]
+                # Moving the output up shifts its registered content down, leaving the top edge empty.
+                patch_tile={'index':5,'patch':True,'core':core,'box':box,'mode':'model'}
+                revised={**diagnostic['layout'],'tiles':[*(t for t in diagnostic['layout']['tiles'] if t['index']!=5),patch_tile]}
+                repair=self.post(url+'/redraw',{'level':1,'layout':revised})
+                self.assertEqual(repair.status_code,200,repair.text)
+                self.assertEqual(repair.json()['tiles'],[5])
+                self.assertEqual(repair.json()['covered_tiles'],[] if fault=='edge' else [0])
+                result=self.run_fixture(jid=jid,tile_fault=fault)
+                self.assertEqual(result['status'],'succeeded',result['error'])
+                self.assertEqual(result['upscale_plan']['calls']['images'],failed['upscale_plan']['calls']['images']+1)
+                current=upscale_api.stage_folder(self.studio,jid,1)
+                self.assertEqual((current/'redraw/1.png').read_bytes(),peer)
+                self.assertEqual(json.loads((current/'diagnostics/quality.json').read_text())['uncovered_pixels'],0)
+                diagnostic=self.client.get(url+'/diagnostics').json()
+                repaired=next(t for t in diagnostic['tiles'] if t['index']==0)
+                self.assertEqual(repaired['missing_core_pixels'],0)
+                self.assertEqual(repaired['state'],'ready' if fault=='edge' else 'covered')
+                if fault=='edge':self.assertGreater(repaired['patch_covered_pixels'],0)
 
     def test_small_native_return_refines_only_affected_block(self):
         job=self.run_fixture(4,undersize=True)
@@ -443,6 +617,40 @@ class UpscaleFeatures(unittest.TestCase):
         queued=self.studio.create_jobs(self.studio.JobInput(prompt='Keep active cache',source_asset_id=self.asset['id'],stitch=4))['ids'][0]
         self.assertEqual(self.post(f'/api/upscale/jobs/{queued}/clear-cache').status_code,409)
         self.studio.write("UPDATE jobs SET status='cancelled' WHERE id=?",(queued,))
+
+    def test_empty_trash_retains_a_source_while_a_tile_is_being_read(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Event
+
+        source = Path(self.temporary.name) / 'reading.png'
+        Image.new('RGB', (1641, 77), 'coral').save(source)
+        asset, _ = self.studio.store_image_path(source, source.name)
+        self.assertTrue(asset['preview'].endswith('?preview=1'))
+        started, proceed = Event(), Event()
+        render = imaging.preview_tile
+
+        def delayed(*args):
+            started.set()
+            if not proceed.wait(10):
+                raise TimeoutError('test did not release tile')
+            return render(*args)
+
+        url = asset['tile_template'].format(level=11, x=3, y=0)
+        with patch.object(imaging, 'preview_tile', delayed), ThreadPoolExecutor(1) as pool:
+            reading = pool.submit(self.client.get, url)
+            try:
+                self.assertTrue(started.wait(10))
+                self.client.delete('/api/assets/' + asset['id'], headers=self.headers)
+                cleanup = self.post('/api/storage/empty-trash', {'confirm': 'empty-trash'})
+                self.assertEqual(cleanup.status_code, 200)
+                self.assertNotIn(asset['id'], cleanup.json()['removed_ids'])
+            finally:
+                proceed.set()
+            tile = reading.result(timeout=10)
+        self.assertEqual(tile.status_code, 200)
+        with Image.open(io.BytesIO(tile.content)) as edge:
+            self.assertEqual(edge.size, (105, 77))
+        self.assertIn(asset['id'], self.post('/api/storage/empty-trash', {'confirm':'empty-trash'}).json()['removed_ids'])
 
     def test_empty_trash_is_explicit_and_preserves_live_outputs(self):
         image=io.BytesIO();Image.new('RGB',(91,79),'gold').save(image,'PNG')

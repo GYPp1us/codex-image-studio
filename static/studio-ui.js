@@ -80,8 +80,6 @@ const imagesOf=cid=>S.images.filter(i=>i.coll===cid);
 /* ---- progressive upscale model (mirrors upscale_workflow.py) ---- */
 const FACTORS={"4×":1,"16×":2,"64×":3};
 function makeUp(...args){return StudioService.makeUp(...args);}
-function upError(t){return t.err||"验收未通过";}
-function upIssues(t){const bad=t.up?.levels[t.up.cur]?.tiles.filter(x=>x.state!=="done")||[];return bad.length?bad.map(x=>`第 ${x.i+1} 块：${x.reason||TSTATE[x.state]}`):[t.err||"请查看任务日志"]; }
 const tileGrid=(t,big)=>{const lv=t.up.levels[t.up.cur];return `<span class="tg${big?" big":""}" data-layout="grid-template-columns:repeat(${lv.grid[0]},1fr)">${lv.tiles.map(x=>`<i data-s="${x.state}"></i>`).join("")}</span>`;};
 function upLabel(t){return t.raw?.progress?.label||"等待调度";}
 const units=t=>t.up?t.up.levels[t.up.cur].tiles.map(x=>({status:x.state,stage:x.stage})):t.multi?t.multi.parts.map(x=>({status:x.state,stage:x.stage})):[t];
@@ -180,7 +178,7 @@ function renderPage(){
   updatePage();updateChrome();
   if(S.tab==="works"&&!S.coll){const s=$("#page .scroll"),tab=S.worksTab;if(s){s.scrollTop=S.worksScrolls[tab]||0;s.addEventListener("scroll",()=>{S.worksScrolls[tab]=s.scrollTop;if(tab==="generated")S.worksScroll=s.scrollTop;},{passive:true});}}
 }
-function refresh(){updatePage();updateChrome();}
+function refresh(){updatePage();updateChrome();if(typeof StudioChannels!=='undefined')StudioChannels.paint();}
 function updatePage(){
   if(S.tab==="create")updateCreate();
   else if(S.tab==="works")globalThis.StudioFolders?.active()?StudioFolders.mount():S.coll?updateColl():updateWorks();
@@ -200,7 +198,7 @@ function updateChrome(){
     const retryHidden=!hint&&!S.offline;
     const viewerRetry=$('#viewer .net-retry');if(viewerRetry)viewerRetry.hidden=retryHidden;
     const menuRetry=$('.art-actions .art-retry');if(menuRetry)menuRetry.hidden=retryHidden;
-    const imageSource=S.tab==='create'&&S.mode==='up'?S.settings.imageBackend?.source:StudioQuickSettings.source();
+    const imageSource=StudioQuickSettings.source();
     const needsText=S.tab==='create'&&(S.mode==='up'||S.composer.polish||S.composer.stitch!=='关');
     const needsSubscription=imageSource!=='api'||(needsText&&!S.settings.textAPI?.enabled);
     const want=hint?`<div class="banner net-status" role="status"><span>${hint}</span><button class="icon-btn" data-act="reconnect" aria-label="重新连接工作台" title="重新连接工作台">${icon('refresh',18)}</button></div>`:S.disconnected&&needsSubscription?`<div class="banner">${icon("alert",18)}<span>订阅尚未连接</span><button data-act="reconnect-set">连接订阅</button></div>`:S.offline?`<div class="banner">${icon("alert",18)}<span>与服务器的连接已断开</span><button data-act="reconnect">重新连接</button></div>`:S.paused&&S.tab!=="queue"?`<div class="banner">${icon("clock",18)}<span>调度已暂停，新任务不会开始</span><button data-act="unpause">恢复</button></div>`:"";
@@ -214,6 +212,7 @@ function placeInd(seg,instant){const on=$("button.on",seg),ind=$(".ind",seg);if(
 function createHTML(){return S.mode==="up"?upModeHTML():genHTML();}
 function upModeHTML(){const u=S.upc;return `${topBar("创作",modeSeg())}
 <div class="scroll" id="scroll">
+  <div class="channel-quick">${typeof StudioChannels!=='undefined'?StudioChannels.picker():''}<small data-channel-boundary hidden></small></div>
   <section class="card" id="cu-card"><div class="card-head"><span class="label">原图</span><span class="grow"></span><button class="ghost-btn" data-act="cu-pick" id="cu-change"></button></div><div id="cu-src"></div></section>
   <section class="card"><div class="card-head"><span class="label">面积倍率</span><span class="muted small">宽高 ×2 / ×4 / ×8</span></div><div class="opts" id="cu-f">${Object.keys(FACTORS).map(v=>`<button class="opt tall${v===u.factor?" on":""}" data-act="cu-f" data-v="${v}">${v}<small>${FACTORS[v]} 级</small></button>`).join("")}</div><div id="cu-plan"></div></section>
   <section class="card" id="up-requirements-card"><div class="card-head"><span class="label">任务统一要求</span><span class="muted small">各级一致</span></div><textarea class="input" id="cu-inj" rows="2" maxlength="12000" placeholder="统一细节、材质与画风，留空按原图保真增强">${esc(u.inj)}</textarea>${StudioUpscalePrompts.entry('upscale')}</section>
@@ -228,7 +227,7 @@ function updateUpCreate(){
     :`<button class="cu-empty" data-act="cu-pick">${icon("imgplus",26)}<b>选择要超分的图片</b><span>作品、参考图库，或从相册上传</span></button><div class="cu-recent-h">最近作品 · 点一下即可选中</div><div class="cu-recent">${S.images.slice(0,10).map(i=>`<button data-act="cu-src" data-id="${i.id}" aria-label="${esc(i.name)}"><img src="${src(i)}" alt=""></button>`).join("")}</div>`);
   setHTML($("#cu-change"),im?`${icon("refresh",16)}更换`:`${icon("imgplus",16)}选择`);
   setHTML($("#cu-plan"),im?planHTML(im,u.factor):`<div class="up-plan"><div><span class="muted">选好原图后，这里显示每级尺寸与调用预算</span></div></div>`);
-  if(im){const m=makeUp(im,u.factor,"");$("#gen").disabled=!m;$("#sum1").textContent=`${u.factor} · ${FACTORS[u.factor]} 级`;$("#sum2").textContent=m?`→ ${m.levels.at(-1).to.join("×")} · ${m.levels.reduce((a,l)=>a+l.tiles.length,0)+m.levels.length} 次调用`:"正在计算切图预算…";}
+  if(im){const m=makeUp(im,u.factor,"");$("#gen").disabled=!m;$("#sum1").textContent=`${u.factor} · ${FACTORS[u.factor]} 级`;$("#sum2").textContent=m?`→ ${m.levels.at(-1).to.join("×")} · ${m.calls} 次调用`:"正在计算切图预算…";}
   else{$("#sum1").textContent=`${u.factor} 超分`;$("#sum2").textContent="尚未选择原图";}
   const seg=$("#mode-seg");if(seg&&!seg.dataset.ready){placeInd(seg,true);seg.dataset.ready=1;}
   updBp();
@@ -245,6 +244,7 @@ function genHTML(){const c=S.composer;return `${topBar("创作",modeSeg())}
     <div class="card-head"><span class="label">参考图</span><span class="muted small" id="ref-count"></span></div>
     <div class="ref-strip" id="refs"></div>
   </section>
+  <div class="channel-quick">${typeof StudioChannels!=='undefined'?StudioChannels.picker():''}<small data-channel-boundary hidden></small></div>
   ${typeof StudioQuickSettings!=='undefined'?StudioQuickSettings.html():''}
 </div>
 <aside class="landscape-only landscape-parameters" id="landscape-parameters"></aside>
@@ -291,7 +291,7 @@ function updateCreate(){
   {const seg=$("#mode-seg");if(seg&&!seg.dataset.ready){placeInd(seg,true);seg.dataset.ready=1;}}
   const c=S.composer;updateInto();
   $("#clear-btn")?.classList.toggle("off",!(c.prompt.trim()||c.refs.length||c.template));
-  $("#ref-count").textContent=`${c.refs.length} / 8`;
+  $("#ref-count").textContent=`${c.refs.length} / ${typeof StudioChannels!=='undefined'?StudioChannels.selected()?.capabilities?.max_references??8:8}`;
   StudioReferences.render($("#refs"),{read:()=>S.composer.refs,write:refs=>StudioService.setComposerRefs(refs),add:()=>pickerSheet()});
   $("#sum1").textContent=`${c.ratio} · ${c.count} 张`;
   const label=StudioService.backendLabel?.()||StudioService.modelName(c.model);
@@ -614,38 +614,94 @@ function snapshotThumbnail(source){
     return canvas.toDataURL();
   }catch{return null;}
 }
-const previewRequests=new WeakMap(),livePreviews=new Set();
+const previewRequests=new WeakMap(),livePreviews=new Set(),displayedFrames=new WeakMap();
+const thumbnailRequests=new Map();
+function cancelThumbnail(image){
+  thumbnailRequests.get(image)?.();thumbnailRequests.delete(image);
+}
+function prepareThumbnail(image,im,urgent,source){
+  const low=im.thumbnail||'';
+  if(!source&&urgent&&/^[\w-]+$/.test(im.id||''))
+    source=$(`#page .tile[data-id="${im.id}"] img`);
+  if(image.dataset.thumbnail===low&&(image.getAttribute('src')||thumbnailRequests.has(image)&&!source?.naturalWidth))return;
+  cancelThumbnail(image);image.dataset.thumbnail=low;
+  const snapshot=snapshotThumbnail(source);
+  if(snapshot){image.src=snapshot;return;}
+  if(!low)return;
+  if(!globalThis.StudioImages?.frameSource){image.src=low;return;}
+  const release=StudioImages.frameSource(low,url=>{
+    if(thumbnailRequests.get(image)!==release)return;
+    thumbnailRequests.delete(image);displayedFrames.get(image)?.();
+    displayedFrames.set(image,release);image.src=url;
+  },()=>cancelThumbnail(image),urgent?'high':'low');
+  thumbnailRequests.set(image,release);
+}
 function setPreviewState(image,value){
   image.dataset.loading=value;
   const slide=image.closest('.slide');if(slide)slide.dataset.loading=value;
   image.setAttribute('aria-busy',String(value==='1'));
 }
-function cancelPreview(image,paused=false){const job=previewRequests.get(image);if(!job)return;job.active=false;clearTimeout(job.timer);job.loader.onload=job.loader.onerror=null;job.loader.removeAttribute?.('src');livePreviews.delete(image);if(paused&&image.dataset.loading==='1')setPreviewState(image,'paused');}
-function suspendViewerImages(){for(const image of [...livePreviews])cancelPreview(image,true);}
-function resumeViewerImages(){if(!V.open)return;for(const slide of $$('.slide',track)){const image=$('img',slide),asset=img(slide.dataset.id);if(image&&asset&&['paused','error','1'].includes(image.dataset.loading))showProgressive(image,asset,slide.dataset.o==='0');}}
+function cancelPreview(image,paused=false){
+  const job=previewRequests.get(image);
+  if(!job)return;
+  job.active=false;clearTimeout(job.timer);job.release?.();
+  job.loader.onload=job.loader.onerror=null;job.loader.removeAttribute?.('src');
+  livePreviews.delete(image);previewRequests.delete(image);
+  if(paused)setPreviewState(image,'paused');
+}
+function discardPreview(image){
+  cancelPreview(image);cancelThumbnail(image);displayedFrames.get(image)?.();displayedFrames.delete(image);
+  image.removeAttribute('src');
+}
+function clearViewerImages(){
+  for(const slide of $$('.slide',track)){
+    const image=$('img',slide);if(image)discardPreview(image);
+  }
+  track.replaceChildren();
+}
+function suspendViewerImages(){
+  for(const image of [...livePreviews])cancelPreview(image,true);
+  for(const image of thumbnailRequests.keys())cancelThumbnail(image);
+}
+function resumeViewerImages(){
+  if(!V.open)return;
+  for(const slide of $$('.slide',track)){
+    const image=$('img',slide),asset=img(slide.dataset.id),current=slide.dataset.o==='0';
+    if(!image||!asset)continue;
+    prepareThumbnail(image,asset,current);
+    if(current&&['paused','1'].includes(image.dataset.loading))showProgressive(image,asset,true);
+  }
+}
 function showProgressive(image,im,urgent,thumbnailSource){
   cancelPreview(image);
-  const low=src(im),high=picture(im);
-  const status=value=>setPreviewState(image,value);
-  if(!high||typeof Image!=="function"){image.src=high||low;status('0');return;}
-  if(image.dataset.thumbnail!==low||(image.complete&&!image.naturalWidth)){
-    image.dataset.thumbnail=low;
-    image.src=low;
-    if(!image.complete||!image.naturalWidth){
-      const snapshot=snapshotThumbnail(thumbnailSource);
-      if(snapshot)image.src=snapshot;
-    }
-  }
-  image.dataset.want=high;status('1');
-  const loader=new Image();loader.decoding="async";if("fetchPriority" in loader)loader.fetchPriority=urgent?"high":"low";
-  const job={loader,active:true,timer:null};previewRequests.set(image,job);livePreviews.add(image);
-  const valid=()=>job.active&&previewRequests.get(image)===job&&image.dataset.want===high;
-  const clear=()=>{job.active=false;clearTimeout(job.timer);loader.onload=loader.onerror=null;livePreviews.delete(image);};
-  const swap=()=>{if(!valid())return;clear();if(image.getAttribute("src")!==high)image.src=high;status('0');};
-  const failed=()=>{if(!valid())return;clear();loader.removeAttribute?.('src');status('error');};
-  job.timer=setTimeout(failed,20000);
-  const canDecode=typeof loader.decode==="function";loader.onerror=failed;if(!canDecode)loader.onload=swap;loader.src=high;
-  if(canDecode){try{Promise.resolve(loader.decode()).then(swap,failed);}catch{failed();}}
+  const high=im.preview||im.url||im.thumbnail;
+  prepareThumbnail(image,im,urgent,thumbnailSource);
+  if(!high||!urgent){setPreviewState(image,'thumbnail');return;}
+  if(image.dataset.ready===high){setPreviewState(image,'0');return;}
+  if(typeof Image!=="function"){image.src=high;setPreviewState(image,'0');return;}
+  const loader=new Image(),job={loader,active:true,timer:null,release:null};
+  loader.decoding='async';loader.fetchPriority='high';image.dataset.want=high;
+  previewRequests.set(image,job);livePreviews.add(image);setPreviewState(image,'1');
+  const valid=()=>job.active&&previewRequests.get(image)===job;
+  const failed=()=>{if(valid()){cancelPreview(image);setPreviewState(image,'error');}};
+  const decode=source=>{
+    if(!valid())return;
+    job.timer=setTimeout(failed,20000);
+    const swap=()=>{
+      if(!valid())return;
+      cancelThumbnail(image);
+      const previous=displayedFrames.get(image),release=job.release;
+      job.release=null;image.src=source;image.dataset.ready=high;
+      if(release)displayedFrames.set(image,release);else displayedFrames.delete(image);
+      cancelPreview(image);previous?.();setPreviewState(image,'0');
+    };
+    loader.onerror=failed;
+    if(typeof loader.decode!=='function')loader.onload=swap;
+    loader.src=source;
+    if(typeof loader.decode==='function')Promise.resolve(loader.decode()).then(swap,failed);
+  };
+  if(globalThis.StudioImages?.frameSource)job.release=StudioImages.frameSource(high,decode,failed);
+  else decode(high);
 }
 function layoutSlides(thumbnailSource){
   clearViewerTap();
@@ -666,10 +722,12 @@ function layoutSlides(thumbnailSource){
       slide.append(image,loading);
       showProgressive(image,im,o===0,o===0?thumbnailSource:null);
     }
-    if($('img',slide).dataset.loading==='paused')showProgressive($('img',slide),im,o===0);
+    const image=$('img',slide);
+    if(o===0&&['thumbnail','paused'].includes(image.dataset.loading))showProgressive(image,im,true);
+    if(o!==0)cancelPreview(image,true);
     slide.dataset.o=o;slide.style.transform=`translateX(calc(${o} * (100% + 20px)))`;Object.assign($("img",slide).style,{left:r.x+'px',top:r.y+'px',width:r.w+'px',height:r.h+'px',transform:''});track.append(slide);
   }
-  for(const el of old.values()){const image=$('img',el);if(image)cancelPreview(image);el.remove();}
+  for(const el of old.values()){const image=$('img',el);if(image)discardPreview(image);el.remove();}
   const im=img(V.list[V.i]),c=coll(im?.coll);
   $("#v-count").textContent=V.list.length>1?`${V.i+1} / ${V.list.length}`:"1 / 1";
   $("#v-sub").textContent=c?c.name:"参考图";
@@ -787,7 +845,7 @@ function closeViewer(){
   runViewerMotion({closing:true,visual,source,flight,target,artFrom,duration:D(flight?320:220),onFinish:()=>{
     if(V.gen!==generation||V.open)return;
     vw.classList.remove("open","reference-preview","reference-readonly","viewer-closing");V.reference=null;V.source=null;
-    app.classList.remove("dark-sb");StudioChrome.leaveViewer();StudioZoom.reset();track.innerHTML="";placeToast();
+    app.classList.remove("dark-sb");StudioChrome.leaveViewer();StudioZoom.reset();clearViewerImages();placeToast();
     if($("#page .top")&&!topScreen())refresh();
   }});
 }
@@ -800,12 +858,23 @@ function viewerTap(e){
   tapTimer=setTimeout(()=>{clearViewerTap();if(V.open&&!V.redraw&&currentSurface()?.surface===vw)vw.classList.toggle("chrome-off");},260);
 }
 function slideTo(dir,dx=0,velocity=0){
-  stopViewerMotion();
-  const W=stage.offsetWidth+20,target=-dir*W,generation=V.gen;
-  const animation=track.animate([{transform:`translate3d(${dx}px,0,0)`},{transform:`translate3d(${target}px,0,0)`}],{duration:D(clamp(Math.abs(target-dx)/Math.max(1.4,Math.abs(velocity)),140,260)),easing:E.emph});
-  track.style.transform=`translate3d(${target}px,0,0)`;
-  const commit=()=>{if(finishSlide!==commit)return;finishSlide=null;animation.cancel();if(!V.open||V.gen!==generation)return;V.i+=dir;layoutSlides();};finishSlide=commit;animation.finished.then(commit,()=>{});
+  if(!V.open||V.redraw||!V.list[V.i+dir])return;
+  finishSlide?.();stopViewerMotion();for(const image of [...livePreviews])cancelPreview(image,true);
+  const distance=dir*(stage.offsetWidth+20)+dx;
+  V.i+=dir;layoutSlides();
+  if(RM)return;
+  const animation=track.animate([{transform:`translate3d(${distance}px,0,0)`},{transform:'none'}],
+    {duration:D(clamp(Math.abs(distance)/Math.max(1.4,Math.abs(velocity)),140,260)),easing:E.emph});
+  const finish=()=>{if(finishSlide!==finish)return;finishSlide=null;animation.cancel();};
+  finishSlide=finish;animation.finished.then(finish,()=>{});
 }
+document.addEventListener('keydown',event=>{
+  if(!V.open||V.redraw||event.defaultPrevented||event.isComposing||event.ctrlKey||event.altKey||event.metaKey)return;
+  if(currentSurface()?.surface!==vw||event.target?.closest?.('input,textarea,select,[contenteditable="true"]'))return;
+  if(event.key==='ArrowLeft'||event.key==='ArrowRight'){
+    event.preventDefault();slideTo(event.key==='ArrowLeft'?-1:1);
+  }
+});
 let drag=null;
 function cancelViewerDrag(restore=false){
   if(viewerFrame!==null)cancelAnimationFrame(viewerFrame);
@@ -905,7 +974,6 @@ function updRedraw(){const n=V.regions.length,cap=S.settings.concurrency,missing
 
 /* ================= actions ================= */
 
-function collForTemplate(tid){return coll(tid?"tpl-"+tid:"untemplated")||{id:tid?"tpl-"+tid:"untemplated",name:tpl(tid)?.name||"无模板"};}
 function holdBadge(){badgeHold=Date.now()+D(560);setTimeout(updateChrome,D(580));}
 function generate(...args){return StudioService.generate(...args);}
 function goBatch(bid){const b=S.batches.find(x=>x.id===bid);if(!b)return;
@@ -932,7 +1000,7 @@ function paramsBody(){
   return `
     <div data-image-params>
       <div class="field-label provider-heading">图片模型来源<small>长按选项可固定</small></div>
-      ${StudioImageProvider.sourceHTML()}
+      ${StudioImageProvider.sourceHTML()}${typeof StudioChannels!=='undefined'?StudioChannels.picker():''}<p class="note" data-channel-boundary hidden></p>
       <div data-for-source="subscription">
         <div class="field-label">图片模型</div><div class="opts backend-options">${StudioQuickSettings.imageModels.map(([value,label])=>`<button class="opt" data-act="backend-opt" data-k="image_model" data-v="${value}">${label}</button>`).join('')}</div>
       </div>
@@ -1056,7 +1124,6 @@ app.addEventListener("click",async e=>{
       const apply=()=>{Object.assign(c,{prompt:"",refs:[],template:null,ack:false});if(ta)ta.value="";refresh();};
       if(ta&&!RM)ta.animate([{opacity:1,filter:"blur(0)"},{opacity:0,filter:"blur(4px)"}],{duration:160,easing:E.exit}).finished.then(()=>{apply();ta.animate([{opacity:0},{opacity:1}],{duration:180});});else apply();
       toast("已清空正文、参考图与模板 · 参数保留",{action:"撤销",ms:5000,run:()=>{Object.assign(c,snap);if(S.tab==="create"){$("#prompt").value=c.prompt;refresh();flashChip();}}});break;}
-    case"settings":await back();openSettings();break;
     case"scr-back":back();break;
     case"set-toggle":{const p=a.dataset.p,key='setting:'+p;if(StudioFeedback.busy(key))break;const old=getP(p),v=!old;setP(p,v);$(".switch",a).classList.toggle("on",v);try{await StudioFeedback.run(key,a,()=>settingChanged(p));}catch{setP(p,old);$(".switch",a)?.classList.toggle("on",old);}break;}
     case"set-seg":{const p=a.dataset.p,key='setting:'+p;if(StudioFeedback.busy(key))break;
@@ -1071,7 +1138,6 @@ app.addEventListener("click",async e=>{
     case"qe-chip":{const inp=$("#qe-input");inp.value=a.textContent;$("#qe-send").disabled=StudioFeedback.busy('quick-viewer');inp.focus();break;}
     case"qe-settings":if(topSheet())await back();openSettings("set-quick");break;
     case"im-quick":await back();quickSheet(id);break;
-    case"failure":await closeOverlays();openFailure(id);break;
     case"fx-pane":FX.pane=a.dataset.v;FX.cmp=null;fxRender();{const st=$(".fx-stage",topScreen());st&&st.animate([{opacity:.4},{opacity:1}],{duration:D(220),easing:E.std});}break;
     case"fx-tile":{const i=+a.dataset.i;FX.sel.has(i)?FX.sel.delete(i):FX.sel.add(i);fxSel();break;}
     case"fx-sel":{const lv=fxTask().up.levels[fxTask().up.cur],v=a.dataset.v;FX.sel=new Set(v==="none"?[]:lv.tiles.filter(x=>v==="all"||x.state!=="done").map(x=>x.i));if(v==="all")FX.showOk=true;fxRender();break;}
@@ -1227,7 +1293,6 @@ function openSettings(section){
   const el=openScreen(settingsHTML(),{cls:"settings"});StudioService.refreshSettings(el);
   if(section){const g=$("#"+section,el);if(g){const sc2=$(".scroll",el);sc2.scrollTop=g.offsetTop-70;setTimeout(()=>{const c=$(".g-card",g);c.classList.add("flash");setTimeout(()=>c.classList.remove("flash"),1700);},D(380));}}
 }
-let savedT;
 function settingChanged(...args){return StudioService.settingChanged(...args);}
 function applyMotion(){const m=S.settings.motion;RM=m==="reduce"||(m==="system"&&systemMotion.matches);document.documentElement.classList.toggle("rm",RM);document.documentElement.dataset.motion=m;}
 if(systemMotion.addEventListener)systemMotion.addEventListener("change",applyMotion);else systemMotion.addListener?.(applyMotion);
@@ -1249,7 +1314,6 @@ function injEditor(){
 /* ================= upscale failure workspace ================= */
 const FX={bid:null,sel:new Set(),pane:"affine",cmp:null,side:"output",showOk:false,latest:true};
 function fxTask(){return FX.task;}
-function openFailure(...args){return StudioService.openFailure(...args);}
 const PANE_CAP={source:"仅放大显示，比较原始几何",raw:"按目标大小直接拼接：观察内容偏移与接缝",affine:"红色＝缺失；橙框＝低可信或偏移块"};
 function fxView(...args){return StudioService.fxView(...args);}
 function fxRow(x){return `<div class="fx-row${FX.sel.has(x.i)?" on":""}" data-i="${x.i}"><button class="fx-ck" data-act="fx-tile" data-i="${x.i}" aria-label="选择第 ${x.i+1} 块">${icon("check",13)}</button><span class="fx-n">#${x.i+1}</span><span class="fx-t"><b class="st-${x.state}">${TSTATE[x.state]}</b><small>${esc(x.reason||"配准与接缝正常，可复用")}</small></span><button class="link-btn" data-act="fx-cmp" data-i="${x.i}">对比</button></div>`;}
@@ -1275,7 +1339,6 @@ function fxSel(el=topScreen()){
   $("#fx-sum",el).innerHTML=n?`本级已选 ${n} 块 · ${n} 次生图 + 1 次验收${n>cap?` · 并发 ${cap} 路，其余排队<button data-act="fx-cc">调整</button>`:" · 并行重绘"}`:"点选图块或列表来选择要重绘的块";
   const go=$("#fx-go",el);go.disabled=!n;go.textContent=n?`重绘所选 ${n} 块`:"重绘所选";
 }
-function fxSubmit(...args){return StudioService.fxSubmit(...args);}
 
 // Real data boot is owned by studio-service.js. No simulated jobs or timers.
 applyMotion();

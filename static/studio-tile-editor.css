@@ -1,0 +1,56 @@
+/* The canvas owns its pointer gestures. Scrolling controls stays native on touch devices. */
+.tile-editor { display:flex; flex-direction:column; background:var(--page,var(--paper,#f6f6f0)); color:var(--ink,#26352e); overflow:hidden; }
+.te-head,.te-foot { display:flex; align-items:center; gap:12px; padding:12px 18px; flex:0 0 auto; border-bottom:1px solid var(--line,#ccd3ca); }
+.te-head h1 { font-size:19px; margin:0; }
+.te-head small,.te-coords,.te-count { color:var(--muted,#627168); font-size:12px; }
+.tile-editor button:not(.primary):not(.icon-btn),.tile-editor select,.tile-editor input:not([type=checkbox]),.tile-editor textarea { border:1px solid var(--line,#c3ccc2); border-radius:8px; background:var(--card,#fff); color:inherit; padding:7px 10px; font:inherit; }
+.tile-editor button { cursor:pointer; min-height:36px; }
+.tile-editor button:disabled { opacity:.45; cursor:default; }
+.tile-editor [aria-pressed=true] { background:var(--sage-ink,#43634b)!important; color:white!important; }
+.te-history,.te-toolbar,.te-view,.te-actions,.te-pages,.te-list,.te-legend { display:flex; gap:6px; align-items:center; flex-wrap:wrap; }
+.te-history { margin-left:auto; }
+.te-body { flex:1; min-height:0; display:grid; grid-template-columns:minmax(0,1fr) minmax(230px,305px); }
+.te-main { display:flex; min-height:0; min-width:0; flex-direction:column; gap:8px; padding:12px; }
+.te-toolbar { flex-shrink:0; }
+.te-frame { flex:1; min-height:70px; position:relative; background:#202a27; border-radius:10px; overflow:hidden; }
+.te-frame canvas { touch-action:none; user-select:none; position:absolute; inset:0; width:100%; height:100%; }
+.te-frame canvas:focus-visible { outline:2px solid #dbbc75; outline-offset:-3px; }
+.te-view { justify-content:center; }
+.te-scale,.te-pages output { font-variant-numeric:tabular-nums; min-width:3.5em; text-align:center; }
+.te-hint { margin:0; font-size:13px; }
+.te-legend { gap:10px; font-size:12px; }
+.te-key:before { display:inline-block; content:''; width:9px; height:9px; margin-right:4px; border-radius:2px; background:#a9b0a7; }
+.key-done:before { background:#428763; } .key-failed:before { background:#c75236; }
+.key-interpolate:before { background:#538fc2; } .key-edited:before { background:#956ec3; }
+.te-side { overflow:auto; min-height:0; border-left:1px solid var(--line,#ccd3ca); padding:0 15px 14px; overscroll-behavior:contain; }
+.te-side section { border-bottom:1px solid var(--line,#ccd3ca); padding:12px 0; }
+.te-side h2 { font-size:15px; margin:0 0 8px; }
+.te-issues,.te-budget,.te-status { font-size:13px; }
+.te-issues { color:#3b7656; margin:6px 0; } .te-issues.invalid { color:#a44227; }
+.te-pages[hidden] { display:none; } .te-pages { justify-content:space-between; margin-top:7px; }
+.te-list button[data-state] { border-bottom-width:3px; }
+.te-list [data-state=done] { border-bottom-color:#428763!important; }
+.te-list [data-state=failed] { border-bottom-color:#c75236!important; }
+.te-list [data-state=interpolate] { border-bottom-color:#538fc2!important; }
+.te-list [data-state=edited] { border-bottom-color:#956ec3!important; }
+.te-inspector label:not(.te-check) { display:grid; gap:4px; margin:8px 0; font-size:13px; }
+.te-check { display:flex; align-items:center; gap:6px; padding:10px 0; }
+.te-inspector textarea { resize:vertical; }
+.te-foot { border-top:1px solid var(--line,#ccd3ca); border-bottom:0; justify-content:space-between; padding-bottom:max(10px,env(safe-area-inset-bottom)); }
+.te-foot .primary { width:auto; padding-inline:18px; min-height:40px; }
+.plan-edit { align-self:flex-start; margin-top:5px; }
+@media (max-width:760px) {
+  #screens>.tile-editor { left:0; }
+  .te-body { display:flex; flex-direction:column; }
+  .te-main { height:52%; min-height:190px; gap:4px; padding:6px 8px; }
+  .te-toolbar { flex-wrap:nowrap; } .te-toolbar button { flex:1; }
+  .tile-editor button:not(.primary):not(.icon-btn) { min-height:40px; padding:6px 8px; }
+  .te-view { gap:4px; justify-content:flex-start; }
+  .te-view select { max-width:115px; }
+  .te-legend { gap:6px; font-size:10px; }
+  .te-side { flex:1; border-top:1px solid var(--line,#ccd3ca); border-left:0; }
+  .te-head,.te-foot { padding:8px 10px; }
+  .te-head h1 { font-size:17px; }
+  .te-foot { padding-bottom:max(8px,env(safe-area-inset-bottom)); }
+  .te-hint { font-size:12px; }
+}

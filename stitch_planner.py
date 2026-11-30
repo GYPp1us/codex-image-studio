@@ -198,15 +198,19 @@ def public_plan(plan):
     value={k:v for k,v in plan.items() if k not in ('stages','active_folder')}
     value['stages']=[]
     for stage in plan['stages']:
-        public={k:v for k,v in stage.items() if k not in ('axes','output_seams','tiles','folder','input_sha256')}
+        public={k:v for k,v in stage.items() if k not in ('axes','output_seams','tiles','folder','input_sha256','donor_folder','force_tiles','layout_epoch')}
         public['cuts']={key:axis['cuts'][1:-1] for key,axis in stage['axes'].items()}
         value['stages'].append(public)
     return value
 
 
 def execution_plan(stage):
+    from tile_layout import covered_base_indices
+    tiles=stage.get('tiles') or list(iter_tiles(stage))
+    covered=covered_base_indices(tiles)
     return {**stage,'width':stage['input_size'][0],'height':stage['input_size'][1],
-            'min_native_ratio':.95,'tiles':list(iter_tiles(stage)),'bands':7,'adaptive_splits':[]}
+            'min_native_ratio':.95,'tiles':[t for t in tiles if t['index'] not in covered],
+            'covered_tiles':[t for t in tiles if t['index'] in covered],'bands':7,'adaptive_splits':[]}
 
 
 def split_tile(plan,index):
@@ -230,6 +234,7 @@ def split_tile(plan,index):
             if bottom-top>2*(right-left):
                 extra=math.ceil(((bottom-top)/2-(right-left))/2);left=max(0,left-extra);right=min(width,right+extra)
             children.append({'index':next_index+len(children),'parent_index':index,'depth':depth+1,
+                             **{key:parent[key] for key in ('mode','note','patch') if key in parent},
                              'row':parent['row'],'column':parent['column'],'core':[a,b,c,d],
                              'box':[left,top,right,bottom],'corner':[left*2,top*2],
                              'size':[(right-left)*2,(bottom-top)*2]})

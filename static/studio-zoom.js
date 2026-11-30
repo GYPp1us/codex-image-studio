@@ -100,7 +100,7 @@ const StudioZoom=(()=>{
     schedulePaint(true);vw.classList.remove('chrome-off');
   }
   function cancelEntry(entry){
-    clearTimeout(entry.timer);
+    clearTimeout(entry.timer);entry.release?.();entry.release=null;
     if(entry.status==='loading'||entry.status==='decoding'){active--;entry.image.onload=entry.image.onerror=null;entry.image.removeAttribute('src');}
     if(entry.status==='ready')cacheBytes-=entry.bytes;
     entry.status='removed';entry.image.remove();entry.image.removeAttribute('src');cache.delete(entry.key);
@@ -153,14 +153,17 @@ const StudioZoom=(()=>{
       const entry=queue.shift();if(!wanted.has(entry.key)||cache.get(entry.key)!==entry||!['idle','error'].includes(entry.status))continue;
       const generation=epoch,attempt=(entry.attempt||0)+1;entry.attempt=attempt;entry.status='loading';active++;
       const valid=()=>generation===epoch&&entry.attempt===attempt&&cache.get(entry.key)===entry&&['loading','decoding'].includes(entry.status);
-      const failed=()=>{if(!valid())return;clearTimeout(entry.timer);entry.image.onload=entry.image.onerror=null;entry.image.removeAttribute('src');active--;entry.status='error';entry.failures++;entry.retryAt=now()+1500;entry.image.remove();
+      const failed=()=>{if(!valid())return;entry.release?.();entry.release=null;clearTimeout(entry.timer);entry.image.onload=entry.image.onerror=null;entry.image.removeAttribute('src');active--;entry.status='error';entry.failures++;entry.retryAt=now()+1500;entry.image.remove();
         if(entry.failures<2&&wanted.has(entry.key)){clearTimeout(retryTimer);retryTimer=setTimeout(()=>schedulePaint(true),1550);}pump();};
       entry.image.onerror=failed;
       entry.image.onload=()=>{if(!valid())return;clearTimeout(entry.timer);entry.status='decoding';entry.timer=setTimeout(failed,10000);
         const decoded=typeof entry.image.decode==='function'?entry.image.decode():Promise.resolve();
         Promise.resolve(decoded).then(()=>{if(!valid())return;clearTimeout(entry.timer);active--;entry.status='ready';entry.used=++clock;entry.bytes=(entry.image.naturalWidth||512)*(entry.image.naturalHeight||512)*4;cacheBytes+=entry.bytes;
           if(wanted.has(entry.key)&&tileLayer)tileLayer.append(entry.image);pruneFallback();evict();pump();},failed);};
-      entry.timer=setTimeout(failed,15000);entry.image.src=asset.tile_template.replace('{level}',entry.level).replace('{x}',entry.col).replace('{y}',entry.row);
+      const source=asset.tile_template.replace('{level}',entry.level).replace('{x}',entry.col).replace('{y}',entry.row);
+      if(globalThis.StudioImages?.frameSource){
+        entry.release=StudioImages.frameSource(source,url=>{if(valid())entry.image.src=url;},failed,'low');
+      }else{entry.timer=setTimeout(failed,15000);entry.image.src=source;}
     }
   }
   function cancelWork(){

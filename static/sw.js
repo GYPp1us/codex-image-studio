@@ -171,7 +171,73 @@ self.addEventListener('activate',event=>event.waitUntil((async()=>{
   await Promise.all((await caches.keys()).filter(k=>(k.startsWith('studio-offline-')&&k!==CACHE)||(k.startsWith('studio-images-')&&!k.startsWith(IMAGE_PREFIX))).map(k=>caches.delete(k)));
   await self.clients.claim();
 })()));
+// Cache only complete frames. Some WebViews do not propagate aborts after
+// response headers, so each page can also release its own pending transfer.
+const frames=new Map();
+async function viewerFrame(event,token){
+  const {request}=event,key=event.clientId+':'+token,transfer=new AbortController();
+  const cancel=()=>transfer.abort();
+  frames.set(key,cancel);liveTransfers.add(transfer);
+  request.signal.addEventListener('abort',cancel,{once:true});
+  const generation=revocation;
+  let streaming=false;
+  const finish=()=>{
+    frames.delete(key);liveTransfers.delete(transfer);request.signal.removeEventListener('abort',cancel);
+  };
+  try{
+    const name=await authorize().catch(()=>null),version=epoch;
+    if(generation!==revocation)return new Response('',{status:401});
+    if(name){
+      const cached=await caches.open(name).then(cache=>cache.match(request.url)).catch(()=>null);
+      if(version!==epoch)return new Response('',{status:401});
+      if(cached)return cached;
+    }
+    if(request.signal.aborted)cancel();
+    const response=await fetch(request,{signal:transfer.signal});
+    if(response.status===401||response.status===403){
+      event.waitUntil(clearImages().catch(()=>{}));return response;
+    }
+    if(!response.ok||!response.body||!response.headers.get('content-type')?.startsWith('image/'))return response;
+    const reader=response.body.getReader(),headers=new Headers(response.headers);
+    headers.delete('content-encoding');
+    const length=Number(headers.get('content-length'));
+    // A private cache entry is written only after all bytes arrive. The single
+    // stream remains owned by the consumer even when caching is enabled.
+    let parts=name&&length>0&&length<=MAX_IMAGE?[]:null,received=0,settled=false,resolveLifetime;
+    const lifetime=new Promise(resolve=>{resolveLifetime=resolve;});
+    event.waitUntil(lifetime);streaming=true;
+    const complete=(cacheWrite=false)=>{
+      if(settled)return;
+      settled=true;finish();transfer.signal.removeEventListener('abort',aborted);
+      let saved;
+      if(cacheWrite&&parts&&received===length&&version===epoch&&generation===revocation){
+        const blob=new Blob(parts,{type:headers.get('content-type')});
+        saved=store(name,request.url,new Response(blob,{headers}),version);
+      }
+      parts=null;Promise.resolve(saved).catch(()=>{}).finally(resolveLifetime);
+    };
+    const aborted=()=>{reader.cancel().catch(()=>{});complete();};
+    transfer.signal.addEventListener('abort',aborted,{once:true});
+    const body=new ReadableStream({
+      async pull(target){
+        try{
+          const {value,done}=await reader.read();
+          if(transfer.signal.aborted||version!==epoch||generation!==revocation)throw new Error('读取已取消');
+          if(done){target.close();complete(true);return;}
+          received+=value.byteLength;
+          if(received>length)parts=null;
+          parts?.push(value);target.enqueue(value);
+        }catch(error){target.error(error);complete();}
+      },
+      cancel(){cancel();complete();}
+    });
+    return new Response(body,{headers});
+  }finally{if(!streaming)finish();}
+}
 self.addEventListener('message',event=>{
+  if(event.data?.type==='IMAGE_FRAME_CANCEL'){
+    frames.get(event.source?.id+':'+event.data.token)?.();return;
+  }
   if(event.data?.type==='STUDIO_SHELL_WARM'){
     event.waitUntil(warmShell(event.data.version).catch(()=>{}));return;
   }
@@ -192,7 +258,8 @@ self.addEventListener('fetch',event=>{
   if(request.mode==='navigate'&&url.pathname==='/'){event.respondWith(workspaceNavigation(event,url));return;}
   const bundle=url.pathname.match(SHELL_ASSET);
   if(bundle&&!url.search){event.respondWith(shellAsset(request,bundle[1]));return;}
-  if((/^\/media\/[a-f0-9]{32}$/.test(url.pathname)||/^\/api\/jobs\/[a-f0-9]{32}\/stitch\/base$/.test(url.pathname))&&!url.searchParams.has('download')){event.respondWith(image(request,event));return;}
+  if((/^\/media\/[a-f0-9]{32}$/.test(url.pathname)||/^\/api\/jobs\/[a-f0-9]{32}\/stitch\/base$/.test(url.pathname))&&!url.searchParams.has('download')){const token=request.headers?.get('X-Studio-Frame');
+    event.respondWith(token&&/^[a-z0-9-]{1,80}$/i.test(token)?viewerFrame(event,token):image(request,event));return;}
   if(request.mode==='navigate'||OFFLINE.includes(url.pathname)){
     const network=controller();event.respondWith(deadline(()=>fetch(request,network?{signal:network.signal}:undefined),45000,()=>network?.abort()).catch(async()=>await caches.match(request.mode==='navigate'?'/static/offline.html':url.pathname)||new Response('暂时无法连接，请重试',{status:503})));
   }
