@@ -1,7 +1,7 @@
 "use strict";
 /* Provider observations stay separate from requested settings and real image bytes. */
 const StudioGeneration=(()=>{
-  const sessions=new Set(),names={images:'图片直连',responses:'Responses 直连',cli:'CLI 兼容',api:'第三方图片 API',text_api:'自定义语言模型 API'},states={running:'进行中',succeeded:'已完成',failed:'失败',cancelled:'已取消'};
+  const sessions=new Set(),names={images:'图片直连',responses:'Responses 直连',cli:'CLI 兼容',api:'第三方图片 API',chat_image:'Chat 生图',gemini:'Gemini 原生',text_api:'自定义语言模型 API'},states={running:'进行中',succeeded:'已完成',failed:'失败',cancelled:'已取消'};
   const val=v=>v===undefined||v===null||v===''?'未回显':String(v),wanted=v=>v===undefined||v===null||v===''?'未设置':String(v);
   const callTitle=call=>call.kind==='polish'?'独立润色':call.kind==='inspection'?'视觉验收':call.scope||'图片';
   const callMeta=call=>[states[call.status]||call.status||'等待',names[call.transport]||call.transport].filter(Boolean).join(' · ');
@@ -49,6 +49,7 @@ const StudioGeneration=(()=>{
     return `<div class="generation-compare"><table><caption>本次请求与服务端回显</caption><thead><tr><th>参数</th><th>请求值</th><th>服务端回显</th></tr></thead><tbody>${rows.map(([k,a,b])=>`<tr><th>${k}</th><td>${esc(wanted(a))}</td><td${b!==undefined&&b!==null&&a!==undefined&&String(a)!==String(b)&&a!=='auto'?' class="generation-different"':''}>${esc(val(b))}</td></tr>`).join('')}</tbody></table></div>
       ${image.width?`<p class="generation-native">实际图片 <b>${image.width} × ${image.height}</b>${image.format?' · '+esc(image.format.toUpperCase()):''}${image.bytes?' · '+fmtBytes(image.bytes):''}</p>`:''}
       <p class="note generation-source">回显是服务端声明，不能证明底层模型身份；缺失字段保留为“未回显”。实际尺寸来自图片本身。</p>
+      ${call.error_detail||call.http_status||call.request_id?`<div class="generation-error-box"><b>上游返回诊断</b>${call.http_status?`<span class="err-code">HTTP ${esc(call.http_status)}</span>`:''}${call.error_detail?`<p>${esc(call.error_detail)}</p>`:''}${call.request_id?`<small>Request ID: ${esc(call.request_id)}</small>`:''}</div>`:''}
       ${call.fallback?`<p class="generation-warning">已从 ${esc(names[call.fallback.from]||call.fallback.from)} 降级为 ${esc(names[call.fallback.to]||call.fallback.to)} · ${esc(call.fallback.reason)}。原请求值保留，兼容通道不保证支持同一模型或质量。</p>`:''}
       ${call.ambiguous?'<p class="generation-warning">未能确认服务端是否已生成。系统没有自动重发，请核对后决定是否重试。</p>':''}
       ${call.revised_prompt?`<details class="task-disclosure"><summary>服务端生图提示词</summary><div class="prompt-box">${esc(call.revised_prompt)}</div></details>`:''}`;

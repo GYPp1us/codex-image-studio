@@ -3,21 +3,33 @@
 const StudioQuickSettings=(()=>{
   const HOLD=420,SLOP=8,MAX=24;
   const imageModels=[['gpt-image-2','Image 2'],['gpt-image-2.5-sunburst','2.5 Sunburst'],['gpt-image-2.5-flare','2.5 Flare'],['gpt-image-2.6-sunburst','2.6 Sunburst'],['gpt-image-2.6-flare','2.6 Flare']];
-  const groups={ratio:'画幅',size:'尺寸',count:'数量',stitch:'生成后超分',polish:'帮我润色',transparent:'透明背景',model:'文本模型',effort:'思考强度',image_model:'图片模型',quality:'图片质量',source:'图片模型来源',transport:'生成通道',partial_images:'显影帧',fallback:'允许 CLI 降级'};
-  const backendKeys=new Set(['image_model','quality','source','transport','partial_images','fallback']);
+  const groups={ratio:'画幅',size:'尺寸',count:'数量',stitch:'生成后超分',polish:'帮我润色',transparent:'透明背景',model:'文本模型',effort:'思考强度',image_model:'图片模型',api_model:'渠道模型',profile_id:'图片渠道',quality:'图片质量',source:'图片模型来源',transport:'生成通道',partial_images:'显影帧',fallback:'允许 CLI 降级'};
+  const backendKeys=new Set(['image_model','api_model','profile_id','quality','source','transport','partial_images','fallback']);
   const labels={auto:'自动',low:'低',medium:'中',high:'高',xhigh:'极高',max:'最大',images:'图片直连',responses:'Responses',cli:'CLI',subscription:'ChatGPT 订阅',api:'第三方 API'};
   const quantities={count:{min:1,max:20,unit:'张'},partial_images:{min:0,max:3,unit:'帧'}};
-  const apiQuality=new Set(['auto','low','medium','high']);
   let press=null,suppress=null,saving=false,frame=0,queue=Promise.resolve(),pending=0,sequence=0;
   const savedPins=()=>S.settings.quickSettings||[];
   const key=pin=>pin.key+'='+String(pin.value);
   const backend=()=>({...S.settings.imageBackend,...S.composer.imageBackend});
   const source=()=>backend().source||'subscription';
-  const quality=()=>{const value=backend().quality;return source()==='api'&&!apiQuality.has(value)?'auto':value;};
+  const channelQualities=()=>{
+    if(source()!=='api')return ['auto','low','medium','high','xhigh','max'];
+    if(typeof StudioChannels!=='undefined')return StudioChannels.allowedQualities();
+    return ['auto','low','medium','high','xhigh','max'];
+  };
+  const quality=()=>{
+    const value=backend().quality;
+    if(source()!=='api')return value;
+    const allowed=channelQualities();
+    if(!allowed.length)return '';
+    return allowed.includes(value)?value:(allowed.includes('auto')?'auto':allowed[0]);
+  };
   const canonical=(name,value)=>name==='ratio'?(value==='自动'?'auto':value):name==='size'?({'自动':'auto','1K':'1024','2K':'2048','4K':'4096'}[value]||value):name==='stitch'?(value==='关'?0:parseInt(value)):value;
   function draftValue(pin){
     if(pin.key==='source')return source();
     if(pin.key==='quality')return quality();
+    if(pin.key==='api_model'&&typeof StudioChannels!=='undefined')return StudioChannels.selectedModel();
+    if(pin.key==='profile_id'&&typeof StudioChannels!=='undefined')return StudioChannels.selected()?.id||'subscription';
     return backendKeys.has(pin.key)?backend()[pin.key]:canonical(pin.key,S.composer[pin.key]);
   }
   const active=pin=>pin.value==='toggle'?!!draftValue(pin):draftValue(pin)===pin.value;
@@ -26,6 +38,10 @@ const StudioQuickSettings=(()=>{
     const value=pin.value;
     if(value==='toggle'||value==='step')return groups[pin.key];
     if(pin.key==='image_model')return imageModels.find(x=>x[0]===value)?.[1]||value;
+    if(pin.key==='profile_id'){
+      if(value==='subscription')return 'ChatGPT 订阅';
+      return (S.settings.providers||[]).find(p=>p.id===value)?.name||value;
+    }
     if(pin.key==='model')return StudioService.modelName(value);
     if(pin.key==='count')return value+' 张';
     if(pin.key==='partial_images')return value+' 帧显影';
@@ -60,7 +76,8 @@ const StudioQuickSettings=(()=>{
     return order.flatMap(unit=>unit.pins);
   }
   function available(pin){
-    const caps=typeof StudioChannels!=='undefined'&&StudioChannels.selected()?.capabilities;
+    const profile=typeof StudioChannels!=='undefined'?StudioChannels.selected():null;
+    const caps=profile?.capabilities;
     if(caps){
       if(pin.key==='ratio'&&!caps.ratios.includes(pin.value))return false;
       if(pin.key==='size'&&!caps.sizes.includes(pin.value))return false;
@@ -69,7 +86,13 @@ const StudioQuickSettings=(()=>{
     }
     if(pin.key==='model')return StudioService.models().some(model=>model.id===pin.value);
     if(pin.key==='effort')return StudioService.models().find(model=>model.id===S.composer.model)?.efforts.includes(pin.value);
-    if(source()==='api'&&(['image_model','transport','partial_images','fallback'].includes(pin.key)||pin.key==='quality'&&!apiQuality.has(pin.value)))return false;
+    if(pin.key==='profile_id')return pin.value==='subscription'||(S.settings.providers||[]).some(p=>p.kind==='image'&&p.id===pin.value);
+    if(pin.key==='api_model')return source()==='api'&&!!profile&&StudioChannels.modelsOf(profile).includes(pin.value);
+    if(source()==='api'){
+      if(['image_model','transport','fallback'].includes(pin.key))return false;
+      if(pin.key==='partial_images'&&!caps?.stream)return false;
+      if(pin.key==='quality'&&!channelQualities().includes(pin.value))return false;
+    }
     return true;
   }
   function html(){
@@ -120,14 +143,14 @@ const StudioQuickSettings=(()=>{
     for(const state of document.querySelectorAll('.quick-save-state'))state.textContent=saving?'正在保存快捷项':'';
   }
   function paintParameters(root=document){
-    const external=source()==='api';
+    const external=source()==='api',allowedQ=channelQualities();
     for(const section of root.querySelectorAll('[data-image-params]')){
       for(const el of section.querySelectorAll('[data-for-source]'))el.hidden=el.dataset.forSource!==source();
       for(const button of section.querySelectorAll('[data-act="backend-opt"]')){
-        const name=button.dataset.k,value=button.dataset.v,on=draftValue({key:name})===value;
+        const name=button.dataset.k,value=button.dataset.v,val=name==='partial_images'?Number(value):value,on=draftValue({key:name})===val;
         button.classList.toggle('on',on);
         button.setAttribute('aria-pressed',String(on));
-        if(name==='quality')button.hidden=external&&!apiQuality.has(value);
+        if(name==='quality')button.hidden=external&&!allowedQ.includes(value);
       }
     }
     for(const output of root.querySelectorAll('[data-composer-count]')){
@@ -137,11 +160,15 @@ const StudioQuickSettings=(()=>{
     StudioImageProvider.paint();if(typeof StudioChannels!=='undefined')StudioChannels.paint();
   }
   function apply(pin){
+    if(pin.key==='profile_id'&&typeof StudioChannels!=='undefined'){
+      StudioChannels.choose(pin.value);return;
+    }
     if(pin.key==='source'&&pin.value==='api'&&!StudioImageProvider.current().configured){
       StudioImageProvider.open({onSaved:()=>apply(pin)});return;
     }
     if(!available(pin)){toast('当前模型或来源不支持此选项');return;}
     const value=pin.value==='toggle'?!draftValue(pin):pin.value;
+    if(pin.key==='api_model'&&typeof StudioChannels!=='undefined'){StudioChannels.chooseModel(value);return;}
     if(backendKeys.has(pin.key))S.composer.imageBackend={...S.composer.imageBackend,[pin.key]:value};
     else{
       S.composer[pin.key]=pin.key==='ratio'?(value==='auto'?'自动':value):pin.key==='size'?({'auto':'自动','1024':'1K','2048':'2K','4096':'4K'}[value]||value):pin.key==='stitch'?(value?value+'×':'关'):value;
@@ -225,6 +252,8 @@ const StudioQuickSettings=(()=>{
     let name,value;
     if(action==='opt'){name=button.dataset.k;value=canonical(name,button.dataset.v);}
     if(action==='backend-opt'){name=button.dataset.k;value=button.dataset.v;if(name==='partial_images')value=Number(value);}
+    if(button.dataset.channelChoice){name='profile_id';value=button.dataset.channelChoice;}
+    if(button.dataset.channelModel){name='api_model';value=button.dataset.channelModel;}
     if(action==='sw'){name=button.dataset.k;value='toggle';}
     if(action==='cnt'){name='count';value='step';}
     if(action==='model-select'||action==='model-default'){name='model';value=button.dataset.id;}

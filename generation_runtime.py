@@ -36,6 +36,7 @@ Original brief:
 class ImageSettings(BaseModel):
     source: Literal['subscription', 'api'] = 'subscription'
     profile_id: str | None = Field(default=None, pattern=r'^(?:legacy-image|[a-f0-9]{32})$')
+    api_model: str | None = Field(default=None, pattern=r'^[a-zA-Z0-9][a-zA-Z0-9._:/+@-]{0,127}$')
     transport: Literal['images', 'responses', 'cli'] = 'images'
     fallback: bool = True
     image_model: Literal['gpt-image-2', 'gpt-image-2.5-sunburst', 'gpt-image-2.5-flare', 'gpt-image-2.6-sunburst', 'gpt-image-2.6-flare'] = 'gpt-image-2.5-sunburst'
@@ -101,8 +102,11 @@ def snapshot(studio, overrides=None, reroll_from=None):
     result = {'schema': 1, **{key: values[key] for key in ('image_backend', 'image_prompt', 'polish_text_prompt')}}
     if overrides is not None:
         result['image_backend'].update(overrides.model_dump(exclude_unset=True))
-    if result['image_backend']['source']=='subscription' or not result['image_backend'].get('profile_id'):
-        result['image_backend'].pop('profile_id',None)
+    if result['image_backend']['source'] == 'subscription':
+        result['image_backend'].pop('profile_id', None)
+        result['image_backend'].pop('api_model', None)
+    elif not result['image_backend'].get('profile_id'):
+        result['image_backend'].pop('profile_id', None)
     text = text_provider.configured(studio)
     if text and text.enabled:
         result['text_api'] = text.frozen()
@@ -112,18 +116,25 @@ def snapshot(studio, overrides=None, reroll_from=None):
         if reroll_from:
             original = studio.query('SELECT options FROM jobs WHERE id=?', (reroll_from,), True)
             previous = json.loads(original['options']).get('generation', {}).get('api', {}) if original else {}
-            if not previous.get('model') or (ident and previous.get('profile_id') not in (None,ident)):
+            if not previous.get('model') or (ident and previous.get('profile_id') not in (None, ident)):
                 raise HTTPException(409, '原作的渠道档位不匹配，请从创作页重新生成')
         provider = image_provider.configured(studio, ident or previous.get('profile_id'), destination=previous.get('destination'))
         if not provider:
             raise HTTPException(409, '请先在设置中配置第三方图片 API')
-        profile = provider.frozen() if isinstance(provider, image_provider.Channel) else {'destination': provider.destination, 'model': provider.model}
+        chosen_model = result['image_backend'].get('api_model') or provider.model
+        profile = (
+            provider.frozen(chosen_model)
+            if isinstance(provider, image_provider.Channel)
+            else {'destination': provider.destination, 'model': chosen_model}
+        )
         if profile.get('profile_id'):
             result['image_backend']['profile_id'] = profile['profile_id']
+        result['image_backend']['api_model'] = profile['model']
         if reroll_from:
             if previous.get('destination') != provider.destination or not previous.get('model'):
                 raise HTTPException(409, '原作的第三方 API 地址已更改。可在创作页选择当前来源后重新生成')
-            profile = previous if previous.get('profile_id') else {**profile, 'model':previous['model']}
+            profile = previous if previous.get('profile_id') else {**profile, 'model': previous['model']}
+            result['image_backend']['api_model'] = profile['model']
         result['api'] = profile
     return result
 
@@ -147,6 +158,17 @@ def render(template, values):
 
 def image_brief(options, prompt, expected=None):
     frozen = options.get('generation', {})
+    if frozen.get('image_backend', {}).get('source') == 'api':
+        api = frozen.get('api', {})
+        mode = api.get('prompt_mode', 'raw')
+        if mode == 'raw':
+            return prompt
+        if mode == 'custom' and api.get('prompt_template'):
+            return render(
+                api['prompt_template'],
+                {'prompt': prompt, 'ratio': options.get('ratio', 'auto'), 'size': image_size(options, expected),
+                 'transparent': str(options.get('transparent', False)), 'references': 'attached visual references'},
+            )
     return render(frozen.get('image_prompt', DEFAULT_IMAGE_PROMPT),
                   {'prompt': prompt, 'ratio': options.get('ratio', 'auto'), 'size': image_size(options, expected),
                    'transparent': str(options.get('transparent', False)), 'references': 'attached visual references'})
@@ -159,7 +181,8 @@ def active(studio, jid):
 
 def summary(value):
     return {k: value[k] for k in ('schema', 'id', 'scope', 'kind', 'status', 'transport', 'stage', 'updated',
-        'requested', 'provider_reported', 'actual_image', 'fallback', 'preview', 'error', 'ambiguous') if k in value}
+        'requested', 'provider_reported', 'actual_image', 'fallback', 'preview', 'error', 'error_detail',
+        'http_status', 'request_id', 'ambiguous') if k in value}
 
 
 def calls(studio, jid, limit=30, offset=0):
@@ -173,14 +196,13 @@ def log_text(studio, jid):
     """Summarize observed calls; this is not a replay of individual stage events."""
     rows = studio.query('SELECT created,detail FROM generation_calls WHERE job_id=? ORDER BY created DESC,id DESC LIMIT 50', (jid,))
     def label(value):
-        if not isinstance(value, str) or not re.fullmatch(r'[A-Za-z0-9_.:-]{1,100}', value):
+        if not isinstance(value, str) or not re.fullmatch(r'[A-Za-z0-9_.:/+@-]{1,128}', value):
             return None
-        if value.startswith(('sk-', 'eyJ')):
+        if value.startswith(('sk-', 'eyJ', 'AIza')):
             return None
         return value
     def model(value):
-        value = label(value)
-        return value if value and re.match(r'^(?:gpt-|o[0-9])', value) else None
+        return label(value)
     def quality(value):
         return value if value in ('auto', 'low', 'medium', 'high', 'xhigh', 'max') else None
     lines = []
@@ -196,15 +218,17 @@ def log_text(studio, jid):
         fallback = detail.get('fallback') if isinstance(detail.get('fallback'), dict) else None
         message = {
             'kind': detail.get('kind') if detail.get('kind') in ('image', 'inspection', 'polish') else None, 'scope': label(detail.get('scope')),
-            'transport': detail.get('transport') if detail.get('transport') in ('images', 'responses', 'cli') else None,
+            'transport': detail.get('transport') if detail.get('transport') in ('images', 'responses', 'cli', 'api', 'text_api', 'chat_image', 'gemini') else None,
             'status': detail.get('status') if detail.get('status') in ('running', 'succeeded', 'failed', 'cancelled') else None,
-            'requested': {'image_model':model(requested.get('image_model')), 'response_model':model(requested.get('response_model')), 'quality':quality(requested.get('quality'))},
-            'provider_reported': {'image_model':model(reported.get('image_model')), 'response_model':model(reported.get('response_model')), 'quality':quality(reported.get('quality'))},
+            'requested': {'image_model': model(requested.get('image_model')), 'response_model': model(requested.get('response_model')), 'quality': quality(requested.get('quality'))},
+            'provider_reported': {'image_model': model(reported.get('image_model')), 'response_model': model(reported.get('response_model')), 'quality': quality(reported.get('quality'))},
             'ambiguous': detail.get('ambiguous') is True,
-            'fallback': ({'from':fallback.get('from') if fallback.get('from') in ('images','responses','cli') else None, 'to':fallback.get('to') if fallback.get('to') in ('images','responses','cli') else None,
-                          'reason':fallback.get('reason') if fallback.get('reason') in ('auth_unavailable','auth_rejected','unsupported','unsupported_parameter','connection_failed','too_many_references','invalid_reference','cli_selected') else None} if fallback is not None else None),
+            'http_status': detail.get('http_status'),
+            'request_id': label(detail.get('request_id')),
+            'fallback': ({'from': fallback.get('from') if fallback.get('from') in ('images', 'responses', 'cli') else None, 'to': fallback.get('to') if fallback.get('to') in ('images', 'responses', 'cli') else None,
+                          'reason': fallback.get('reason') if fallback.get('reason') in ('auth_unavailable', 'auth_rejected', 'unsupported', 'unsupported_parameter', 'connection_failed', 'too_many_references', 'invalid_reference', 'cli_selected') else None} if fallback is not None else None),
         }
-        lines.append(json.dumps({'type':'generation_call_summary', 'time':row['created'], 'message':message}, ensure_ascii=False))
+        lines.append(json.dumps({'type': 'generation_call_summary', 'time': row['created'], 'message': message}, ensure_ascii=False))
     return '\n'.join(lines)
 
 
@@ -289,15 +313,39 @@ async def generate(studio, jid, directory, scope, instruction, references, model
     frozen = options['generation']
     config = ImageSettings(**frozen['image_backend'])
     external = config.source == 'api'
-    transport = 'images' if external else config.transport
-    image_model = frozen.get('api', {}).get('model') if external else config.image_model
-    quality = 'auto' if external and config.quality not in image_provider.QUALITY else config.quality
-    partial_images = 0 if external else config.partial_images
+    snapshot_profile = frozen.get('api', {}) if external else {}
+    protocol = snapshot_profile.get('protocol', 'images') if external else config.transport
+    transport = ('responses' if protocol == 'responses' else 'images') if external else config.transport
+    image_model = snapshot_profile.get('model') if external else config.image_model
+    if external:
+        caps = {**image_provider.Capabilities().model_dump(), **(snapshot_profile.get('capabilities') or {})}
+        send_quality = snapshot_profile.get('send_quality', protocol not in ('gemini', 'chat_image'))
+        qualities = caps.get('qualities') or []
+        if not send_quality or not qualities:
+            quality = None
+        elif config.quality in qualities:
+            quality = config.quality
+        else:
+            quality = 'auto' if 'auto' in qualities else qualities[0]
+        partial_images = config.partial_images if caps.get('stream') else 0
+    else:
+        quality = config.quality
+        partial_images = config.partial_images
     call = Call(studio, jid, directory, scope, 'image', instruction, 'api' if external else transport)
-    size = image_size(options, expected_size)
+    if external and snapshot_profile.get('profile_id'):
+        preview_channel = provider_profiles.build('image', {**snapshot_profile, 'api_key': ''}, snapshot_profile.get('profile_id', ''), snapshot_profile.get('name', ''))
+        size = image_provider.resolve_size(
+            preview_channel,
+            options.get('ratio', 'auto'),
+            options.get('size', 'auto'),
+            expected_size or (options.get('requested_size') if options.get('quick_keep_spec') else None),
+            quick_keep_spec=bool(options.get('quick_keep_spec') and not expected_size),
+        )
+    else:
+        size = image_size(options, expected_size)
     call.value['requested'] = {'image_model': image_model, 'quality': quality, 'size': size,
-                               'background': 'transparent' if options.get('transparent') else 'auto',
-                               'partial_images': partial_images, 'response_model': model if transport == 'responses' else None}
+                               'background': 'transparent' if options.get('transparent') else ('auto' if not external or snapshot_profile.get('send_background') == 'always' else None),
+                               'partial_images': partial_images, 'response_model': (image_model if external else model) if transport == 'responses' else None}
     call.value['prompt_metadata'] = prompt_metadata
     call.persist()
     try:
@@ -312,22 +360,24 @@ async def generate(studio, jid, directory, scope, instruction, references, model
                 active(studio, jid)
                 provider = None
                 if external:
-                    snapshot_profile = frozen.get('api', {})
                     provider = image_provider.configured(studio, snapshot_profile.get('profile_id'), destination=snapshot_profile.get('destination'))
-                    if not provider or not image_model or provider.destination != frozen.get('api', {}).get('destination'):
+                    if not provider or not image_model or provider.destination != snapshot_profile.get('destination'):
                         raise BackendError('api_profile_changed')
                     if snapshot_profile.get('profile_id'):
                         if provider.auth != snapshot_profile.get('auth', 'bearer'):
                             raise BackendError('api_profile_changed')
-                        provider = image_provider.Channel(**{key:snapshot_profile[key] for key in
-                            ('base_url','model','preset','protocol','auth','capabilities','parameters','routes','profile_id','name')},
-                            api_key=provider.api_key)
+                        provider = provider_profiles.build(
+                            'image',
+                            {**snapshot_profile, 'api_key': provider.api_key},
+                            snapshot_profile.get('profile_id', ''),
+                            snapshot_profile.get('name', ''),
+                        )
                 if recorder := getattr(studio, 'record_cli_call', None): recorder(True)
                 request = ImageRequest(prompt=instruction, image_model=image_model, size=size, quality=quality,
                     aspect_ratio=options.get('ratio','auto') if not expected_size else 'auto',
                     resolution=options.get('size','auto') if not expected_size else 'auto',
                     background='transparent' if options.get('transparent') else 'auto', reference_paths=tuple(references),
-                    transport=transport, response_model=model, effort='low', partial_images=partial_images)
+                    transport=transport, response_model=(image_model if external else model), effort='low', partial_images=partial_images)
                 backend = Backend(studio.CODEX_HOME, provider=provider) if external else Backend(studio.CODEX_HOME)
                 result = await backend.generate(request, Path(directory) / 'output.png',
                     lambda event: call.event(event, changed))
@@ -336,10 +386,22 @@ async def generate(studio, jid, directory, scope, instruction, references, model
             return result.output_path
         except BackendError as error:
             call.value.update(error=error.code, ambiguous=error.ambiguous)
+            if error.detail:
+                call.value['error_detail'] = error.detail
+            if error.http_status is not None:
+                call.value['http_status'] = error.http_status
+            if error.request_id:
+                call.value['request_id'] = error.request_id
             if external or not (config.fallback and error.safe_fallback and not error.ambiguous and legacy):
                 call.failure(error)
                 message = (API_ERRORS.get(error.code) if external else None) or ERRORS.get(
                     error.code, ('第三方图片 API 请求失败：' if external else '图片直连请求失败：') + error.code)
+                if error.http_status is not None and f'HTTP {error.http_status}' not in message:
+                    message += f'（HTTP {error.http_status}）'
+                if error.detail:
+                    message += '：' + error.detail
+                if error.request_id:
+                    message += f' [request_id: {error.request_id}]'
                 if error.ambiguous: message += '。服务端可能已生成，未自动重发；请检查后手动重试。'
                 raise GenerationFailure(message, ambiguous=error.ambiguous,
                                         retryable=error.retryable and (external or error.safe_fallback)) from None

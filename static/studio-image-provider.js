@@ -1,261 +1,1059 @@
 "use strict";
 
-const StudioImageProvider=(()=>{
-  const empty={configured:false,base_url:'',model:'gpt-image-2'};
-  const current=()=>S.settings.imageAPI||empty;
-  const label=()=>current().configured?current().model:'去配置';
-  const textCurrent=()=>S.settings.textAPI||{configured:false,enabled:false};
-  const textLabel=()=>textCurrent().configured?(textCurrent().enabled?textCurrent().model:'已配置，未启用'):'未配置';
-  const sources=[['subscription','ChatGPT 订阅'],['api','第三方 API']];
-  const sourceHTML=()=>`<div class="provider-choices" role="group" aria-label="图片模型来源">${sources.map(([value,name])=>
-    `<button type="button" class="opt" data-act="backend-opt" data-k="source" data-v="${value}" aria-pressed="false">${icon(value==='api'?'layers':'sparkle',17)}<span>${name}</span></button>`).join('')}</div>`;
+const StudioImageProvider = (() => {
+  const empty = { configured: false, base_url: '', model: 'gpt-image-2' };
+  const current = () => S.settings.imageAPI || empty;
+  const label = () => {
+    const active = typeof StudioChannels !== 'undefined' ? StudioChannels.selected() : null;
+    if (active) return StudioChannels.selectedModel(active) || active.model || '未配置';
+    return current().configured ? current().model : '去配置';
+  };
+  const textCurrent = () => S.settings.textAPI || { configured: false, enabled: false };
+  const textLabel = () => textCurrent().configured ? (textCurrent().enabled ? textCurrent().model : '已配置，未启用') : '未配置';
+  const sources = [['subscription', 'ChatGPT 订阅'], ['api', '第三方 API']];
+  const sourceHTML = () => `<div class="provider-choices" role="group" aria-label="图片模型来源">${sources.map(([value, name]) =>
+    `<button type="button" class="opt" data-act="backend-opt" data-k="source" data-v="${value}" aria-pressed="false">${icon(value === 'api' ? 'layers' : 'sparkle', 17)}<span>${name}</span></button>`).join('')}</div>`;
 
-  function paint(){
-    for(const host of document.querySelectorAll('[data-image-api-label]')){
-      host.textContent=host.dataset.imageApiLabel==='settings'&&!current().configured?'未配置':label();
+  function paint() {
+    for (const host of document.querySelectorAll('[data-image-api-label]')) {
+      host.textContent = host.dataset.imageApiLabel === 'settings' && !current().configured ? '未配置' : label();
     }
-    for(const host of document.querySelectorAll('[data-text-api-label]'))host.textContent=textLabel();
+    for (const host of document.querySelectorAll('[data-text-api-label]')) host.textContent = textLabel();
   }
 
-  function open({onSaved,kind='image'}={}){
-    StudioChannels.editCurrent(kind,onSaved);
+  function open({ onSaved, kind = 'image' } = {}) {
+    StudioChannels.editCurrent(kind, onSaved);
   }
-  return {current,label,sources,sourceHTML,open,paint,textCurrent,textLabel};
+  return { current, label, sources, sourceHTML, open, paint, textCurrent, textLabel };
 })();
 
 const StudioChannels = (() => {
-  const catalog = kind => (S.settings.providers || []).filter(p => p.kind === kind);
-  const selected = () => {
-    const backend = {...S.settings.imageBackend, ...S.composer.imageBackend};
-    if (backend.source !== 'api') return null;
-    return catalog('image').find(p => backend.profile_id ? p.id === backend.profile_id : p.active);
+  const ALL_RATIOS = ['auto', '1:1', '3:2', '2:3', '4:3', '3:4', '4:5', '5:4', '16:9', '9:16', '21:9'];
+  const CORE_RATIOS = ['1:1', '3:2', '2:3', '16:9', '9:16', 'auto'];
+  const ALL_SIZES = ['auto', '1024', '2048', '4096'];
+  const ALL_QUALITIES = ['auto', 'low', 'medium', 'high', 'xhigh', 'max'];
+  const QUALITY_LABELS = { auto: '自动', low: '低', medium: '中', high: '高', xhigh: '极高', max: '最大' };
+  const PROTOCOL_LABELS = {
+    images: 'OpenAI Images',
+    chat_image: 'Chat 生图',
+    gemini: 'Gemini 原生',
+    responses: 'Responses 工具',
+    chat: 'Chat Completions',
+    messages: 'Anthropic Messages',
   };
-  const names = {image:'图片渠道',text:'语言模型'};
-  const ratios = ['auto','1:1','3:2','2:3','16:9','9:16'], sizes = ['auto','1024','2048','4096'];
-  const label = value => ({auto:'自动','1024':'1K','2048':'2K','4096':'4K'}[value] || value);
-  const options = (items, current) => items.map(([id,title]) =>
-    `<option value="${esc(id)}" ${id===current?'selected':''}>${esc(title)}</option>`).join('');
-  function picker() {
-    const profiles = catalog('image');
-    if (!profiles.length) return '';
-    return `<label class="channel-picker">图片渠道<select data-channel-picker aria-label="本次图片渠道">${options([['subscription','ChatGPT 订阅'],...profiles.map(p=>[p.id,p.name])],selected()?.id || 'subscription')}</select></label>`;
-  }
+  const PRESET_DEFS = {
+    compatible: {
+      label: 'OpenAI Images',
+      desc: '中转站 Image2 / GPT Image',
+      protocol: 'images',
+      auth: 'bearer',
+      base_url: '',
+      model: '',
+      models: [],
+      size_mode: 'standard',
+      edit_field: 'image',
+      send_background: 'transparent_only',
+      send_quality: true,
+      send_n: true,
+      prompt_mode: 'raw',
+      capabilities: { ratios: ALL_RATIOS, sizes: ALL_SIZES, qualities: ALL_QUALITIES, max_references: 8, transparent: true, edit: true, inpaint: true, stream: false },
+    },
+    chat_image: {
+      label: 'Chat 生图',
+      desc: 'NewAPI / NanoBanana',
+      protocol: 'chat_image',
+      auth: 'bearer',
+      base_url: '',
+      model: 'nano-banana-2',
+      models: ['nano-banana-2', 'nano-banana-pro'],
+      size_mode: 'tier',
+      edit_field: 'image',
+      send_background: 'never',
+      send_quality: false,
+      send_n: false,
+      prompt_mode: 'raw',
+      capabilities: { ratios: ALL_RATIOS, sizes: ALL_SIZES, qualities: [], max_references: 14, transparent: false, edit: true, inpaint: true, stream: false },
+    },
+    gemini_api: {
+      label: 'Gemini 官方',
+      desc: 'Google AI Studio 直连',
+      protocol: 'gemini',
+      auth: 'x-goog-api-key',
+      base_url: 'https://generativelanguage.googleapis.com/v1beta',
+      model: 'gemini-3.1-flash-image',
+      models: ['gemini-3.1-flash-image', 'gemini-3-pro-image'],
+      size_mode: 'standard',
+      edit_field: 'image',
+      send_background: 'never',
+      send_quality: false,
+      send_n: false,
+      prompt_mode: 'raw',
+      capabilities: { ratios: ALL_RATIOS, sizes: ALL_SIZES, qualities: [], max_references: 8, transparent: false, edit: true, inpaint: true, stream: false },
+    },
+    antigravity: {
+      label: '反重力网关',
+      desc: '自定义反重力端点',
+      protocol: 'gemini',
+      auth: 'bearer',
+      base_url: '',
+      model: '',
+      models: [],
+      size_mode: 'standard',
+      edit_field: 'image',
+      send_background: 'never',
+      send_quality: false,
+      send_n: false,
+      prompt_mode: 'raw',
+      capabilities: { ratios: ALL_RATIOS, sizes: ALL_SIZES, qualities: [], max_references: 8, transparent: false, edit: true, inpaint: true, stream: false },
+    },
+    responses: {
+      label: 'Responses',
+      desc: '托管生图工具',
+      protocol: 'responses',
+      auth: 'bearer',
+      base_url: '',
+      model: '',
+      models: [],
+      size_mode: 'standard',
+      edit_field: 'image',
+      send_background: 'transparent_only',
+      send_quality: true,
+      send_n: false,
+      prompt_mode: 'raw',
+      capabilities: { ratios: ALL_RATIOS, sizes: ALL_SIZES, qualities: ALL_QUALITIES, max_references: 8, transparent: true, edit: true, inpaint: true, stream: true },
+    },
+  };
+  const names = { image: '图片渠道', text: '语言模型' };
+  const label = value => ({ auto: '自动', '1024': '1K', '2048': '2K', '4096': '4K' }[value] || value);
+  const hostOf = url => { try { return new URL(url).host; } catch { return ''; } };
+  const allProviders = () => S.settings.providers || [];
+  const catalog = kind => allProviders().filter(p => p.kind === kind);
+  const options = (items, current) => items.map(([id, title]) =>
+    `<option value="${esc(id)}" ${id === current ? 'selected' : ''}>${esc(title)}</option>`).join('');
+
+  const selected = () => {
+    const backend = { ...S.settings.imageBackend, ...S.composer.imageBackend };
+    if (backend.source !== 'api') return null;
+    return catalog('image').find(p => backend.profile_id ? p.id === backend.profile_id : p.active) || null;
+  };
+
+  const modelsOf = profile => {
+    if (!profile) return [];
+    const list = [];
+    for (const m of [profile.model, ...(profile.models || [])]) {
+      if (m && !list.includes(m)) list.push(m);
+    }
+    return list;
+  };
+
+  const selectedModel = (profile = selected()) => {
+    if (!profile) return '';
+    const backend = { ...S.settings.imageBackend, ...S.composer.imageBackend };
+    const candidate = backend.api_model;
+    const list = modelsOf(profile);
+    if (candidate && (!list.length || list.includes(candidate))) return candidate;
+    return profile.model || list[0] || '';
+  };
+
+  const allowedRatios = (profile = selected()) => {
+    if (!profile) return CORE_RATIOS;
+    const caps = profile.capabilities?.ratios;
+    return caps?.length ? caps : CORE_RATIOS;
+  };
+
+  const allowedQualities = (profile = selected()) => {
+    if (!profile) return ALL_QUALITIES;
+    if (profile.send_quality === false) return [];
+    const caps = profile.capabilities?.qualities;
+    if (Array.isArray(caps)) return caps;
+    return profile.protocol === 'gemini' || profile.protocol === 'chat_image' ? [] : ALL_QUALITIES;
+  };
+
+  const maxReferences = (profile = selected()) => {
+    return profile?.capabilities?.max_references ?? 8;
+  };
+
   function choose(id) {
-    const profile = catalog('image').find(p=>p.id === id);
+    const profile = catalog('image').find(p => p.id === id);
     if (id !== 'subscription' && !profile) return;
-    S.composer.imageBackend = {...S.composer.imageBackend,source:profile?'api':'subscription',profile_id:profile?.id || null};
-    const caps = profile?.capabilities;
-    if (caps) {
+    const prev = S.composer.imageBackend || {};
+    if (profile) {
+      const list = modelsOf(profile);
+      const keepModel = prev.profile_id === profile.id && prev.api_model && list.includes(prev.api_model);
+      S.composer.imageBackend = {
+        ...prev,
+        source: 'api',
+        profile_id: profile.id,
+        api_model: keepModel ? prev.api_model : profile.model,
+      };
+      const caps = profile.capabilities;
+      if (caps) {
+        const c = S.composer;
+        if (!caps.transparent) c.transparent = false;
+        if (!caps.edit || !caps.max_references) c.stitch = '关';
+        if (caps.ratios?.length && !caps.ratios.includes(c.ratio === '自动' ? 'auto' : c.ratio)) c.ratio = label(caps.ratios[0]);
+        if (caps.sizes?.length && !caps.sizes.some(v => label(v) === c.size)) c.size = label(caps.sizes[0]);
+      }
+    } else {
+      S.composer.imageBackend = { ...prev, source: 'subscription', profile_id: null, api_model: null };
       const c = S.composer;
-      if (!caps.transparent) c.transparent = false;
-      if (!caps.edit || !caps.max_references) c.stitch = '关';
-      if (!caps.ratios.includes(c.ratio === '自动'?'auto':c.ratio)) c.ratio=label(caps.ratios[0]);
-      if (!caps.sizes.some(v=>label(v) === c.size)) c.size=label(caps.sizes[0]);
+      if (!CORE_RATIOS.includes(c.ratio === '自动' ? 'auto' : c.ratio)) c.ratio = '3:2';
     }
     StudioService.saveDraft();
+    reconcileOpenParams();
     refresh();
-    paint();
   }
+
+  function chooseModel(modelId) {
+    const profile = selected();
+    if (!profile || !modelId) return;
+    S.composer.imageBackend = {
+      ...S.composer.imageBackend,
+      source: 'api',
+      profile_id: profile.id,
+      api_model: modelId,
+    };
+    StudioService.saveDraft();
+    reconcileOpenParams();
+    refresh();
+  }
+
+  function reconcileOpenParams() {
+    const sheet = typeof topSheet === 'function' ? topSheet() : null;
+    if (sheet && sheet.querySelector('[data-image-params]')) {
+      const body = sheet.querySelector('.sheet-body');
+      if (body && typeof paramsBody === 'function') {
+        const scroll = body.scrollTop;
+        body.innerHTML = paramsBody();
+        hydrateIcons(body);
+        body.scrollTop = scroll;
+        StudioQuickSettings.paintParameters(sheet);
+      }
+    }
+    const landscape = document.getElementById('landscape-parameters');
+    if (landscape && landscape.querySelector('[data-image-params]') && typeof paramsBody === 'function') {
+      const scroll = landscape.scrollTop;
+      const html = `<div class="landscape-panel-heading"><b>生成参数</b><span>与创作一起调整</span></div>${paramsBody()}`;
+      landscape.innerHTML = html;
+      landscape.dataset.html = html;
+      hydrateIcons(landscape);
+      landscape.scrollTop = scroll;
+      StudioQuickSettings.paintParameters(landscape);
+    }
+  }
+
+  function boundarySummary(profile) {
+    if (!profile?.capabilities) return '';
+    const caps = profile.capabilities;
+    const editable = caps.edit && caps.max_references > 0;
+    const bits = [];
+    if (profile.protocol && profile.protocol !== 'images') bits.push(PROTOCOL_LABELS[profile.protocol] || profile.protocol);
+    if (!editable) bits.push('仅文生图');
+    else if (caps.max_references !== 8) bits.push(`最多 ${caps.max_references} 张参考图`);
+    if (!caps.inpaint) bits.push('不支持局部重绘');
+    if (!caps.transparent) bits.push('不支持透明背景');
+    if (profile.size_mode === 'standard' && profile.protocol === 'images') bits.push('标准像素 ≤3840');
+    else if (profile.size_mode === 'tier') bits.push('档位尺寸');
+    else if (profile.size_mode === 'omit') bits.push('省略 size');
+    return bits.join(' · ');
+  }
+
+  /* Cohesive studio card for Create & Upscale pages (replaces raw <select>). */
+  function barHTML() {
+    const profiles = catalog('image');
+    if (!profiles.length) return '';
+    const active = selected();
+    const activeId = active?.id || 'subscription';
+    const items = [['subscription', 'ChatGPT 订阅'], ...profiles.map(p => [p.id, p.name])];
+    const models = active ? modelsOf(active) : [];
+    const currentModel = active ? selectedModel(active) : '';
+    const hint = boundarySummary(active);
+    return `<section class="card channel-card" aria-label="图片渠道">
+      <div class="card-head channel-card-head">
+        <span class="label">图片渠道</span>
+        <span class="channel-card-meta">${esc(active ? currentModel : '订阅直连')}</span>
+        <button type="button" class="ghost-btn channel-manage-btn" data-act="channels-image">${icon('sliders', 14)}管理</button>
+      </div>
+      <div class="channel-strip" role="group" aria-label="切换图片渠道">${items.map(([id, title]) =>
+        `<button type="button" class="channel-pill${id === activeId ? ' on' : ''}" data-channel-choice="${esc(id)}" aria-pressed="${id === activeId}">${esc(title)}</button>`).join('')}</div>
+      ${models.length > 1 ? `<div class="channel-models" role="group" aria-label="切换渠道模型">${models.map(m =>
+        `<button type="button" class="channel-model-pill${m === currentModel ? ' on' : ''}" data-channel-model="${esc(m)}" aria-pressed="${m === currentModel}">${esc(m)}</button>`).join('')}</div>` : ''}
+      ${hint ? `<p class="channel-cap-note" data-channel-boundary>${esc(hint)}</p>` : '<p class="channel-cap-note" data-channel-boundary hidden></p>'}
+    </section>`;
+  }
+
+  /* Unified section inside Params Sheet & Landscape Inspector (eliminates duplicate source+select+row). */
+  function paramsSectionHTML() {
+    const profiles = catalog('image');
+    const active = selected();
+    const activeId = active?.id || 'subscription';
+    const channels = [['subscription', 'ChatGPT 订阅'], ...profiles.map(p => [p.id, p.name])];
+    const models = active ? modelsOf(active) : [];
+    const currentModel = active ? selectedModel(active) : '';
+    const qualities = allowedQualities(active);
+    const showStream = !active || !!active.capabilities?.stream;
+    const hint = boundarySummary(active);
+    return `<div data-image-params class="params-channel-block">
+      <div class="field-label provider-heading"><span>图片渠道</span><button type="button" class="link-btn" data-act="channels-image">${profiles.length ? '管理渠道' : '添加第三方 API'}</button></div>
+      <div class="opts channel-opts" role="group" aria-label="图片渠道">${channels.map(([id, title]) =>
+        `<button type="button" class="opt${id === activeId ? ' on' : ''}" data-channel-choice="${esc(id)}" aria-pressed="${id === activeId}">${esc(title)}</button>`).join('')}</div>
+      ${hint ? `<p class="note channel-inline-note" data-channel-boundary>${esc(hint)}</p>` : '<p class="note channel-inline-note" data-channel-boundary hidden></p>'}
+      <div data-for-source="subscription"${active ? ' hidden' : ''}>
+        <div class="field-label provider-heading"><span>图片模型</span><small>长按选项可固定</small></div>
+        <div class="opts backend-options">${StudioQuickSettings.imageModels.map(([value, title]) =>
+          `<button type="button" class="opt" data-act="backend-opt" data-k="image_model" data-v="${value}">${title}</button>`).join('')}</div>
+      </div>
+      <div data-for-source="api"${active ? '' : ' hidden'}>
+        <div class="field-label provider-heading"><span>渠道模型</span><button type="button" class="link-btn" data-act="image-api">编辑档位</button></div>
+        <div class="opts backend-options">${models.map(m =>
+          `<button type="button" class="opt${m === currentModel ? ' on' : ''}" data-act="backend-opt" data-k="api_model" data-v="${esc(m)}" aria-pressed="${m === currentModel}">${esc(m)}</button>`).join('')}</div>
+      </div>
+      ${qualities.length ? `<div class="field-label">图片质量</div><div class="opts c4">${qualities.map(q =>
+        `<button type="button" class="opt" data-act="backend-opt" data-k="quality" data-v="${q}">${QUALITY_LABELS[q] || q}</button>`).join('')}</div>` : ''}
+      ${showStream && active ? `<div class="field-label">显影帧</div><div class="opts c4">${[0, 1, 2, 3].map(n =>
+        `<button type="button" class="opt" data-act="backend-opt" data-k="partial_images" data-v="${n}">${n === 0 ? '关闭' : n + ' 帧'}</button>`).join('')}</div>` : ''}
+    </div>`;
+  }
+
+  /* Native .s-row list embedded directly inside Settings screen cards. */
+  function settingsListHTML(kind) {
+    const profiles = catalog(kind);
+    const activeId = kind === 'image'
+      ? (S.settings.imageBackend?.source === 'api' ? (S.settings.imageBackend.profile_id || profiles.find(p => p.active)?.id) : 'subscription')
+      : profiles.find(p => p.active)?.id;
+
+    if (kind === 'image') {
+      const subActive = activeId === 'subscription';
+      const rows = [
+        `<div class="s-row channel-setting-row">
+          <div class="s-l"><b>ChatGPT 订阅</b><small>使用服务器已连接的 Codex 订阅会话</small></div>
+          <button type="button" class="pill-btn${subActive ? ' strong' : ''}" data-channel-default="subscription" ${subActive ? 'disabled' : ''}>${subActive ? '当前默认' : '设为默认'}</button>
+        </div>`,
+        ...profiles.map(p => {
+          const isDefault = activeId === p.id;
+          const mCount = modelsOf(p).length;
+          const sub = [PROTOCOL_LABELS[p.protocol] || p.protocol, mCount > 1 ? `${p.model} 等 ${mCount} 个模型` : p.model, hostOf(p.base_url)].filter(Boolean).join(' · ');
+          return `<div class="s-row channel-setting-row">
+            <button type="button" class="s-l channel-row-edit" data-channel-edit-kind="image" data-channel-edit-id="${esc(p.id)}"><b>${esc(p.name)}</b><small>${esc(sub)}</small></button>
+            <div class="channel-row-right">
+              <button type="button" class="pill-btn${isDefault ? ' strong' : ''}" data-channel-default="${esc(p.id)}" ${isDefault ? 'disabled' : ''}>${isDefault ? '默认' : '启用'}</button>
+              <button type="button" class="icon-btn channel-edit-ic" data-channel-edit-kind="image" data-channel-edit-id="${esc(p.id)}" aria-label="编辑 ${esc(p.name)}">${icon('chevr', 16)}</button>
+            </div>
+          </div>`;
+        }),
+        `<button type="button" class="s-row channel-add-row" data-act="channels-image"><span class="s-l"><b>新增或管理图片渠道</b><small>支持 OpenAI Images、Chat 生图（NanoBanana）、Gemini 原生与 Responses</small></span><span class="s-r">${icon('plus', 16)}</span></button>`,
+      ];
+      return rows.join('');
+    }
+
+    const textRows = [
+      ...profiles.map(p => {
+        const isDefault = activeId === p.id;
+        const sub = [PROTOCOL_LABELS[p.protocol] || p.protocol, p.model, p.enabled === false ? '未启用' : '润色与验收', hostOf(p.base_url)].filter(Boolean).join(' · ');
+        return `<div class="s-row channel-setting-row">
+          <button type="button" class="s-l channel-row-edit" data-channel-edit-kind="text" data-channel-edit-id="${esc(p.id)}"><b>${esc(p.name)}</b><small>${esc(sub)}</small></button>
+          <div class="channel-row-right">
+            <button type="button" class="pill-btn${isDefault ? ' strong' : ''}" data-text-default="${esc(p.id)}" ${isDefault ? 'disabled' : ''}>${isDefault ? '默认' : '启用'}</button>
+            <button type="button" class="icon-btn channel-edit-ic" data-channel-edit-kind="text" data-channel-edit-id="${esc(p.id)}" aria-label="编辑 ${esc(p.name)}">${icon('chevr', 16)}</button>
+          </div>
+        </div>`;
+      }),
+      `<button type="button" class="s-row channel-add-row" data-act="channels-text"><span class="s-l"><b>${profiles.length ? '新增或管理语言模型' : '配置自定义语言模型 API'}</b><small>用于提示词润色与超分视觉验收，可复用已有图片渠道密钥</small></span><span class="s-r">${icon('plus', 16)}</span></button>`,
+    ];
+    return textRows.join('');
+  }
+
+  /* Legacy alias kept for compatibility with any caller calling StudioChannels.picker() */
+  function picker() {
+    return barHTML();
+  }
+
   const appliedDisabled = new WeakMap();
   function guard(el, blocked, explanation) {
     if (blocked) {
-      if (!appliedDisabled.has(el)) appliedDisabled.set(el,el.title || '');
+      if (!appliedDisabled.has(el)) appliedDisabled.set(el, el.title || '');
       el.dataset.channelUnavailable = 'true';
-      el.setAttribute('aria-disabled','true');
-      el.title=explanation;
+      el.setAttribute('aria-disabled', 'true');
+      el.title = explanation;
     } else if (appliedDisabled.has(el)) {
       delete el.dataset.channelUnavailable;
       el.removeAttribute('aria-disabled');
-      el.title=appliedDisabled.get(el);
+      el.title = appliedDisabled.get(el);
       appliedDisabled.delete(el);
     }
   }
+
   function paint() {
-    const profile=selected(), caps=profile?.capabilities;
-    document.querySelectorAll('[data-channel-picker]').forEach(el=>{el.value=profile?.id || 'subscription';});
-    const editable = caps ? caps.edit && caps.max_references>0 : true;
+    const profile = selected(), caps = profile?.capabilities;
+    const activeId = profile?.id || 'subscription';
+    const currentModel = selectedModel(profile);
+    document.querySelectorAll('[data-channel-choice]').forEach(el => {
+      const on = el.dataset.channelChoice === activeId;
+      el.classList.toggle('on', on);
+      el.setAttribute('aria-pressed', String(on));
+    });
+    document.querySelectorAll('[data-channel-model]').forEach(el => {
+      const on = el.dataset.channelModel === currentModel;
+      el.classList.toggle('on', on);
+      el.setAttribute('aria-pressed', String(on));
+    });
+    const editable = caps ? caps.edit && caps.max_references > 0 : true;
     for (const el of document.querySelectorAll('[data-act="opt"],[data-act="sw"],[data-act="v-up"],[data-act="v-redraw"],#qe-send,#qs-form [type="submit"],[data-act="up-start"],[data-act="up-go"],[data-act="generate"]')) {
-      const {act,k,v}=el.dataset;
-      let blocked=false,why='当前渠道不支持此选项';
-      if(k==='ratio') blocked=!!caps && !caps.ratios.includes(v==='自动'?'auto':v);
-      if(k==='size') blocked=!!caps && !caps.sizes.some(id=>label(id)===v);
-      if(k==='transparent') blocked=!!caps&&!caps.transparent;
-      if(k==='stitch' && v!=='关' || ['v-up','up-go','up-start'].includes(act)) blocked=!editable;
-      if(act==='v-redraw') blocked=!!caps&&!caps.inpaint;
-      if(el.matches('#qe-send,#qs-form [type="submit"]') && S.settings.quick?.useRef) blocked=!editable;
-      if(act==='generate'&&caps&&S.composer.refs.length>caps.max_references){blocked=true;why=`当前渠道最多接受 ${caps.max_references} 张参考图，请移除多余图片或切换渠道`;}
-      guard(el,blocked,why);
+      const { act, k, v } = el.dataset;
+      let blocked = false, why = '当前渠道不支持此选项';
+      if (k === 'ratio') blocked = !!caps && !caps.ratios.includes(v === '自动' ? 'auto' : v);
+      if (k === 'size') blocked = !!caps && !caps.sizes.some(id => label(id) === v);
+      if (k === 'transparent') blocked = !!caps && !caps.transparent;
+      if (k === 'stitch' && v !== '关' || ['v-up', 'up-go', 'up-start'].includes(act)) blocked = !editable;
+      if (act === 'v-redraw') blocked = !!caps && !caps.inpaint;
+      if (el.matches('#qe-send,#qs-form [type="submit"]') && S.settings.quick?.useRef) blocked = !editable;
+      if (act === 'generate' && caps && S.composer.refs.length > caps.max_references) {
+        blocked = true;
+        why = `当前渠道最多接受 ${caps.max_references} 张参考图，请移除多余图片或切换渠道`;
+      }
+      guard(el, blocked, why);
     }
-    document.querySelectorAll('[data-channel-boundary]').forEach(el=>{
-      el.textContent=caps?`${profile.name} · 最多 ${caps.max_references} 张参考图 · ${editable?'可图生图':'仅文字生图'} · ${caps.inpaint?'可局部重绘':'不支持局部重绘'}${caps.transparent?' · 可透明背景':''}`:'';
-      el.hidden=!caps;
+    const hint = boundarySummary(profile);
+    document.querySelectorAll('[data-channel-boundary]').forEach(el => {
+      el.textContent = hint;
+      el.hidden = !hint;
     });
   }
-  document.addEventListener('change',event=>{if(event.target?.matches?.('[data-channel-picker]'))choose(event.target.value);});
-  document.addEventListener('click',event=>{
-    const blocked=event.target?.closest?.('[data-channel-unavailable]');
-    if(blocked){event.preventDefault();event.stopImmediatePropagation();toast(blocked.title);}
-  },true);
-  const field = (name,title,value,attrs='')=>`<label class="field-label">${title}<input class="input" name="${name}" value="${esc(value || '')}" ${attrs}></label>`;
-  const select = (name,title,items,value)=>`<label class="field-label">${title}<select class="input" name="${name}">${options(items,value)}</select></label>`;
-  const checks = (name,title,values,current)=>`<fieldset><legend>${title}</legend>${values.map(v=>`<label class="channel-check"><input type="checkbox" name="${name}" value="${v}" ${current.includes(v)?'checked':''}>${label(v)}</label>`).join('')}</fieldset>`;
-  const toggle = (name,title,on)=>`<label class="channel-check"><input type="checkbox" name="${name}" ${on?'checked':''}>${title}</label>`;
-  function form(kind,profile,preset,onDone,shortcut=false) {
-    const text = kind==='text', p=profile || {}, type=p.preset||preset;
-    const anti=type==='antigravity', google=type==='gemini_api';
-    const cap=p.capabilities || {ratios,sizes,max_references:8,transparent:!anti&&!google,edit:true,inpaint:true};
-    const protocol=p.protocol || (text?'chat':anti||google?'gemini':'images');
-    const name=p.name || (anti?'反重力生图网关':google?'Gemini 官方 API':text?'语言模型':shortcut?'第三方 API':'兼容图片 API');
-    const model=p.model || (google?'gemini-3.1-flash-image':'');
-    const auth=p.auth || (google?'x-goog-api-key':'bearer');
-    const layer=openSheet({title:(p.id?'编辑':'新增')+names[kind],stack:true,cls:'provider-sheet',html:
-      `<form class="provider-form channel-form" autocomplete="off">
-      ${field('name','档位名称',name,'required maxlength="60"')}
-      ${anti?'<p class="note">填写已授权的反重力生图网关地址和模型。请按网关说明选择 Gemini 或 OpenAI Images 协议及对应认证；用量计入该网关。</p>':google?'<p class="note">此档位使用 Google Gemini API 的密钥和额度，通过 Google 公开接口生成图片。</p>':''}
-      ${field('base_url',anti?'反重力网关地址':'API 地址',p.base_url || (google?'https://generativelanguage.googleapis.com/v1beta':''),'type="url" required placeholder="https://api.example.com/v1"')}
-      ${field('model','模型 ID',model,'required maxlength="128"')}<datalist data-model-catalog></datalist>
-      ${select('protocol','接口协议',text?[['chat','Chat Completions'],['responses','Responses'],['messages','Anthropic Messages'],['gemini','Gemini']]:[['images','OpenAI Images'],['gemini','Gemini generateContent']],protocol)}
-      ${select('auth','认证方式',[['bearer','Authorization: Bearer'],['x-goog-api-key','x-goog-api-key'],['x-api-key','x-api-key'],['api-key','api-key'],['none','无认证']],auth)}
-      ${field('api_key','API 密钥','','type="password" autocomplete="new-password" maxlength="2048" placeholder="'+(p.id?'已保存，留空沿用':'填写此端点的凭据')+'"')}
-      ${text?field('vision_model','带图模型 ID（可选）',p.vision_model)+toggle('enabled','用于润色和超分验收',p.enabled!==false):`
-        <details class="provider-advanced"><summary>能力与请求参数</summary>
-        ${checks('ratios','可选画幅',ratios,cap.ratios)}${checks('sizes','可选尺寸',sizes,cap.sizes)}
-        ${field('max_references','最多参考图',String(cap.max_references),'type="number" min="0" max="8" required')}
-        ${toggle('transparent','透明背景',cap.transparent)}${toggle('edit','图生图与超分',cap.edit)}${toggle('inpaint','局部重绘',cap.inpaint)}
-        <label class="field-label">附加请求参数 JSON<textarea class="input mono" name="parameters" rows="2">${esc(JSON.stringify(p.parameters || {}))}</textarea></label>
-        <small data-param-hint></small>
-        ${field('models','模型目录相对路径',p.routes?.models,'placeholder="models"')}
-        ${field('generate','生成相对路径',p.routes?.generate,'placeholder="使用协议默认路径"')}
-        ${field('edit_route','编辑相对路径',p.routes?.edit,'placeholder="使用协议默认路径"')}
-        </details>`}
-      <p class="provider-status note" role="status" aria-live="polite"></p>
-      <div class="provider-actions"><button type="button" class="secondary" data-channel-test>测试连接</button><button class="primary" type="submit">${shortcut?'保存':'保存档位'}</button></div>
-      ${text?'':'<button type="button" class="secondary" data-channel-sample>连接与能力自检（最多 2 次生图调用）</button>'}
-      </form>`});
-    const f=layer.querySelector('form'), get=n=>f.elements.namedItem(n), status=f.querySelector('[role=status]');
-    const catalog=f.querySelector('[data-model-catalog]');
-    catalog.id=uid('channel-models');get('model').setAttribute('list',catalog.id);
-    get('base_url').addEventListener('input',()=>catalog.replaceChildren());
-    const initialHint=text?'自检发送一次短文本请求。':'自检读取模型目录。图片参数可在能力设置中调整。';
-    const show=(msg,tone='')=>{status.textContent=msg;status.dataset.tone=tone;};
-    let controller=null;
-    function updateForm() {
-      const gemini=get('protocol').value==='gemini';
-      if(!text){
-        get('transparent').disabled=gemini;
-        if(gemini)get('transparent').checked=false;
-        get('inpaint').disabled=!get('edit').checked || Number(get('max_references').value)===0;
-        if(get('inpaint').disabled)get('inpaint').checked=false;
-        f.querySelector('[data-param-hint]').textContent=(gemini?'可用 seed、temperature、topP、topK':'可用 seed、style、moderation、response_format、output_format')+'，也可填写网关文档中的数值或开关字段。';
-      }
-      get('api_key').required=get('auth').value!=='none'&&(!p.id || get('base_url').value.trim()!==p.base_url || get('auth').value!==p.auth);
-      get('api_key').disabled=get('auth').value==='none';
+
+  document.addEventListener('click', async event => {
+    const blocked = event.target?.closest?.('[data-channel-unavailable]');
+    if (blocked) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      toast(blocked.title);
+      return;
     }
-    get('protocol').onchange=()=>{
-      const protocol=get('protocol').value;
-      get('auth').value=protocol==='messages'?'x-api-key':protocol==='gemini'&&!anti?'x-goog-api-key':'bearer';
+    const choice = event.target?.closest?.('[data-channel-choice]');
+    if (choice) {
+      event.preventDefault();
+      choose(choice.dataset.channelChoice);
+      return;
+    }
+    const modelBtn = event.target?.closest?.('[data-channel-model]');
+    if (modelBtn) {
+      event.preventDefault();
+      chooseModel(modelBtn.dataset.channelModel);
+      return;
+    }
+    const editBtn = event.target?.closest?.('[data-channel-edit-id]');
+    if (editBtn) {
+      event.preventDefault();
+      const kind = editBtn.dataset.channelEditKind;
+      const profile = catalog(kind).find(p => p.id === editBtn.dataset.channelEditId);
+      if (profile) form(kind, profile, profile.preset, () => StudioService.reloadPreferences());
+      return;
+    }
+    const defBtn = event.target?.closest?.('[data-channel-default]');
+    if (defBtn && !defBtn.disabled) {
+      event.preventDefault();
+      const id = defBtn.dataset.channelDefault;
+      defBtn.disabled = true;
+      try {
+        if (id === 'subscription') {
+          await StudioService.api('/api/settings', { method: 'PATCH', body: { image_backend: { source: 'subscription' } } });
+        } else {
+          await StudioService.api('/api/settings/providers/image/' + id + '/select', { method: 'POST' });
+        }
+        await StudioService.reloadPreferences();
+        toast('已切换默认图片渠道');
+      } catch (error) {
+        StudioService.report(error);
+        defBtn.disabled = false;
+      }
+      return;
+    }
+    const textDef = event.target?.closest?.('[data-text-default]');
+    if (textDef && !textDef.disabled) {
+      event.preventDefault();
+      textDef.disabled = true;
+      try {
+        await StudioService.api('/api/settings/providers/text/' + textDef.dataset.textDefault + '/select', { method: 'POST' });
+        await StudioService.reloadPreferences();
+        toast('已切换默认语言模型');
+      } catch (error) {
+        StudioService.report(error);
+        textDef.disabled = false;
+      }
+    }
+  }, true);
+
+  const field = (name, title, value, attrs = '') =>
+    `<label class="field-label"><span>${title}</span><input class="input" name="${name}" value="${esc(value || '')}" ${attrs}></label>`;
+  const select = (name, title, items, value) =>
+    `<label class="field-label"><span>${title}</span><select class="input" name="${name}">${options(items, value)}</select></label>`;
+
+  function form(kind, profile, preset, onDone, shortcut = false) {
+    const text = kind === 'text';
+    const p = profile || {};
+    const initialPreset = !text ? (p.preset || preset || 'compatible') : 'compatible';
+    const def = PRESET_DEFS[initialPreset] || PRESET_DEFS.compatible;
+    const cap = p.capabilities ? { ...def.capabilities, ...p.capabilities } : { ...def.capabilities };
+    const protocol = p.protocol || (text ? 'chat' : def.protocol);
+    const name = p.name || (text ? '语言模型' : (p.id ? '图片渠道' : (initialPreset === 'gemini_api' ? 'Gemini 官方 API' : initialPreset === 'chat_image' ? 'NanoBanana / Chat 生图' : initialPreset === 'antigravity' ? '反重力生图网关' : initialPreset === 'responses' ? 'Responses 生图' : '中转图片 API')));
+    const baseUrl = p.base_url ?? (text ? '' : def.base_url);
+    const model = p.model ?? (text ? '' : def.model);
+    const auth = p.auth || (text ? 'bearer' : def.auth);
+    const sizeMode = p.size_mode || def.size_mode || 'standard';
+    const editField = p.edit_field || def.edit_field || 'image';
+    const sendBg = p.send_background || def.send_background || 'transparent_only';
+    const sendQuality = p.send_quality ?? def.send_quality ?? (protocol !== 'gemini' && protocol !== 'chat_image');
+    const sendN = p.send_n ?? def.send_n ?? (protocol === 'images');
+    const promptMode = p.prompt_mode || 'raw';
+    const promptTemplate = p.prompt_template || '';
+    const selectedModels = new Set(p.id ? modelsOf(p) : [model, ...(def.models || [])].filter(Boolean));
+    const reusable = allProviders().filter(item => item.id !== p.id && item.auth !== 'none');
+
+    const toggleRow = (key, title, sub, checked) =>
+      `<label class="channel-switch-row"><span class="rl">${title}${sub ? `<small>${sub}</small>` : ''}</span><input type="checkbox" name="${key}" ${checked ? 'checked' : ''}><span class="switch-track" aria-hidden="true"></span></label>`;
+
+    const pillGroup = (groupName, title, values, activeList, labelFn = v => v) =>
+      `<div class="channel-pill-group" data-pill-group="${groupName}"><div class="field-label"><span>${title}</span></div><div class="opts channel-toggle-opts">${values.map(v =>
+        `<button type="button" class="opt${activeList.includes(v) ? ' on' : ''}" data-toggle-group="${groupName}" data-toggle-val="${esc(v)}" aria-pressed="${activeList.includes(v)}">${esc(labelFn(v))}</button>`).join('')}</div></div>`;
+
+    const layer = openSheet({
+      title: (p.id ? '编辑' : '新增') + names[kind],
+      stack: true,
+      cls: 'provider-sheet',
+      html: `<form class="provider-form channel-form" autocomplete="off">
+        ${!text && !p.id ? `<div class="channel-preset-bar" role="group" aria-label="渠道模板">${Object.entries(PRESET_DEFS).map(([k, item]) =>
+          `<button type="button" class="opt tall${k === initialPreset ? ' on' : ''}" data-preset-pick="${k}" aria-pressed="${k === initialPreset}">${esc(item.label)}<small>${esc(item.desc)}</small></button>`).join('')}</div>` : ''}
+        <input type="hidden" name="preset" value="${esc(initialPreset)}">
+        <div class="provider-fields">
+          ${field('name', '档位名称', name, 'required maxlength="60" placeholder="例如：可乐AI / Gemini 官方"')}
+          ${reusable.length ? `<label class="field-label"><span>复用已有站点凭证（可选）</span><select class="input" name="inherit_from"><option value="">不复用，单独填写地址与密钥</option>${reusable.map(item =>
+            `<option value="${esc(item.id)}" data-url="${esc(item.base_url)}" data-auth="${esc(item.auth)}">${esc(item.name)} · ${esc(hostOf(item.base_url))}</option>`).join('')}</select></label>` : ''}
+          ${field('base_url', 'API 地址（HTTPS）', baseUrl, 'type="url" required placeholder="https://api.example.com/v1"')}
+          ${select('protocol', '接口协议', text
+            ? [['chat', 'Chat Completions'], ['responses', 'Responses'], ['messages', 'Anthropic Messages'], ['gemini', 'Gemini']]
+            : [['images', 'OpenAI Images (/images/*)'], ['chat_image', 'Chat 生图 (/chat/completions)'], ['gemini', 'Gemini 原生 (:generateContent)'], ['responses', 'Responses 工具 (/responses)']], protocol)}
+          ${select('auth', '认证方式', [['bearer', 'Authorization: Bearer'], ['x-goog-api-key', 'x-goog-api-key'], ['x-api-key', 'x-api-key'], ['api-key', 'api-key'], ['none', '无认证']], auth)}
+          <label class="field-label field-full"><span>API 密钥</span><input class="input" name="api_key" value="" type="password" autocomplete="new-password" maxlength="2048" placeholder="${p.id ? '已保存，留空沿用原密钥' : '填写此站点的 API 密钥'}"></label>
+        </div>
+        <div class="channel-model-section">
+          <div class="channel-model-head">
+            ${field('model', text ? '主模型 ID' : '默认模型 ID', model, 'required maxlength="128" placeholder="例如：gpt-image-2.6-sunburst"')}
+            ${!text ? '<button type="button" class="secondary channel-fetch-btn" data-channel-test>拉取模型</button>' : ''}
+          </div>
+          <datalist data-model-catalog></datalist>
+          ${!text ? `<div class="channel-models-box">
+            <div class="field-label provider-heading"><span>本渠道可切换模型</span><small>创作页可一键切换，不用重复填密钥</small></div>
+            <div class="channel-selected-models" data-selected-models></div>
+            <div class="channel-add-model-row"><input class="input" type="text" data-add-model-input placeholder="输入模型 ID 回车添加（如 gpt-image-2.5-sunburst）" maxlength="128"><button type="button" class="pill-btn" data-add-model-btn>添加</button></div>
+            <div class="channel-catalog-picker" data-catalog-picker hidden></div>
+          </div>` : `${field('vision_model', '带图模型 ID（可选）', p.vision_model, 'placeholder="留空则沿用主模型"')}${toggleRow('enabled', '启用为润色与超分验收模型', '开启后替代订阅文本通道执行润色和验收', p.enabled !== false)}`}
+        </div>
+        ${!text ? `<div class="channel-cap-section">
+          ${pillGroup('ratios', '支持画幅', ALL_RATIOS, cap.ratios || ALL_RATIOS, label)}
+          ${pillGroup('sizes', '支持尺寸档位', ALL_SIZES, cap.sizes || ALL_SIZES, label)}
+          <div data-quality-section>
+            ${pillGroup('qualities', '支持图片质量（全不选则不传 quality）', ALL_QUALITIES, sendQuality ? (cap.qualities || []) : [], q => QUALITY_LABELS[q] || q)}
+          </div>
+          <div class="provider-fields channel-compact-grid">
+            ${select('size_mode', '尺寸参数发送方式', [
+              ['standard', '标准像素（≤3840，16:9 4K=3840×2160，推荐）'],
+              ['pixels', '长边像素（4K=4096×2304）'],
+              ['tier', '档位字符串（1K / 2K / 4K）'],
+              ['omit', '不传 size 参数'],
+            ], sizeMode)}
+            ${field('max_references', '最多参考图数量（0–14）', String(cap.max_references ?? 8), 'type="number" min="0" max="14" required')}
+          </div>
+          <div class="channel-switches">
+            ${toggleRow('edit', '图生图与超分', '支持携带参考图进行编辑、速改和超分', cap.edit !== false)}
+            ${toggleRow('inpaint', '局部重绘', '支持查看器框选区域局部重绘', cap.inpaint !== false)}
+            ${toggleRow('transparent', '透明背景', '允许请求 background=transparent', !!cap.transparent)}
+            ${toggleRow('stream', '流式显影预览', '仅当上游支持 SSE partial_images 时开启', !!cap.stream)}
+          </div>
+        </div>
+        <details class="provider-advanced channel-adv">
+          <summary>高级协议与提示词设置</summary>
+          <div class="channel-adv-body">
+            <div class="provider-fields">
+              ${select('edit_field', '多参考图上传字段', [
+                ['image', '重复 image 字段（NewAPI / 可乐AI 推荐）'],
+                ['image[]', 'image[] 数组字段'],
+                ['json', 'JSON images 数组'],
+              ], editField)}
+              ${select('send_background', 'background 字段发送策略', [
+                ['transparent_only', '仅开透明背景时发送（推荐）'],
+                ['always', '总是发送（含 auto）'],
+                ['never', '从不发送'],
+              ], sendBg)}
+              ${select('prompt_mode', '生图提示词包装', [
+                ['raw', '纯净直传（不拼订阅模板，推荐）'],
+                ['global', '沿用全局生图模板'],
+                ['custom', '渠道专属模板'],
+              ], promptMode)}
+            </div>
+            <label class="field-label" data-custom-prompt-wrap${promptMode === 'custom' ? '' : ' hidden'}><span>渠道专属模板（需含 {prompt}）</span><textarea class="input mono" name="prompt_template" rows="3" placeholder="{prompt}">${esc(promptTemplate)}</textarea></label>
+            ${toggleRow('send_n', '附带 n=1 参数', '部分 OpenAI Images 中转站推荐显式传 n: 1', !!sendN)}
+            <label class="field-label"><span>附加请求参数 JSON（支持字符串与嵌套对象如 extra_body）</span><textarea class="input mono" name="parameters" rows="3">${esc(JSON.stringify(p.parameters || {}, null, 2))}</textarea></label>
+            <div class="provider-fields">
+              ${field('models_route', '模型目录相对路径', p.routes?.models, 'placeholder="models"')}
+              ${field('generate_route', '生成相对路径', p.routes?.generate, 'placeholder="使用协议默认路径"')}
+              ${field('edit_route', '编辑相对路径', p.routes?.edit, 'placeholder="使用协议默认路径"')}
+            </div>
+          </div>
+        </details>` : ''}
+        <p class="provider-status note" role="status" aria-live="polite"></p>
+        <div class="channel-form-footer">
+          <div class="provider-actions">
+            <button type="button" class="secondary" data-channel-test>测试连接</button>
+            ${text ? '<button type="submit" class="primary">保存档位</button>' : '<button type="button" class="secondary" data-channel-sample>生图自检（消耗 1–2 次）</button>'}
+          </div>
+          ${text ? '' : `<button type="submit" class="primary channel-save-btn">${shortcut ? '保存' : '保存档位'}</button>`}
+          ${p.id ? `<button type="button" class="link-btn danger channel-delete-inline" data-inline-delete>移除此档位</button>` : ''}
+        </div>
+      </form>`
+    });
+
+    const f = layer.querySelector('form'), get = n => f.elements.namedItem(n), status = f.querySelector('[role=status]');
+    const catalogList = f.querySelector('[data-model-catalog]');
+    catalogList.id = uid('channel-models');
+    get('model').setAttribute('list', catalogList.id);
+    const initialHint = text ? '测试连接会发送一次短文本请求。' : '点击「测试连接」或「拉取模型」查询可用模型并一键勾选。';
+    const show = (msg, tone = '') => { status.textContent = msg; status.dataset.tone = tone; };
+    let controller = null, discoveredModels = [], pendingDelete = false;
+
+    const pillValues = group => [...f.querySelectorAll(`[data-toggle-group="${group}"].on`)].map(b => b.dataset.toggleVal);
+    const setPillValues = (group, values) => {
+      const set = new Set(values);
+      f.querySelectorAll(`[data-toggle-group="${group}"]`).forEach(b => {
+        const on = set.has(b.dataset.toggleVal);
+        b.classList.toggle('on', on);
+        b.setAttribute('aria-pressed', String(on));
+      });
+    };
+
+    function renderSelectedModels() {
+      if (text) return;
+      const box = f.querySelector('[data-selected-models]');
+      const primary = get('model').value.trim();
+      if (primary) selectedModels.add(primary);
+      const list = [...selectedModels].filter(Boolean);
+      box.innerHTML = list.length
+        ? list.map(m => `<span class="model-tag${m === primary ? ' primary-model' : ''}"><button type="button" data-set-primary="${esc(m)}" title="设为默认模型">${esc(m)}${m === primary ? ' · 默认' : ''}</button>${list.length > 1 ? `<button type="button" class="tag-x" data-rm-model="${esc(m)}" aria-label="移除 ${esc(m)}">×</button>` : ''}</span>`).join('')
+        : '<span class="note">填写默认模型后将显示在这里</span>';
+      renderDiscoveredModels();
+    }
+
+    function renderDiscoveredModels() {
+      if (text) return;
+      const pickerBox = f.querySelector('[data-catalog-picker]');
+      if (!discoveredModels.length) { pickerBox.hidden = true; return; }
+      pickerBox.hidden = false;
+      const primary = get('model').value.trim();
+      pickerBox.innerHTML = `<div class="field-label"><span>从接口目录勾选模型（${discoveredModels.length}）</span></div><div class="catalog-chips">${discoveredModels.slice(0, 60).map(m => {
+        const on = selectedModels.has(m) || m === primary;
+        return `<button type="button" class="opt${on ? ' on' : ''}" data-catalog-toggle="${esc(m)}" aria-pressed="${on}">${esc(m)}</button>`;
+      }).join('')}</div>`;
+    }
+
+    function applyPreset(key) {
+      const target = PRESET_DEFS[key];
+      if (!target || text) return;
+      get('preset').value = key;
+      get('protocol').value = target.protocol;
+      get('auth').value = target.auth;
+      if (target.base_url || key === 'antigravity') get('base_url').value = target.base_url;
+      get('model').value = target.model;
+      selectedModels.clear();
+      for (const m of [target.model, ...(target.models || [])]) if (m) selectedModels.add(m);
+      get('size_mode').value = target.size_mode;
+      get('edit_field').value = target.edit_field;
+      get('send_background').value = target.send_background;
+      get('prompt_mode').value = target.prompt_mode;
+      get('send_n').checked = !!target.send_n;
+      get('max_references').value = String(target.capabilities.max_references);
+      get('edit').checked = !!target.capabilities.edit;
+      get('inpaint').checked = !!target.capabilities.inpaint;
+      get('transparent').checked = !!target.capabilities.transparent;
+      get('stream').checked = !!target.capabilities.stream;
+      setPillValues('ratios', target.capabilities.ratios);
+      setPillValues('sizes', target.capabilities.sizes);
+      setPillValues('qualities', target.capabilities.qualities);
+      f.querySelectorAll('[data-preset-pick]').forEach(btn => {
+        const on = btn.dataset.presetPick === key;
+        btn.classList.toggle('on', on);
+        btn.setAttribute('aria-pressed', String(on));
+      });
+      renderSelectedModels();
+      updateForm();
+    }
+
+    function updateForm() {
+      const proto = get('protocol').value;
+      const inheritId = get('inherit_from')?.value || '';
+      if (!text) {
+        const noTransparent = proto === 'gemini' || proto === 'chat_image';
+        get('transparent').disabled = noTransparent;
+        if (noTransparent) get('transparent').checked = false;
+        get('inpaint').disabled = !get('edit').checked || Number(get('max_references').value) === 0;
+        if (get('inpaint').disabled) get('inpaint').checked = false;
+        const qWrap = f.querySelector('[data-quality-section]');
+        if (qWrap) qWrap.hidden = noTransparent;
+        const customWrap = f.querySelector('[data-custom-prompt-wrap]');
+        if (customWrap) customWrap.hidden = get('prompt_mode').value !== 'custom';
+      }
+      const needsKey = get('auth').value !== 'none' && !inheritId && (!p.id || get('base_url').value.trim() !== p.base_url || get('auth').value !== p.auth);
+      get('api_key').required = needsKey;
+      get('api_key').disabled = get('auth').value === 'none';
+      if (inheritId) get('api_key').placeholder = '已复用所选渠道的服务器密钥（留空即可）';
+      else if (p.id) get('api_key').placeholder = '已保存，留空沿用原密钥';
+      else get('api_key').placeholder = '填写此站点的 API 密钥';
+    }
+
+    get('inherit_from')?.addEventListener('change', () => {
+      const opt = get('inherit_from').selectedOptions[0];
+      if (opt?.value) {
+        if (opt.dataset.url) get('base_url').value = opt.dataset.url;
+        if (opt.dataset.auth) get('auth').value = opt.dataset.auth;
+        get('api_key').value = '';
+        show('将复用所选渠道的服务器密钥（仅限同域名，密钥不下发到浏览器）', 'ok');
+      }
+      updateForm();
+    });
+
+    get('protocol').onchange = () => {
+      const proto = get('protocol').value;
+      const isGeminiOfficial = !text && get('preset')?.value === 'gemini_api';
+      get('auth').value = proto === 'messages' ? 'x-api-key' : proto === 'gemini' && isGeminiOfficial ? 'x-goog-api-key' : 'bearer';
       updateForm();
     };
-    show(initialHint);updateForm();
-    f.addEventListener('input',()=>{updateForm();show(initialHint);});
-    function payload() {
-      if(!f.reportValidity())return;
-      const data={name:get('name').value.trim(),base_url:get('base_url').value.trim(),model:get('model').value.trim(),auth:get('auth').value,api_key:get('api_key').value.trim(),protocol:get('protocol').value};
-      if(p.id)Object.assign(data,{id:p.id,revision:p.revision});
-      if(text)return {...data,vision_model:get('vision_model').value.trim(),enabled:get('enabled').checked};
-      const marked=n=>Array.from(f.querySelectorAll(`input[name="${n}"]:checked`),el=>el.value);
-      const capabilities={ratios:marked('ratios'),sizes:marked('sizes'),max_references:Number(get('max_references').value),transparent:get('transparent').checked,edit:get('edit').checked,inpaint:get('inpaint').checked};
-      if(!capabilities.ratios.length||!capabilities.sizes.length)throw new Error('至少选择一种画幅与尺寸');
-      let parameters;
-      try{parameters=JSON.parse(get('parameters').value || '{}');}catch{throw new Error('附加请求参数需要有效的 JSON 对象');}
-      const routes={};for(const [key,input] of [['models','models'],['generate','generate'],['edit','edit_route']])if(get(input).value.trim())routes[key]=get(input).value.trim();
-      return {...data,preset:p.preset || preset || 'compatible',capabilities,parameters,routes};
-    }
-    async function run(test,sample=false) {
-      if(controller)return;
-      try{
-        const data=payload();if(!data)return;
-        controller=new AbortController();const {signal}=controller;
-        for(const btn of f.querySelectorAll('button'))btn.disabled=true;
-        if(sample)data.sample=true;
-        show(sample?'正在验证生成与带图编辑…':test?'正在查询供应商…':'正在保存…');
-        const path=shortcut&&test?'/api/settings/'+kind+'-api/test':'/api/settings/providers/'+kind+(test?'/test':p.id?'/'+p.id:'');
-        const result=await StudioService.api(path,{method:test||!p.id?'POST':'PUT',body:data,signal,timeout:sample?220000:30000});
-        if(signal.aborted||!layer.isConnected)return;
-        if(test){
-          if(result.models)catalog.replaceChildren(...result.models.map(id=>{const option=document.createElement('option');option.value=id;return option;}));
-          show(result.message+(result.elapsed_ms?' · '+result.elapsed_ms+' ms':''),result.status);return;
+
+    get('model').addEventListener('change', renderSelectedModels);
+
+    f.addEventListener('click', async event => {
+      const presetBtn = event.target.closest('[data-preset-pick]');
+      if (presetBtn) { applyPreset(presetBtn.dataset.presetPick); return; }
+
+      const toggleBtn = event.target.closest('[data-toggle-group]');
+      if (toggleBtn) {
+        const on = !toggleBtn.classList.contains('on');
+        toggleBtn.classList.toggle('on', on);
+        toggleBtn.setAttribute('aria-pressed', String(on));
+        updateForm();
+        return;
+      }
+
+      const rmBtn = event.target.closest('[data-rm-model]');
+      if (rmBtn) {
+        const target = rmBtn.dataset.rmModel;
+        selectedModels.delete(target);
+        if (get('model').value.trim() === target) {
+          const next = [...selectedModels][0] || '';
+          get('model').value = next;
         }
-        get('api_key').value='';await StudioService.reloadPreferences({render:!shortcut});StudioImageProvider.paint();await traverseHistory(()=>topSheet()===layer?1:0);
-        onDone();toast('档位已保存');
-      }catch(error){if(error.name!=='AbortError')show(error.message,'failed');}
-      finally{controller=null;for(const btn of f.querySelectorAll('button'))btn.disabled=false;}
+        renderSelectedModels();
+        return;
+      }
+
+      const primaryBtn = event.target.closest('[data-set-primary]');
+      if (primaryBtn) {
+        get('model').value = primaryBtn.dataset.setPrimary;
+        renderSelectedModels();
+        return;
+      }
+
+      const catBtn = event.target.closest('[data-catalog-toggle]');
+      if (catBtn) {
+        const id = catBtn.dataset.catalogToggle;
+        if (selectedModels.has(id) && selectedModels.size > 1) {
+          selectedModels.delete(id);
+          if (get('model').value.trim() === id) get('model').value = [...selectedModels][0] || '';
+        } else {
+          selectedModels.add(id);
+          if (!get('model').value.trim()) get('model').value = id;
+        }
+        renderSelectedModels();
+        return;
+      }
+
+      if (event.target.closest('[data-add-model-btn]')) {
+        const inp = f.querySelector('[data-add-model-input]');
+        const val = inp.value.trim();
+        if (val) {
+          selectedModels.add(val);
+          if (!get('model').value.trim()) get('model').value = val;
+          inp.value = '';
+          renderSelectedModels();
+        }
+        return;
+      }
+
+      const delBtn = event.target.closest('[data-inline-delete]');
+      if (delBtn && p.id) {
+        if (!pendingDelete) {
+          pendingDelete = true;
+          delBtn.textContent = `确认移除「${p.name}」？`;
+          return;
+        }
+        delBtn.disabled = true;
+        try {
+          await StudioService.api(`/api/settings/providers/${kind}/${p.id}`, { method: 'DELETE' });
+          await StudioService.reloadPreferences();
+          StudioImageProvider.paint();
+          await traverseHistory(() => topSheet() === layer ? 1 : 0);
+          onDone?.();
+          toast('档位已移除');
+        } catch (error) {
+          show(error.message, 'failed');
+          delBtn.disabled = false;
+          pendingDelete = false;
+          delBtn.textContent = '移除此档位';
+        }
+      }
+    });
+
+    f.querySelector('[data-add-model-input]')?.addEventListener('keydown', event => {
+      if (event.key === 'Enter' && !event.isComposing) {
+        event.preventDefault();
+        f.querySelector('[data-add-model-btn]')?.click();
+      }
+    });
+
+    show(initialHint);
+    renderSelectedModels();
+    updateForm();
+    f.addEventListener('input', event => {
+      if (event.target.name === 'base_url') { catalogList.replaceChildren(); discoveredModels = []; renderDiscoveredModels(); }
+      updateForm();
+    });
+
+    function payload() {
+      if (!f.reportValidity()) return;
+      const primaryModel = get('model').value.trim();
+      const data = {
+        name: get('name').value.trim(),
+        base_url: get('base_url').value.trim(),
+        model: primaryModel,
+        auth: get('auth').value,
+        api_key: get('api_key').value.trim(),
+        protocol: get('protocol').value,
+      };
+      if (get('inherit_from')?.value) data.inherit_from = get('inherit_from').value;
+      if (p.id) Object.assign(data, { id: p.id, revision: p.revision });
+      if (text) return { ...data, vision_model: get('vision_model').value.trim(), enabled: get('enabled').checked };
+
+      const ratios = pillValues('ratios');
+      const sizes = pillValues('sizes');
+      const qualities = (data.protocol === 'gemini' || data.protocol === 'chat_image') ? [] : pillValues('qualities');
+      if (!ratios.length || !sizes.length) throw new Error('至少选择一种画幅与尺寸档位');
+      let parameters;
+      try { parameters = JSON.parse(get('parameters').value || '{}'); }
+      catch { throw new Error('附加请求参数需要有效的 JSON 对象'); }
+      const routes = {};
+      for (const [key, input] of [['models', 'models_route'], ['generate', 'generate_route'], ['edit', 'edit_route']]) {
+        const val = get(input)?.value.trim();
+        if (val) routes[key] = val;
+      }
+      const models = [primaryModel, ...[...selectedModels].filter(m => m && m !== primaryModel)];
+      return {
+        ...data,
+        preset: get('preset').value || 'compatible',
+        models,
+        capabilities: {
+          ratios,
+          sizes,
+          qualities,
+          max_references: Number(get('max_references').value),
+          transparent: get('transparent').checked,
+          edit: get('edit').checked,
+          inpaint: get('inpaint').checked,
+          stream: get('stream').checked,
+        },
+        size_mode: get('size_mode').value,
+        edit_field: get('edit_field').value,
+        send_background: get('send_background').value,
+        send_quality: qualities.length > 0,
+        send_n: get('send_n').checked,
+        prompt_mode: get('prompt_mode').value,
+        prompt_template: get('prompt_template')?.value || '',
+        parameters,
+        routes,
+      };
     }
-    f.onsubmit=e=>{e.preventDefault();run(false);};
-    f.querySelector('[data-channel-test]').onclick=()=>run(true);
-    if(!text)f.querySelector('[data-channel-sample]').onclick=()=>run(true,true);
-    layer.cleanup=()=>{controller?.abort();get('api_key').value='';};
+
+    async function run(test, sample = false) {
+      if (controller) return;
+      try {
+        const data = payload();
+        if (!data) return;
+        controller = new AbortController();
+        const { signal } = controller;
+        for (const btn of f.querySelectorAll('button')) btn.disabled = true;
+        if (sample) data.sample = true;
+        show(sample ? '正在验证生成与带图编辑…' : test ? '正在查询供应商与模型目录…' : '正在保存…');
+        const path = shortcut && test ? '/api/settings/' + kind + '-api/test' : '/api/settings/providers/' + kind + (test ? '/test' : p.id ? '/' + p.id : '');
+        const result = await StudioService.api(path, { method: test || !p.id ? 'POST' : 'PUT', body: data, signal, timeout: sample ? 220000 : 30000 });
+        if (signal.aborted || !layer.isConnected) return;
+        if (test) {
+          if (result.models?.length) {
+            discoveredModels = result.models;
+            catalogList.replaceChildren(...result.models.map(id => { const o = document.createElement('option'); o.value = id; return o; }));
+            renderDiscoveredModels();
+          }
+          show(result.message + (result.elapsed_ms ? ' · ' + result.elapsed_ms + ' ms' : ''), result.status);
+          return;
+        }
+        get('api_key').value = '';
+        await StudioService.reloadPreferences({ render: !shortcut });
+        StudioImageProvider.paint();
+        reconcileOpenParams();
+        await traverseHistory(() => topSheet() === layer ? 1 : 0);
+        onDone?.();
+        toast('档位已保存');
+      } catch (error) {
+        if (error.name !== 'AbortError') show(error.message, 'failed');
+      } finally {
+        controller = null;
+        for (const btn of f.querySelectorAll('button')) btn.disabled = false;
+      }
+    }
+
+    f.onsubmit = e => { e.preventDefault(); run(false); };
+    f.querySelectorAll('[data-channel-test]').forEach(btn => { btn.onclick = () => run(true); });
+    const sampleBtn = f.querySelector('[data-channel-sample]');
+    if (sampleBtn) sampleBtn.onclick = () => run(true, true);
+    layer.cleanup = () => { controller?.abort(); get('api_key').value = ''; };
   }
+
   function manage(kind) {
-    const layer=openSheet({title:names[kind]+'管理',cls:'provider-sheet',stack:true,html:'<div class="channel-manager"></div>'});
-    const box=layer.querySelector('.channel-manager');
-    const path='/api/settings/providers/'+kind+'/';
-    function render(){
-      const profiles=catalog(kind);
-      const selectedId=kind==='image'?(S.settings.imageBackend?.source==='api'?(S.settings.imageBackend.profile_id || profiles.find(p=>p.active)?.id):'subscription'):profiles.find(p=>p.active)?.id;
-      box.innerHTML=(kind==='image'?`<section class="channel-item"><div><b>ChatGPT 订阅</b><small>使用工作台已连接的订阅</small></div><button class="pill-btn" data-default="subscription" ${selectedId==='subscription'?'disabled':''}>${selectedId==='subscription'?'当前默认':'设为默认'}</button></section>`:'')+
-        profiles.map(p=>`<section class="channel-item"><div><b>${esc(p.name)}</b><small>${esc(p.model)}</small></div><div class="channel-actions"><button class="pill-btn" data-default="${p.id}" ${selectedId===p.id?'disabled':''}>${selectedId===p.id?'当前默认':'设为默认'}</button><button class="pill-btn" data-edit="${p.id}">编辑</button><button class="link-btn danger" data-remove="${p.id}">移除</button></div></section>`).join('')+
-        `<div class="channel-actions">${kind==='image'?'<button class="secondary" data-add="antigravity">新增反重力生图网关</button><button class="secondary" data-add="gemini_api">新增 Gemini 官方 API</button>':''}<button class="secondary" data-add="compatible">新增${kind==='image'?'兼容图片 API':'语言模型'}</button></div><p class="note" role="status"></p>`;
+    const layer = openSheet({ title: names[kind] + '管理', cls: 'provider-sheet', stack: true, html: '<div class="channel-manager"></div>' });
+    const box = layer.querySelector('.channel-manager');
+    const path = '/api/settings/providers/' + kind + '/';
+    function render() {
+      const profiles = catalog(kind);
+      const selectedId = kind === 'image'
+        ? (S.settings.imageBackend?.source === 'api' ? (S.settings.imageBackend.profile_id || profiles.find(p => p.active)?.id) : 'subscription')
+        : profiles.find(p => p.active)?.id;
+      box.innerHTML = `<div class="g-card channel-list-card">${(kind === 'image' ? `<section class="channel-item"><div><b>ChatGPT 订阅</b><small>工作台已连接的订阅会话</small></div><div class="channel-actions"><button type="button" class="pill-btn${selectedId === 'subscription' ? ' strong' : ''}" data-default="subscription" ${selectedId === 'subscription' ? 'disabled' : ''}>${selectedId === 'subscription' ? '当前默认' : '设为默认'}</button></div></section>` : '') +
+        (profiles.length ? profiles.map(p => {
+          const mCount = modelsOf(p).length;
+          const desc = [PROTOCOL_LABELS[p.protocol] || p.protocol, mCount > 1 ? `${p.model} 等 ${mCount} 个模型` : p.model].filter(Boolean).join(' · ');
+          return `<section class="channel-item"><div><b>${esc(p.name)}</b><small>${esc(desc)}</small></div><div class="channel-actions"><button type="button" class="pill-btn${selectedId === p.id ? ' strong' : ''}" data-default="${esc(p.id)}" ${selectedId === p.id ? 'disabled' : ''}>${selectedId === p.id ? '当前默认' : '设为默认'}</button><button type="button" class="pill-btn" data-edit="${esc(p.id)}">编辑</button><button type="button" class="link-btn danger" data-remove="${esc(p.id)}">移除</button></div></section>`;
+        }).join('') : (kind === 'text' ? '<p class="note channel-empty-note">尚未配置自定义语言模型，润色与验收将使用默认通道。</p>' : ''))}</div>
+        <div class="channel-add-grid">${kind === 'image'
+          ? [['compatible', '中转 / Images', 'GPT Image 2 / 2.5 / 2.6'], ['chat_image', 'Chat 生图', 'NewAPI NanoBanana'], ['gemini_api', 'Gemini 官方', 'AI Studio 直连'], ['antigravity', '反重力网关', '自定义端点']].map(([k, t, d]) =>
+            `<button type="button" class="opt tall" data-add="${k}">${t}<small>${d}</small></button>`).join('')
+          : `<button type="button" class="primary" data-add="compatible">新增语言模型</button>`}</div>
+        <p class="note" role="status"></p>`;
     }
     render();
-    box.onclick=async event=>{
-      const btn=event.target.closest('button');if(!btn||btn.disabled)return;
-      const {add,edit,remove,confirm,default:id}=btn.dataset;
-      const profile=catalog(kind).find(p=>p.id===(edit||remove||confirm||id));
-      if(add||edit){form(kind,profile,add,render);return;}
-      if(remove){const status=box.querySelector('[role=status]');status.innerHTML=`移除后，该档位的待执行任务将需要重新配置。历史记录保留。 <button class="pill-btn danger" data-confirm="${profile.id}">确认移除 ${esc(profile.name)}</button>`;return;}
-      btn.disabled=true;
-      try{
-        if(confirm)await StudioService.api(path+confirm,{method:'DELETE'});
-        else if(id==='subscription')await StudioService.api('/api/settings',{method:'PATCH',body:{image_backend:{source:'subscription'}}});
-        else await StudioService.api(path+id+'/select',{method:'POST'});
-        await StudioService.reloadPreferences();render();refresh();
-      }catch(error){box.querySelector('[role=status]').textContent=error.message;}
-      finally{btn.disabled=false;}
+    box.onclick = async event => {
+      const btn = event.target.closest('button');
+      if (!btn || btn.disabled) return;
+      const { add, edit, remove, confirm, default: id } = btn.dataset;
+      const profile = catalog(kind).find(p => p.id === (edit || remove || confirm || id));
+      if (add || edit) { form(kind, profile, add, render); return; }
+      if (remove) {
+        const status = box.querySelector('[role=status]');
+        status.innerHTML = `移除后，该档位的待执行任务将需要重新配置。历史记录保留。 <button type="button" class="pill-btn danger" data-confirm="${esc(profile.id)}">确认移除 ${esc(profile.name)}</button>`;
+        return;
+      }
+      btn.disabled = true;
+      try {
+        if (confirm) await StudioService.api(path + confirm, { method: 'DELETE' });
+        else if (id === 'subscription') await StudioService.api('/api/settings', { method: 'PATCH', body: { image_backend: { source: 'subscription' } } });
+        else await StudioService.api(path + id + '/select', { method: 'POST' });
+        await StudioService.reloadPreferences();
+        reconcileOpenParams();
+        render();
+        refresh();
+      } catch (error) {
+        box.querySelector('[role=status]').textContent = error.message;
+      } finally {
+        btn.disabled = false;
+      }
     };
   }
-  function editCurrent(kind,onSaved){
-    const p=(kind==='image' && selected()) || catalog(kind).find(item=>item.active);
-    form(kind,p,p?.preset||'compatible',onSaved||refresh,true);
+
+  function editCurrent(kind, onSaved) {
+    const p = (kind === 'image' && selected()) || catalog(kind).find(item => item.active);
+    form(kind, p, p?.preset || 'compatible', onSaved || refresh, true);
   }
+
   async function portable() {
-    const layer=openSheet({title:'迁移偏好与提示词',cls:'provider-sheet',stack:true,html:`<p class="note">导出创作、速改、超分、快捷设置、外观和提示词。渠道密钥、端点、账户、图片与任务保存在原工作台。</p>
+    const layer = openSheet({
+      title: '迁移偏好与提示词',
+      cls: 'provider-sheet',
+      stack: true,
+      html: `<p class="note">导出创作、速改、超分、快捷设置、外观和提示词。渠道密钥、端点、账户、图片与任务保存在原工作台。</p>
       <button type="button" class="secondary" data-export>导出 JSON</button>
-      <label class="field-label">导入偏好文件<input class="input" type="file" accept=".json,application/json" data-import-file></label>
-      <p class="note" role="status"></p><button class="primary" data-import disabled>应用文件中的偏好</button>`});
-    const status=layer.querySelector('[role=status]'), submit=layer.querySelector('[data-import]');
-    let documentData=null;
-    layer.querySelector('[data-export]').onclick=async()=>{
-      try{const result=await StudioService.api('/api/settings/preferences/export');
-        const objectURL=URL.createObjectURL(new Blob([JSON.stringify(result,null,2)],{type:'application/json'}));
-        const a=document.createElement('a');a.href=objectURL;a.download='image-studio-preferences.json';layer.append(a);a.click();a.remove();
-        setTimeout(()=>URL.revokeObjectURL(objectURL),30000);status.textContent='偏好文件已生成';
-      }catch(error){status.textContent=error.message;}
+      <label class="field-label"><span>导入偏好文件</span><input class="input" type="file" accept=".json,application/json" data-import-file></label>
+      <p class="note" role="status"></p><button type="button" class="primary" data-import disabled>应用文件中的偏好</button>`,
+    });
+    const status = layer.querySelector('[role=status]'), submit = layer.querySelector('[data-import]');
+    let documentData = null;
+    layer.querySelector('[data-export]').onclick = async () => {
+      try {
+        const result = await StudioService.api('/api/settings/preferences/export');
+        const objectURL = URL.createObjectURL(new Blob([JSON.stringify(result, null, 2)], { type: 'application/json' }));
+        const a = document.createElement('a');
+        a.href = objectURL;
+        a.download = 'image-studio-preferences.json';
+        layer.append(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(objectURL), 30000);
+        status.textContent = '偏好文件已生成';
+      } catch (error) {
+        status.textContent = error.message;
+      }
     };
-    layer.querySelector('[data-import-file]').onchange=async e=>{
-      submit.disabled=true;documentData=null;
-      try{const file=e.target.files[0];if(!file)return;
-        if(file.size>512*1024)throw new Error('请选择小于 512 KiB 的偏好文件');
-        const parsed=JSON.parse(await file.text());
-        if(parsed.format!=='image-studio/preferences'||parsed.version!==1||!parsed.preferences || typeof parsed.preferences!=='object')throw new Error('偏好文件格式或版本无效');
-        documentData=parsed;status.textContent=`文件含 ${Object.keys(parsed.preferences).length} 项设置。应用后将覆盖相应偏好。`;submit.disabled=false;
-      }catch(error){status.textContent=error.message;}
+    layer.querySelector('[data-import-file]').onchange = async e => {
+      submit.disabled = true;
+      documentData = null;
+      try {
+        const file = e.target.files[0];
+        if (!file) return;
+        if (file.size > 512 * 1024) throw new Error('请选择小于 512 KiB 的偏好文件');
+        const parsed = JSON.parse(await file.text());
+        if (parsed.format !== 'image-studio/preferences' || parsed.version !== 1 || !parsed.preferences || typeof parsed.preferences !== 'object') {
+          throw new Error('偏好文件格式或版本无效');
+        }
+        documentData = parsed;
+        submit.disabled = false;
+        status.textContent = `已检查文件，包含 ${Object.keys(parsed.preferences).length} 组偏好设置`;
+      } catch (error) {
+        status.textContent = error.message;
+      }
     };
-    submit.onclick=async()=>{
-      if(!documentData)return;submit.disabled=true;
-      try{await StudioService.api('/api/settings/preferences/import',{method:'POST',body:documentData});await StudioService.reloadPreferences();status.textContent='偏好和提示词已保存';}
-      catch(error){status.textContent=error.message;submit.disabled=false;}
+    submit.onclick = async () => {
+      if (!documentData) return;
+      submit.disabled = true;
+      try {
+        await StudioService.api('/api/settings/preferences/import', { method: 'POST', body: documentData });
+        await StudioService.reloadPreferences();
+        status.textContent = '偏好和提示词已保存';
+        toast('偏好和提示词已保存');
+      } catch (error) {
+        status.textContent = error.message;
+        submit.disabled = false;
+      }
     };
   }
-  return {selected,picker,choose,paint,manage,portable,editCurrent};
+
+  return {
+    selected,
+    selectedModel,
+    modelsOf,
+    allowedRatios,
+    allowedQualities,
+    maxReferences,
+    picker,
+    barHTML,
+    paramsSectionHTML,
+    settingsListHTML,
+    choose,
+    chooseModel,
+    paint,
+    manage,
+    editCurrent,
+    portable,
+  };
 })();

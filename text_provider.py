@@ -70,7 +70,7 @@ def public_settings(provider):
     return {key: getattr(provider, key) for key in ('base_url', 'model', 'protocol', 'auth', 'vision_model', 'enabled')} | {'configured': True}
 
 
-def parse(body, current=None):
+def parse(body, current=None, *, inherited_key=None):
     protocol = body.get('protocol', 'chat')
     if not isinstance(protocol, str) or protocol not in PROTOCOLS:
         raise ValueError('请选择支持的语言模型 API 协议')
@@ -80,7 +80,8 @@ def parse(body, current=None):
     if not isinstance(auth, str) or auth not in AUTH_HEADERS:
         raise ValueError('请选择支持的 API 密钥请求头')
     kept = current if current and (current.protocol, current.auth) == (protocol, auth) else None
-    base = parse_profile(body, kept, PROTOCOLS[protocol], model_pattern=MODEL_PATTERN, require_key=auth != 'none')
+    effective = {**body, 'api_key': inherited_key} if inherited_key and not (body.get('api_key') or '').strip() else body
+    base = parse_profile(effective, kept, PROTOCOLS[protocol], model_pattern=MODEL_PATTERN, require_key=auth != 'none')
     vision = body.get('vision_model', '')
     enabled = body.get('enabled', True)
     if not isinstance(vision, str) or not isinstance(enabled, bool):

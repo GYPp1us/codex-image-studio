@@ -122,3 +122,18 @@ test('closing generation details aborts an in-flight records read',async()=>{
  f.visibility(true);f.visibility(false);await f.settle();assert.ok(signal,'records GET must accept an abort signal');
  f.generation.close(f.session);assert.equal(signal.aborted,true);
 });
+
+test('upstream error diagnostics render escaped http status, detail and request id',()=>{
+ const f=fixture();
+ const html=f.generation.comparison(call({
+  status:'failed',
+  transport:'chat_image',
+  http_status:400,
+  error_detail:'invalid <size> 4096x2304',
+  request_id:'req-oneapi-42',
+ }));
+ assert.match(html,/class="generation-error-box"/);
+ assert.match(html,/HTTP 400/);
+ assert.match(html,/invalid &lt;size&gt; 4096x2304/);
+ assert.match(html,/Request ID: req-oneapi-42/);
+});
