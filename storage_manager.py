@@ -62,7 +62,13 @@ class Storage:
             seen=set()
             groups={name:tree_bytes(self.root/name,seen,on_file) for name in ('assets','thumbs','previews','jobs','tmp')}
             groups['database']=sum(tree_bytes(self.root/name,seen,on_file) for name in ('studio.sqlite3','studio.sqlite3-wal','studio.sqlite3-shm'))
-            groups['runtime_images']=tree_bytes(self.root/'codex'/'generated_images',seen,on_file)
+            runtime_bytes=tree_bytes(self.root/'codex'/'generated_images',seen,on_file)
+            accounts_root=self.root/'codex-accounts'
+            if accounts_root.is_dir() and not linked(accounts_root):
+                for entry in accounts_root.iterdir():
+                    if entry.is_dir() and not linked(entry):
+                        runtime_bytes+=tree_bytes(entry/'generated_images',seen,on_file)
+            groups['runtime_images']=runtime_bytes
             total=sum(groups.values());disk=shutil.disk_usage(self.root);limit=self.get_limit()
             value={'bytes':total,'limit_bytes':limit,'free_bytes':disk.free,'disk_total_bytes':disk.total,'disk_used_bytes':disk.used,
                    'available_bytes':min(disk.free,max(0,limit-total)) if limit else disk.free,'groups':groups}

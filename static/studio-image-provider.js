@@ -128,6 +128,16 @@ const StudioChannels = (() => {
   const hostOf = url => { try { return new URL(url).host; } catch { return ''; } };
   const allProviders = () => S.settings.providers || [];
   const catalog = kind => allProviders().filter(p => p.kind === kind);
+  const subAccounts = () => {
+    const list = S.settings.codexAccounts;
+    if (Array.isArray(list) && list.length) return list;
+    return [{ id: 'default', name: 'ChatGPT 订阅（默认）', is_default_home: true, active: true, authenticated: !S.disconnected, account_hint: '' }];
+  };
+  const selectedSubscription = () => {
+    const accounts = subAccounts();
+    const backend = { ...S.settings.imageBackend, ...S.composer.imageBackend };
+    return accounts.find(a => backend.subscription_id ? a.id === backend.subscription_id : a.active) || accounts[0] || null;
+  };
   const options = (items, current) => items.map(([id, title]) =>
     `<option value="${esc(id)}" ${id === current ? 'selected' : ''}>${esc(title)}</option>`).join('');
 
@@ -258,55 +268,42 @@ const StudioChannels = (() => {
     return bits.join(' · ');
   }
 
-  /* Cohesive studio card for Create & Upscale pages (replaces raw <select>). */
+  /* Kept empty on Create/Upscale pages: source switching lives in Settings. */
   function barHTML() {
-    const profiles = catalog('image');
-    if (!profiles.length) return '';
-    const active = selected();
-    const activeId = active?.id || 'subscription';
-    const items = [['subscription', 'ChatGPT 订阅'], ...profiles.map(p => [p.id, p.name])];
-    const models = active ? modelsOf(active) : [];
-    const currentModel = active ? selectedModel(active) : '';
-    const hint = boundarySummary(active);
-    return `<section class="card channel-card" aria-label="图片渠道">
-      <div class="card-head channel-card-head">
-        <span class="label">图片渠道</span>
-        <span class="channel-card-meta">${esc(active ? currentModel : '订阅直连')}</span>
-        <button type="button" class="ghost-btn channel-manage-btn" data-act="channels-image">${icon('sliders', 14)}管理</button>
-      </div>
-      <div class="channel-strip" role="group" aria-label="切换图片渠道">${items.map(([id, title]) =>
-        `<button type="button" class="channel-pill${id === activeId ? ' on' : ''}" data-channel-choice="${esc(id)}" aria-pressed="${id === activeId}">${esc(title)}</button>`).join('')}</div>
-      ${models.length > 1 ? `<div class="channel-models" role="group" aria-label="切换渠道模型">${models.map(m =>
-        `<button type="button" class="channel-model-pill${m === currentModel ? ' on' : ''}" data-channel-model="${esc(m)}" aria-pressed="${m === currentModel}">${esc(m)}</button>`).join('')}</div>` : ''}
-      ${hint ? `<p class="channel-cap-note" data-channel-boundary>${esc(hint)}</p>` : '<p class="channel-cap-note" data-channel-boundary hidden></p>'}
-    </section>`;
+    return '';
   }
 
-  /* Unified section inside Params Sheet & Landscape Inspector (eliminates duplicate source+select+row). */
+  /* Compact source summary + active model/quality controls inside Params Sheet & Landscape Inspector. */
   function paramsSectionHTML() {
-    const profiles = catalog('image');
     const active = selected();
-    const activeId = active?.id || 'subscription';
-    const channels = [['subscription', 'ChatGPT 订阅'], ...profiles.map(p => [p.id, p.name])];
+    const sub = selectedSubscription();
     const models = active ? modelsOf(active) : [];
     const currentModel = active ? selectedModel(active) : '';
     const qualities = allowedQualities(active);
     const showStream = !active || !!active.capabilities?.stream;
     const hint = boundarySummary(active);
+    const sourceName = active ? active.name : (sub?.name || 'ChatGPT 订阅');
+    const sourceMeta = active
+      ? [PROTOCOL_LABELS[active.protocol] || active.protocol, hint].filter(Boolean).join(' · ')
+      : [sub?.authenticated ? '已连接' : '未连接', sub?.account_hint].filter(Boolean).join(' · ');
     return `<div data-image-params class="params-channel-block">
-      <div class="field-label provider-heading"><span>图片渠道</span><button type="button" class="link-btn" data-act="channels-image">${profiles.length ? '管理渠道' : '添加第三方 API'}</button></div>
-      <div class="opts channel-opts" role="group" aria-label="图片渠道">${channels.map(([id, title]) =>
-        `<button type="button" class="opt${id === activeId ? ' on' : ''}" data-channel-choice="${esc(id)}" aria-pressed="${id === activeId}">${esc(title)}</button>`).join('')}</div>
-      ${hint ? `<p class="note channel-inline-note" data-channel-boundary>${esc(hint)}</p>` : '<p class="note channel-inline-note" data-channel-boundary hidden></p>'}
+      <div class="channel-summary-row">
+        <div class="channel-summary-info">
+          <span class="channel-summary-k">当前图片渠道</span>
+          <b>${esc(sourceName)}</b>
+          ${sourceMeta ? `<small data-channel-boundary>${esc(sourceMeta)}</small>` : '<small data-channel-boundary hidden></small>'}
+        </div>
+        <button type="button" class="ghost-btn channel-switch-link" data-act="open-channel-settings">去设置切换${icon('chevr', 14)}</button>
+      </div>
       <div data-for-source="subscription"${active ? ' hidden' : ''}>
         <div class="field-label provider-heading"><span>图片模型</span><small>长按选项可固定</small></div>
         <div class="opts backend-options">${StudioQuickSettings.imageModels.map(([value, title]) =>
           `<button type="button" class="opt" data-act="backend-opt" data-k="image_model" data-v="${value}">${title}</button>`).join('')}</div>
       </div>
       <div data-for-source="api"${active ? '' : ' hidden'}>
-        <div class="field-label provider-heading"><span>渠道模型</span><button type="button" class="link-btn" data-act="image-api">编辑档位</button></div>
+        ${models.length > 1 ? `<div class="field-label provider-heading"><span>渠道模型</span><button type="button" class="link-btn" data-act="image-api">编辑档位</button></div>
         <div class="opts backend-options">${models.map(m =>
-          `<button type="button" class="opt${m === currentModel ? ' on' : ''}" data-act="backend-opt" data-k="api_model" data-v="${esc(m)}" aria-pressed="${m === currentModel}">${esc(m)}</button>`).join('')}</div>
+          `<button type="button" class="opt${m === currentModel ? ' on' : ''}" data-act="backend-opt" data-k="api_model" data-v="${esc(m)}" aria-pressed="${m === currentModel}">${esc(m)}</button>`).join('')}</div>` : `<div class="field-label provider-heading"><span>模型：${esc(currentModel)}</span><button type="button" class="link-btn" data-act="image-api">编辑档位</button></div>`}
       </div>
       ${qualities.length ? `<div class="field-label">图片质量</div><div class="opts c4">${qualities.map(q =>
         `<button type="button" class="opt" data-act="backend-opt" data-k="quality" data-v="${q}">${QUALITY_LABELS[q] || q}</button>`).join('')}</div>` : ''}
@@ -315,40 +312,50 @@ const StudioChannels = (() => {
     </div>`;
   }
 
-  /* Native .s-row list embedded directly inside Settings screen cards. */
+  /* Native .s-row unified source list embedded directly inside Settings screen cards. */
   function settingsListHTML(kind) {
     const profiles = catalog(kind);
-    const activeId = kind === 'image'
-      ? (S.settings.imageBackend?.source === 'api' ? (S.settings.imageBackend.profile_id || profiles.find(p => p.active)?.id) : 'subscription')
+    const isApiDefault = S.settings.imageBackend?.source === 'api';
+    const activeApiId = kind === 'image'
+      ? (isApiDefault ? (S.settings.imageBackend.profile_id || profiles.find(p => p.active)?.id) : null)
       : profiles.find(p => p.active)?.id;
 
     if (kind === 'image') {
-      const subActive = activeId === 'subscription';
-      const rows = [
-        `<div class="s-row channel-setting-row">
-          <div class="s-l"><b>ChatGPT 订阅</b><small>使用服务器已连接的 Codex 订阅会话</small></div>
-          <button type="button" class="pill-btn${subActive ? ' strong' : ''}" data-channel-default="subscription" ${subActive ? 'disabled' : ''}>${subActive ? '当前默认' : '设为默认'}</button>
-        </div>`,
-        ...profiles.map(p => {
-          const isDefault = activeId === p.id;
-          const mCount = modelsOf(p).length;
-          const sub = [PROTOCOL_LABELS[p.protocol] || p.protocol, mCount > 1 ? `${p.model} 等 ${mCount} 个模型` : p.model, hostOf(p.base_url)].filter(Boolean).join(' · ');
-          return `<div class="s-row channel-setting-row">
-            <button type="button" class="s-l channel-row-edit" data-channel-edit-kind="image" data-channel-edit-id="${esc(p.id)}"><b>${esc(p.name)}</b><small>${esc(sub)}</small></button>
-            <div class="channel-row-right">
-              <button type="button" class="pill-btn${isDefault ? ' strong' : ''}" data-channel-default="${esc(p.id)}" ${isDefault ? 'disabled' : ''}>${isDefault ? '默认' : '启用'}</button>
-              <button type="button" class="icon-btn channel-edit-ic" data-channel-edit-kind="image" data-channel-edit-id="${esc(p.id)}" aria-label="编辑 ${esc(p.name)}">${icon('chevr', 16)}</button>
-            </div>
-          </div>`;
-        }),
-        `<button type="button" class="s-row channel-add-row" data-act="channels-image"><span class="s-l"><b>新增或管理图片渠道</b><small>支持 OpenAI Images、Chat 生图（NanoBanana）、Gemini 原生与 Responses</small></span><span class="s-r">${icon('plus', 16)}</span></button>`,
-      ];
-      return rows.join('');
+      const accounts = subAccounts();
+      const activeSubId = !isApiDefault ? (S.settings.imageBackend?.subscription_id || accounts.find(a => a.active)?.id || 'default') : null;
+      const subRows = accounts.map(acc => {
+        const isDefault = !isApiDefault && activeSubId === acc.id;
+        const badge = acc.authenticated ? '已连接' : (acc.expired ? '需重登' : '未连接');
+        const subText = ['ChatGPT 订阅', badge, acc.account_hint].filter(Boolean).join(' · ');
+        return `<div class="s-row channel-setting-row">
+          <button type="button" class="s-l channel-row-edit" data-sub-manage="${esc(acc.id)}"><b>${esc(acc.name)}</b><small>${esc(subText)}</small></button>
+          <div class="channel-row-right">
+            <span class="channel-dot ${acc.authenticated ? 'ok' : 'warn'}" aria-hidden="true"></span>
+            <button type="button" class="pill-btn${isDefault ? ' strong' : ''}" data-sub-default="${esc(acc.id)}" ${isDefault ? 'disabled' : ''}>${isDefault ? '默认' : '启用'}</button>
+            <button type="button" class="icon-btn channel-edit-ic" data-sub-manage="${esc(acc.id)}" aria-label="管理 ${esc(acc.name)}">${icon('chevr', 16)}</button>
+          </div>
+        </div>`;
+      });
+      const apiRows = profiles.map(p => {
+        const isDefault = activeApiId === p.id;
+        const mCount = modelsOf(p).length;
+        const sub = [PROTOCOL_LABELS[p.protocol] || p.protocol, mCount > 1 ? `${p.model} 等 ${mCount} 个模型` : p.model, hostOf(p.base_url)].filter(Boolean).join(' · ');
+        return `<div class="s-row channel-setting-row">
+          <button type="button" class="s-l channel-row-edit" data-channel-edit-kind="image" data-channel-edit-id="${esc(p.id)}"><b>${esc(p.name)}</b><small>${esc(sub)}</small></button>
+          <div class="channel-row-right">
+            <button type="button" class="pill-btn${isDefault ? ' strong' : ''}" data-channel-default="${esc(p.id)}" ${isDefault ? 'disabled' : ''}>${isDefault ? '默认' : '启用'}</button>
+            <button type="button" class="icon-btn channel-edit-ic" data-channel-edit-kind="image" data-channel-edit-id="${esc(p.id)}" aria-label="编辑 ${esc(p.name)}">${icon('chevr', 16)}</button>
+          </div>
+        </div>`;
+      });
+      return [...subRows, ...apiRows,
+        `<button type="button" class="s-row channel-add-row" data-act="channels-image"><span class="s-l"><b>新增或管理图片渠道</b><small>支持多 ChatGPT 订阅账号、OpenAI Images、Chat 生图、Gemini 与 Responses</small></span><span class="s-r">${icon('plus', 16)}</span></button>`,
+      ].join('');
     }
 
     const textRows = [
       ...profiles.map(p => {
-        const isDefault = activeId === p.id;
+        const isDefault = activeApiId === p.id;
         const sub = [PROTOCOL_LABELS[p.protocol] || p.protocol, p.model, p.enabled === false ? '未启用' : '润色与验收', hostOf(p.base_url)].filter(Boolean).join(' · ');
         return `<div class="s-row channel-setting-row">
           <button type="button" class="s-l channel-row-edit" data-channel-edit-kind="text" data-channel-edit-id="${esc(p.id)}"><b>${esc(p.name)}</b><small>${esc(sub)}</small></button>
@@ -448,6 +455,32 @@ const StudioChannels = (() => {
       if (profile) form(kind, profile, profile.preset, () => StudioService.reloadPreferences());
       return;
     }
+    const subManage = event.target?.closest?.('[data-sub-manage]');
+    if (subManage) {
+      event.preventDefault();
+      const acc = subAccounts().find(a => a.id === subManage.dataset.subManage);
+      if (acc) subscriptionSheet(acc, () => StudioService.reloadPreferences());
+      return;
+    }
+    const subDef = event.target?.closest?.('[data-sub-default]');
+    if (subDef && !subDef.disabled) {
+      event.preventDefault();
+      const id = subDef.dataset.subDefault;
+      subDef.disabled = true;
+      try {
+        await StudioService.api('/api/settings/codex-accounts/' + id + '/select', { method: 'POST' });
+        await StudioService.reloadPreferences();
+        S.composer.imageBackend = null;
+        StudioService.saveDraft();
+        reconcileOpenParams();
+        refresh();
+        toast('已切换默认订阅账号');
+      } catch (error) {
+        StudioService.report(error);
+        subDef.disabled = false;
+      }
+      return;
+    }
     const defBtn = event.target?.closest?.('[data-channel-default]');
     if (defBtn && !defBtn.disabled) {
       event.preventDefault();
@@ -460,6 +493,10 @@ const StudioChannels = (() => {
           await StudioService.api('/api/settings/providers/image/' + id + '/select', { method: 'POST' });
         }
         await StudioService.reloadPreferences();
+        S.composer.imageBackend = null;
+        StudioService.saveDraft();
+        reconcileOpenParams();
+        refresh();
         toast('已切换默认图片渠道');
       } catch (error) {
         StudioService.report(error);
@@ -926,23 +963,147 @@ const StudioChannels = (() => {
     layer.cleanup = () => { controller?.abort(); get('api_key').value = ''; };
   }
 
+  function subscriptionSheet(acc, onDone) {
+    const isNew = !acc;
+    const layer = openSheet({
+      title: isNew ? '新增 ChatGPT 订阅账号' : `订阅账号 · ${acc.name}`,
+      cls: 'provider-sheet',
+      stack: true,
+      html: `<form class="provider-form channel-form" autocomplete="off">
+        ${isNew ? '<p class="note">每个订阅账号拥有独立的隔离 CODEX_HOME 目录，互不覆盖登录态，也不影响现有默认登录。</p>'
+          : `<div class="provider-status note" data-tone="${acc.authenticated ? 'ok' : 'unverified'}">${acc.authenticated ? '已连接' : (acc.expired ? '登录已过期，请重新授权' : '尚未连接')}${acc.account_hint ? ' · ' + esc(acc.account_hint) : ''}</div>`}
+        <div class="provider-fields">
+          <label class="field-label field-full"><span>账号名称</span><input class="input" name="name" value="${esc(acc?.name || '')}" required maxlength="60" placeholder="例如：主号 Plus / 备用 Team"></label>
+        </div>
+        ${isNew ? '' : `<div class="channel-sub-actions">
+          <button type="button" class="secondary" data-sub-act="login">${acc.authenticated ? '重新授权登录' : '去登录授权'}</button>
+          <button type="button" class="secondary" data-sub-act="probe">运行生图检查</button>
+          <button type="button" class="secondary" data-sub-act="logout">清除登录态</button>
+        </div>`}
+        <p class="provider-status note" role="status" aria-live="polite"></p>
+        <div class="channel-form-footer">
+          <button type="submit" class="primary channel-save-btn">${isNew ? '创建并去授权' : '保存名称'}</button>
+          ${acc && !acc.is_default_home ? '<button type="button" class="link-btn danger channel-delete-inline" data-sub-act="delete">移除此订阅账号</button>' : ''}
+        </div>
+      </form>`,
+    });
+    const f = layer.querySelector('form'), status = f.querySelector('[role=status]');
+    const show = (msg, tone = '') => { status.textContent = msg; status.dataset.tone = tone; };
+    let pendingDelete = false;
+    f.addEventListener('click', async event => {
+      const btn = event.target.closest('[data-sub-act]');
+      if (!btn || btn.disabled || !acc) return;
+      const act = btn.dataset.subAct;
+      if (act === 'login') {
+        StudioService.connection(acc.id);
+        return;
+      }
+      if (act === 'probe') {
+        btn.disabled = true;
+        show('正在提交生图检查任务…');
+        try {
+          await StudioService.api('/api/setup/probe?account_id=' + encodeURIComponent(acc.id), { method: 'POST', body: {} });
+          await StudioService.refreshTasks();
+          show('检查任务已加入队列，请前往任务页查看结果', 'ok');
+          toast('生图检查已加入任务');
+        } catch (error) {
+          show(error.message, 'failed');
+        } finally {
+          btn.disabled = false;
+        }
+        return;
+      }
+      if (act === 'logout') {
+        btn.disabled = true;
+        try {
+          await StudioService.api('/api/settings/codex-accounts/' + acc.id + '/logout', { method: 'POST' });
+          await StudioService.reloadPreferences();
+          onDone?.();
+          show('已清除该账号登录凭据', 'unverified');
+          toast('已退出该订阅账号');
+        } catch (error) {
+          show(error.message, 'failed');
+        } finally {
+          btn.disabled = false;
+        }
+        return;
+      }
+      if (act === 'delete') {
+        if (!pendingDelete) {
+          pendingDelete = true;
+          btn.textContent = `确认移除「${acc.name}」并清理其隔离目录？`;
+          return;
+        }
+        btn.disabled = true;
+        try {
+          await StudioService.api('/api/settings/codex-accounts/' + acc.id, { method: 'DELETE' });
+          await StudioService.reloadPreferences();
+          await traverseHistory(() => topSheet() === layer ? 1 : 0);
+          onDone?.();
+          toast('订阅账号已移除');
+        } catch (error) {
+          show(error.message, 'failed');
+          btn.disabled = false;
+          pendingDelete = false;
+          btn.textContent = '移除此订阅账号';
+        }
+      }
+    });
+    f.onsubmit = async event => {
+      event.preventDefault();
+      if (!f.reportValidity()) return;
+      const name = f.elements.namedItem('name').value.trim();
+      const submitBtn = f.querySelector('[type=submit]');
+      submitBtn.disabled = true;
+      try {
+        if (isNew) {
+          const created = await StudioService.api('/api/settings/codex-accounts', { method: 'POST', body: { name } });
+          await StudioService.reloadPreferences();
+          await traverseHistory(() => topSheet() === layer ? 1 : 0);
+          onDone?.();
+          StudioService.connection(created.id);
+        } else {
+          await StudioService.api('/api/settings/codex-accounts/' + acc.id, { method: 'PATCH', body: { name } });
+          await StudioService.reloadPreferences();
+          await traverseHistory(() => topSheet() === layer ? 1 : 0);
+          onDone?.();
+          toast('订阅账号名称已保存');
+        }
+      } catch (error) {
+        show(error.message, 'failed');
+        submitBtn.disabled = false;
+      }
+    };
+  }
+
   function manage(kind) {
     const layer = openSheet({ title: names[kind] + '管理', cls: 'provider-sheet', stack: true, html: '<div class="channel-manager"></div>' });
     const box = layer.querySelector('.channel-manager');
     const path = '/api/settings/providers/' + kind + '/';
     function render() {
       const profiles = catalog(kind);
-      const selectedId = kind === 'image'
-        ? (S.settings.imageBackend?.source === 'api' ? (S.settings.imageBackend.profile_id || profiles.find(p => p.active)?.id) : 'subscription')
+      const isApiDefault = S.settings.imageBackend?.source === 'api';
+      const selectedApiId = kind === 'image'
+        ? (isApiDefault ? (S.settings.imageBackend.profile_id || profiles.find(p => p.active)?.id) : null)
         : profiles.find(p => p.active)?.id;
-      box.innerHTML = `<div class="g-card channel-list-card">${(kind === 'image' ? `<section class="channel-item"><div><b>ChatGPT 订阅</b><small>工作台已连接的订阅会话</small></div><div class="channel-actions"><button type="button" class="pill-btn${selectedId === 'subscription' ? ' strong' : ''}" data-default="subscription" ${selectedId === 'subscription' ? 'disabled' : ''}>${selectedId === 'subscription' ? '当前默认' : '设为默认'}</button></div></section>` : '') +
-        (profiles.length ? profiles.map(p => {
-          const mCount = modelsOf(p).length;
-          const desc = [PROTOCOL_LABELS[p.protocol] || p.protocol, mCount > 1 ? `${p.model} 等 ${mCount} 个模型` : p.model].filter(Boolean).join(' · ');
-          return `<section class="channel-item"><div><b>${esc(p.name)}</b><small>${esc(desc)}</small></div><div class="channel-actions"><button type="button" class="pill-btn${selectedId === p.id ? ' strong' : ''}" data-default="${esc(p.id)}" ${selectedId === p.id ? 'disabled' : ''}>${selectedId === p.id ? '当前默认' : '设为默认'}</button><button type="button" class="pill-btn" data-edit="${esc(p.id)}">编辑</button><button type="button" class="link-btn danger" data-remove="${esc(p.id)}">移除</button></div></section>`;
-        }).join('') : (kind === 'text' ? '<p class="note channel-empty-note">尚未配置自定义语言模型，润色与验收将使用默认通道。</p>' : ''))}</div>
+      const accounts = kind === 'image' ? subAccounts() : [];
+      const activeSubId = kind === 'image' && !isApiDefault
+        ? (S.settings.imageBackend?.subscription_id || accounts.find(a => a.active)?.id || 'default')
+        : null;
+      const subItems = accounts.map(acc => {
+        const isDefault = activeSubId === acc.id;
+        const desc = ['ChatGPT 订阅', acc.authenticated ? '已连接' : '未连接', acc.account_hint].filter(Boolean).join(' · ');
+        return `<section class="channel-item"><div><b>${esc(acc.name)}</b><small>${esc(desc)}</small></div><div class="channel-actions"><button type="button" class="pill-btn${isDefault ? ' strong' : ''}" data-sub-pick="${esc(acc.id)}" ${isDefault ? 'disabled' : ''}>${isDefault ? '当前默认' : '设为默认'}</button><button type="button" class="pill-btn" data-sub-edit="${esc(acc.id)}">管理</button></div></section>`;
+      }).join('');
+      const apiItems = profiles.length ? profiles.map(p => {
+        const mCount = modelsOf(p).length;
+        const desc = [PROTOCOL_LABELS[p.protocol] || p.protocol, mCount > 1 ? `${p.model} 等 ${mCount} 个模型` : p.model].filter(Boolean).join(' · ');
+        return `<section class="channel-item"><div><b>${esc(p.name)}</b><small>${esc(desc)}</small></div><div class="channel-actions"><button type="button" class="pill-btn${selectedApiId === p.id ? ' strong' : ''}" data-default="${esc(p.id)}" ${selectedApiId === p.id ? 'disabled' : ''}>${selectedApiId === p.id ? '当前默认' : '设为默认'}</button><button type="button" class="pill-btn" data-edit="${esc(p.id)}">编辑</button><button type="button" class="link-btn danger" data-remove="${esc(p.id)}">移除</button></div></section>`;
+      }).join('') : (kind === 'text' ? '<p class="note channel-empty-note">尚未配置自定义语言模型，润色与验收将使用默认通道。</p>' : '');
+
+      box.innerHTML = `<div class="g-card channel-list-card">${subItems + apiItems}</div>
         <div class="channel-add-grid">${kind === 'image'
-          ? [['compatible', '中转 / Images', 'GPT Image 2 / 2.5 / 2.6'], ['chat_image', 'Chat 生图', 'NewAPI NanoBanana'], ['gemini_api', 'Gemini 官方', 'AI Studio 直连'], ['antigravity', '反重力网关', '自定义端点']].map(([k, t, d]) =>
+          ? [['subscription', 'ChatGPT 订阅', '独立隔离多账号'], ['compatible', '中转 / Images', 'GPT Image 2 / 2.5 / 2.6'], ['chat_image', 'Chat 生图', 'NewAPI NanoBanana'], ['gemini_api', 'Gemini 官方', 'AI Studio 直连'], ['antigravity', '反重力网关', '自定义端点']].map(([k, t, d]) =>
             `<button type="button" class="opt tall" data-add="${k}">${t}<small>${d}</small></button>`).join('')
           : `<button type="button" class="primary" data-add="compatible">新增语言模型</button>`}</div>
         <p class="note" role="status"></p>`;
@@ -951,7 +1112,13 @@ const StudioChannels = (() => {
     box.onclick = async event => {
       const btn = event.target.closest('button');
       if (!btn || btn.disabled) return;
-      const { add, edit, remove, confirm, default: id } = btn.dataset;
+      const { add, edit, remove, confirm, default: id, subPick, subEdit } = btn.dataset;
+      if (add === 'subscription') { subscriptionSheet(null, render); return; }
+      if (subEdit) {
+        const acc = subAccounts().find(a => a.id === subEdit);
+        if (acc) subscriptionSheet(acc, render);
+        return;
+      }
       const profile = catalog(kind).find(p => p.id === (edit || remove || confirm || id));
       if (add || edit) { form(kind, profile, add, render); return; }
       if (remove) {
@@ -961,9 +1128,21 @@ const StudioChannels = (() => {
       }
       btn.disabled = true;
       try {
-        if (confirm) await StudioService.api(path + confirm, { method: 'DELETE' });
-        else if (id === 'subscription') await StudioService.api('/api/settings', { method: 'PATCH', body: { image_backend: { source: 'subscription' } } });
-        else await StudioService.api(path + id + '/select', { method: 'POST' });
+        if (subPick) {
+          await StudioService.api('/api/settings/codex-accounts/' + subPick + '/select', { method: 'POST' });
+          S.composer.imageBackend = null;
+          StudioService.saveDraft();
+        } else if (confirm) {
+          await StudioService.api(path + confirm, { method: 'DELETE' });
+        } else if (id === 'subscription') {
+          await StudioService.api('/api/settings', { method: 'PATCH', body: { image_backend: { source: 'subscription' } } });
+          S.composer.imageBackend = null;
+          StudioService.saveDraft();
+        } else {
+          await StudioService.api(path + id + '/select', { method: 'POST' });
+          S.composer.imageBackend = null;
+          StudioService.saveDraft();
+        }
         await StudioService.reloadPreferences();
         reconcileOpenParams();
         render();
@@ -1137,6 +1316,7 @@ const StudioChannels = (() => {
 
   return {
     selected,
+    selectedSubscription,
     selectedModel,
     modelsOf,
     allowedRatios,

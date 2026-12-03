@@ -213,7 +213,6 @@ function createHTML(){return S.mode==="up"?upModeHTML():genHTML();}
 function upModeHTML(){const u=S.upc;return `${topBar("创作",modeSeg())}
 <div class="scroll" id="scroll">
   <section class="card" id="cu-card"><div class="card-head"><span class="label">原图</span><span class="grow"></span><button class="ghost-btn" data-act="cu-pick" id="cu-change"></button></div><div id="cu-src"></div></section>
-  <div id="channel-slot" class="channel-slot">${typeof StudioChannels!=='undefined'?StudioChannels.barHTML():''}</div>
   <section class="card"><div class="card-head"><span class="label">面积倍率</span><span class="muted small">宽高 ×2 / ×4 / ×8</span></div><div class="opts" id="cu-f">${Object.keys(FACTORS).map(v=>`<button class="opt tall${v===u.factor?" on":""}" data-act="cu-f" data-v="${v}">${v}<small>${FACTORS[v]} 级</small></button>`).join("")}</div><div id="cu-plan"></div></section>
   <section class="card" id="up-requirements-card"><div class="card-head"><span class="label">任务统一要求</span><span class="muted small">各级一致</span></div><textarea class="input" id="cu-inj" rows="2" maxlength="12000" placeholder="统一细节、材质与画风，留空按原图保真增强">${esc(u.inj)}</textarea>${StudioUpscalePrompts.entry('upscale')}</section>
   <p class="note" data-layout="margin:0 4px">每级逐块补绘并行进行，通过验收才进入下一级；失败会保留已完成的块，可在任务里选块重绘。</p>
@@ -251,7 +250,6 @@ function genHTML(){const c=S.composer;return `${topBar("创作",modeSeg())}
     <div class="card-head"><span class="label">参考图</span><span class="muted small" id="ref-count"></span></div>
     <div class="ref-strip" id="refs"></div>
   </section>
-  <div id="channel-slot" class="channel-slot">${typeof StudioChannels!=='undefined'?StudioChannels.barHTML():''}</div>
   ${typeof StudioQuickSettings!=='undefined'?StudioQuickSettings.html():''}
 </div>
 <aside class="landscape-only landscape-parameters" id="landscape-parameters"></aside>

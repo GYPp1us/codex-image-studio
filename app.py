@@ -39,6 +39,7 @@ from prompt_capture import extract as extract_polished_prompt,REPORT_INSTRUCTION
 from interaction_api import Appearance, GenerationDefaults, QuickDefaults, UpscaleDefaults, preferences, validate_regions, quick_model, enqueue_after_upscale
 from quick_settings import QuickSetting
 import account_profile
+import codex_accounts
 import upscale_prompts
 import generation_runtime
 import image_provider
@@ -86,7 +87,7 @@ PROCESSES: dict[str, asyncio.subprocess.Process] = {}
 STOPPING: dict[int, asyncio.Task] = {}
 JOB_TASKS: dict[str, asyncio.Task] = {}
 CALL_POOL: CallPool | None = None
-LOGIN: dict = {"running": False, "output": "", "url": "", "code": "", "mode": "browser"}
+LOGIN: dict = {"running": False, "output": "", "url": "", "code": "", "mode": "browser", "account_id": ""}
 BACKGROUND: set[asyncio.Task] = set()
 WAKE = asyncio.Event()
 LOGIN_LOCK = asyncio.Lock()
@@ -170,6 +171,7 @@ def initialize():
         """)
         generation_runtime.initialize(c)
         provider_profiles.initialize(c)
+        codex_accounts.initialize(c, DATA)
         prompt_columns = {r[1] for r in c.execute("PRAGMA table_info(prompts)")}
         new_prompt_refs = "refs" not in prompt_columns
         if new_prompt_refs:
@@ -268,15 +270,21 @@ def login_response(request):
     return response
 
 
-def codex_env():
+def codex_env(codex_home=None):
+    target_home = Path(codex_home) if codex_home is not None else CODEX_HOME
+    if codex_home is None:
+        try:
+            target_home = codex_accounts.home_for(sys.modules[__name__])
+        except Exception:
+            target_home = CODEX_HOME
     env = {k: v for k, v in os.environ.items() if k not in {"OPENAI_API_KEY", "STUDIO_SETUP_TOKEN", "STUDIO_SETUP_TOKEN_FILE", "CODEX_ACCESS_TOKEN"}}
-    env.update(CODEX_HOME=str(CODEX_HOME), HOME=str(DATA), NO_COLOR="1", TERM="dumb", STUDIO_STITCH_PYTHON=sys.executable, STUDIO_STITCH_ENGINE=str(ROOT/"stitch_engine.py"), OMP_NUM_THREADS="1", OPENBLAS_NUM_THREADS="1")
+    env.update(CODEX_HOME=str(target_home), HOME=str(DATA), NO_COLOR="1", TERM="dumb", STUDIO_STITCH_PYTHON=sys.executable, STUDIO_STITCH_ENGINE=str(ROOT/"stitch_engine.py"), OMP_NUM_THREADS="1", OPENBLAS_NUM_THREADS="1")
     return outbound_proxy.apply_codex_env(env)
 
 
-async def command(*args, timeout=15, max_chars=16000):
+async def command(*args, timeout=15, max_chars=16000, codex_home=None):
     try:
-        p = await asyncio.create_subprocess_exec(*args, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT, env=codex_env(), start_new_session=os.name != "nt")
+        p = await asyncio.create_subprocess_exec(*args, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT, env=codex_env(codex_home), start_new_session=os.name != "nt")
     except FileNotFoundError:
         return 127, "Codex CLI 尚未安装"
     try:
@@ -712,7 +720,7 @@ def export_preferences(session=Depends(require_user)):
     values = preferences(sys.modules[__name__]) | call_settings(session)
     values.update(concurrency=setting('concurrency',2),max_attempts=setting('max_attempts',3),
                   model=setting('model',MODEL),effort=setting('effort',EFFORT))
-    values['image_backend']={key:value for key,value in values['image_backend'].items() if key not in ('source','profile_id','api_model')}
+    values['image_backend']={key:value for key,value in values['image_backend'].items() if key not in ('source','profile_id','api_model','subscription_id')}
     portable = provider_profiles.redact_preferences(sys.modules[__name__],{key:values[key] for key in PORTABLE_SETTINGS})
     return {'format':'image-studio/preferences','version':1,'preferences':portable}
 
@@ -731,7 +739,7 @@ async def import_preferences(request: Request, session=Depends(require_user)):
         fields = doc['preferences']
         if not isinstance(fields,dict) or not fields or set(fields) - set(PORTABLE_SETTINGS):
             raise ValueError()
-        if isinstance(fields.get('image_backend'),dict) and {'source','profile_id','api_model'} & set(fields['image_backend']):
+        if isinstance(fields.get('image_backend'),dict) and {'source','profile_id','api_model','subscription_id'} & set(fields['image_backend']):
             raise ValueError()
         body = Settings.model_validate(provider_profiles.redact_preferences(sys.modules[__name__], fields))
     except (KeyError,ValueError,TypeError,RecursionError,ValidationError):
@@ -747,11 +755,25 @@ def finish_setup(session=Depends(require_user)):
 
 
 @app.get("/api/setup/status")
-async def setup_status(session=Depends(require_user)):
-    version_code, version = await command(CODEX_BIN, "--version", timeout=10)
-    code, output = await command(CODEX_BIN, "login", "status", timeout=10) if version_code == 0 else (127, "尚未安装")
+async def setup_status(account_id: str | None = None, session=Depends(require_user)):
+    account = codex_accounts.get_account(sys.modules[__name__], account_id) if account_id else codex_accounts.active_account(sys.modules[__name__])
+    target_home = codex_accounts.home_for(sys.modules[__name__], account["id"], strict=bool(account_id)) if account else CODEX_HOME
+    version_code, version = await command(CODEX_BIN, "--version", timeout=10, codex_home=target_home)
+    code, output = await command(CODEX_BIN, "login", "status", timeout=10, codex_home=target_home) if version_code == 0 else (127, "尚未安装")
     authenticated = code == 0 and "api key" not in output.lower()
-    return {"installed": version_code == 0, "version": version.strip(), "authenticated": authenticated, "auth_message": output.strip(), "login": LOGIN, "probe": setting("probe", None), "model": setting("model", MODEL), "effort": setting("effort", EFFORT)}
+    return {
+        "installed": version_code == 0,
+        "version": version.strip(),
+        "authenticated": authenticated,
+        "auth_message": output.strip(),
+        "account_id": account["id"] if account else codex_accounts.DEFAULT_ACCOUNT_ID,
+        "account_name": account["name"] if account else codex_accounts.DEFAULT_ACCOUNT_NAME,
+        "codex_accounts": codex_accounts.catalog(sys.modules[__name__]),
+        "login": LOGIN,
+        "probe": setting("probe", None),
+        "model": setting("model", MODEL),
+        "effort": setting("effort", EFFORT),
+    }
 
 
 async def collect_login(p):
@@ -779,23 +801,29 @@ async def collect_login(p):
 
 class LoginInput(BaseModel):
     mode: Literal["browser", "device"] = "browser"
+    account_id: str | None = Field(default=None, max_length=64)
 
 
 @app.post("/api/setup/login")
 async def start_login(body: LoginInput = LoginInput(), session=Depends(require_user)):
+    account = codex_accounts.get_account(sys.modules[__name__], body.account_id) if body.account_id else codex_accounts.active_account(sys.modules[__name__])
+    if body.account_id and not account:
+        raise HTTPException(404, "指定的订阅账号不存在")
+    target_id = account["id"] if account else codex_accounts.DEFAULT_ACCOUNT_ID
+    target_home = codex_accounts.home_for(sys.modules[__name__], target_id, strict=bool(body.account_id))
     async with LOGIN_LOCK:
         if LOGIN["running"]:
-            if LOGIN["mode"] == body.mode:
+            if LOGIN["mode"] == body.mode and LOGIN.get("account_id") == target_id:
                 return LOGIN
             if previous := PROCESSES.get("login"):
                 await stop_process(previous)
         try:
             args = [CODEX_BIN, "login"] + (["--device-auth"] if body.mode == "device" else [])
-            env = codex_env() | {"BROWSER": "/bin/true"}
+            env = codex_env(target_home) | {"BROWSER": "/bin/true"}
             p = await asyncio.create_subprocess_exec(*args, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT, env=env, start_new_session=os.name != "nt")
         except FileNotFoundError:
             raise HTTPException(400, "服务器尚未安装 Codex CLI")
-        LOGIN.update(running=True, output="正在创建官方登录链接…" if body.mode == "browser" else "正在申请设备登录码…", url="", code="", mode=body.mode)
+        LOGIN.update(running=True, output="正在创建官方登录链接…" if body.mode == "browser" else "正在申请设备登录码…", url="", code="", mode=body.mode, account_id=target_id)
         PROCESSES["login"] = p
         spawn(collect_login(p))
         return LOGIN
@@ -1274,6 +1302,8 @@ def generation_signature(body):
         request['image_backend'].pop('profile_id', None)
     if body.image_backend is not None and 'api_model' not in body.image_backend.model_fields_set:
         request['image_backend'].pop('api_model', None)
+    if body.image_backend is not None and 'subscription_id' not in body.image_backend.model_fields_set:
+        request['image_backend'].pop('subscription_id', None)
     if body.reroll_from is None:
         request.pop('reroll_from')
     return hashlib.sha256(json.dumps(request, sort_keys=True).encode()).hexdigest()
@@ -1311,7 +1341,8 @@ async def add_jobs(body: JobInput, session=Depends(require_user)):
     generation = generation_runtime.snapshot(sys.modules[__name__], body.image_backend, body.reroll_from)
     external = generation['image_backend']['source'] == 'api'
     if job_uses_subscription(body, generation):
-        code, status = await command(CODEX_BIN, "login", "status", timeout=10)
+        sub_home = codex_accounts.home_for_options(sys.modules[__name__], {'generation': generation})
+        code, status = await command(CODEX_BIN, "login", "status", timeout=10, codex_home=sub_home)
         if code != 0 or "api key" in status.lower():
             message = "请连接 ChatGPT 订阅，或在设置中启用自定义语言模型 API" if external else "请先在连接设置中完成 ChatGPT 订阅登录"
             raise HTTPException(409, message)
@@ -1402,9 +1433,12 @@ async def save_source_asset(jid: str, session=Depends(require_user)):
 
 
 @app.post("/api/setup/probe")
-async def probe(session=Depends(require_user)):
+async def probe(account_id: str | None = None, session=Depends(require_user)):
+    if account_id and not codex_accounts.get_account(sys.modules[__name__], account_id):
+        raise HTTPException(404, "指定的订阅账号不存在")
+    backend = generation_runtime.ImageSettings(source='subscription', subscription_id=account_id)
     body = JobInput(prompt="A single small matte black circle centered on a plain white background. Minimal geometric illustration, no text.",
-                    max_attempts=1, system_probe=True, image_backend=generation_runtime.ImageSettings(source='subscription'))
+                    max_attempts=1, system_probe=True, image_backend=backend)
     result = await add_jobs(body, session)
     set_setting("probe", result["ids"][0])
     return result
@@ -1613,12 +1647,18 @@ def make_instruction(j, directory):
     return template.replace("{prompt}", j["prompt"])
 
 
-def find_generated_image(jid, directory):
+def find_generated_image(jid, directory, codex_home=None):
     """Collect only this exact CLI thread's files, never a global latest-image glob."""
-    j = query("SELECT thread_id FROM jobs WHERE id=?", (jid,), True)
+    j = query("SELECT thread_id, options FROM jobs WHERE id=?", (jid,), True)
     thread_id = j["thread_id"] if j else ""
+    if codex_home is None and j and j["options"]:
+        try:
+            codex_home = codex_accounts.home_for_options(sys.modules[__name__], json.loads(j["options"]))
+        except Exception:
+            codex_home = CODEX_HOME
+    home = Path(codex_home) if codex_home is not None else CODEX_HOME
     if re.fullmatch(r"[A-Za-z0-9_-]{10,100}", thread_id):
-        base = (CODEX_HOME / "generated_images").resolve()
+        base = (home / "generated_images").resolve()
         folder = (base / thread_id).resolve()
         if folder.is_relative_to(base) and folder.is_dir():
             candidates = [p for p in folder.rglob("*") if p.is_file() and p.suffix.lower() in (".png", ".jpg", ".jpeg", ".webp") and p.resolve().is_relative_to(folder)]
@@ -1706,7 +1746,8 @@ async def run_job(jid):
                 write("UPDATE jobs SET stage='call_wait',stage_updated=? WHERE id=? AND status='running'", (now(),jid))
                 async with cli_slot(jid,"普通生图") as process_key:
                     set_job_stage(jid,"sending")
-                    p = await asyncio.create_subprocess_exec(*args, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT, env=codex_env(), start_new_session=os.name != "nt", limit=16 * 1024 * 1024)
+                    job_codex_home = codex_accounts.home_for_options(sys.modules[__name__], options)
+                    p = await asyncio.create_subprocess_exec(*args, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT, env=codex_env(job_codex_home), start_new_session=os.name != "nt", limit=16 * 1024 * 1024)
                     PROCESSES[process_key] = p
                     p.stdin.write(instruction.encode())
                     await p.stdin.drain()
@@ -1785,6 +1826,7 @@ async def run_job(jid):
 generation_runtime.register(app, sys.modules[__name__])
 image_provider.register(app, sys.modules[__name__])
 provider_profiles.register(app, sys.modules[__name__])
+codex_accounts.register(app, sys.modules[__name__])
 text_provider.register(app, sys.modules[__name__])
 library_tree.register(app, sys.modules[__name__])
 app.mount("/static", StaticFiles(directory=ROOT / "static"), name="static")
