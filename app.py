@@ -682,7 +682,7 @@ def export_preferences(session=Depends(require_user)):
     values = preferences(sys.modules[__name__]) | call_settings(session)
     values.update(concurrency=setting('concurrency',2),max_attempts=setting('max_attempts',3),
                   model=setting('model',MODEL),effort=setting('effort',EFFORT))
-    values['image_backend']={key:value for key,value in values['image_backend'].items() if key not in ('source','profile_id')}
+    values['image_backend']={key:value for key,value in values['image_backend'].items() if key not in ('source','profile_id','api_model')}
     portable = provider_profiles.redact_preferences(sys.modules[__name__],{key:values[key] for key in PORTABLE_SETTINGS})
     return {'format':'image-studio/preferences','version':1,'preferences':portable}
 
@@ -701,7 +701,7 @@ async def import_preferences(request: Request, session=Depends(require_user)):
         fields = doc['preferences']
         if not isinstance(fields,dict) or not fields or set(fields) - set(PORTABLE_SETTINGS):
             raise ValueError()
-        if isinstance(fields.get('image_backend'),dict) and {'source','profile_id'} & set(fields['image_backend']):
+        if isinstance(fields.get('image_backend'),dict) and {'source','profile_id','api_model'} & set(fields['image_backend']):
             raise ValueError()
         body = Settings.model_validate(provider_profiles.redact_preferences(sys.modules[__name__], fields))
     except (KeyError,ValueError,TypeError,RecursionError,ValidationError):
@@ -1032,13 +1032,13 @@ class EditRegion(Rectangle):
     prompt: str = Field(default='',max_length=24000)
 
 
-from generation_choices import ImageSize,UpscaleFactor
+from generation_choices import ALL_RATIOS, ImageSize, UpscaleFactor
 
 
 class JobInput(BaseModel):
     tile_layouts: list[dict] | None = Field(default=None, max_length=3)
     prompt: str = Field(min_length=1, max_length=24000)
-    refs: list[str] = Field(default_factory=list, max_length=8)
+    refs: list[str] = Field(default_factory=list, max_length=14)
     count: int = Field(default=1, ge=1, le=20)
     ratio: str = "1:1"
     transparent: bool = False
@@ -1147,7 +1147,7 @@ def _create_jobs(body, generation=None):
     generation = generation or generation_runtime.snapshot(sys.modules[__name__], body.image_backend, body.reroll_from)
     if job_uses_subscription(body, generation):
         validate_model_choice(model, effort)
-    if body.ratio not in ("1:1", "3:2", "2:3", "16:9", "9:16", "auto"):
+    if body.ratio not in ALL_RATIOS:
         raise HTTPException(400, "画幅不支持")
     refs = list(dict.fromkeys(body.refs))
     editing=bool(body.region or body.regions)
@@ -1175,7 +1175,8 @@ def _create_jobs(body, generation=None):
             try:apply_layouts(progressive_plan(source['width'],source['height'],body.stitch), body.tile_layouts)
             except ValueError as error:raise HTTPException(400,str(error)) from error
         if (not body.quick_edit or body.quick_use_ref) and body.source_asset_id not in refs:refs.append(body.source_asset_id)
-        if len(refs)>8:raise HTTPException(400,'每次最多使用 8 张参考图')
+        max_refs = generation.get('api', {}).get('capabilities', {}).get('max_references', 8) if generation['image_backend']['source'] == 'api' else 8
+        if len(refs) > max_refs: raise HTTPException(400, f'每次最多使用 {max_refs} 张参考图')
     for aid in refs:
         if not query("SELECT id FROM assets WHERE id=?", (aid,), True):
             raise HTTPException(400, "参考图不存在，请重新选择")
@@ -1240,7 +1241,9 @@ def generation_signature(body):
     if body.image_backend is not None and 'source' not in body.image_backend.model_fields_set:
         request['image_backend'].pop('source')
     if body.image_backend is not None and 'profile_id' not in body.image_backend.model_fields_set:
-        request['image_backend'].pop('profile_id',None)
+        request['image_backend'].pop('profile_id', None)
+    if body.image_backend is not None and 'api_model' not in body.image_backend.model_fields_set:
+        request['image_backend'].pop('api_model', None)
     if body.reroll_from is None:
         request.pop('reroll_from')
     return hashlib.sha256(json.dumps(request, sort_keys=True).encode()).hexdigest()

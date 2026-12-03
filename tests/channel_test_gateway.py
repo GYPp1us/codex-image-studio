@@ -24,13 +24,15 @@ def install():
                 and request.headers.get('Authorization')!='Bearer fixture-provider-key'):
             return httpx.Response(401,json={'error':'Invalid credentials'})
         if request.url.path.endswith('/models'):
-            listing = [{'id':m,'name':'models/'+m,'supportedGenerationMethods':['generateContent']} for m in ('test-image','saved-model')]
+            listing = [{'id':m,'name':'models/'+m,'supportedGenerationMethods':['generateContent']} for m in ('test-image','saved-model','nano-banana-2')]
             return httpx.Response(200,json={'models':listing,'data':listing})
         if request.url.path.endswith(':generateContent'):
             payload=json.loads(request.content)
             if payload['generationConfig']['responseModalities']!=['TEXT','IMAGE'] or not payload['contents'][0]['parts']:
                 return httpx.Response(400)
             return httpx.Response(200,json={'candidates':[{'content':{'parts':[{'inlineData':{'mimeType':'image/png','data':png}}]}}]})
+        if request.url.path.endswith('/chat/completions'):
+            return httpx.Response(200,json={'id':'chatcmpl-fixture','model':'nano-banana-2','choices':[{'message':{'role':'assistant','content':f'![image](data:image/png;base64,{png})'}}]})
         if request.url.path.endswith(('/images/generations','/images/edits')):
             return httpx.Response(200,json={'data':[{'b64_json':png}]})
         return httpx.Response(404)

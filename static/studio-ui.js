@@ -52,7 +52,7 @@ const P={
 const icon=(n,s=22)=>`<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${P[n]||""}</svg>`;
 function hydrateIcons(root=document){StudioLayout.hydrate(root);$$("[data-ic]",root).forEach(e=>{if(e.firstChild)return;const m=e.dataset.ic.match(/^([a-z]+)(\d*)$/);e.innerHTML=icon(m[1],m[2]?+m[2]:e.classList.contains("qe-send")?18:22);});}
 
-const RATIO={"1:1":1,"3:2":1.5,"2:3":2/3,"16:9":16/9,"9:16":9/16,"自动":1};
+const RATIO={"1:1":1,"3:2":1.5,"2:3":2/3,"4:3":4/3,"3:4":3/4,"4:5":0.8,"5:4":1.25,"16:9":16/9,"9:16":9/16,"21:9":21/9,"自动":1};
 const src=im=>im?.thumbnail||im?.preview||im?.url||"";
 const picture=im=>im?.preview||im?.thumbnail||im?.url||"";
 /* ================= state ================= */
@@ -212,8 +212,8 @@ function placeInd(seg,instant){const on=$("button.on",seg),ind=$(".ind",seg);if(
 function createHTML(){return S.mode==="up"?upModeHTML():genHTML();}
 function upModeHTML(){const u=S.upc;return `${topBar("创作",modeSeg())}
 <div class="scroll" id="scroll">
-  <div class="channel-quick">${typeof StudioChannels!=='undefined'?StudioChannels.picker():''}<small data-channel-boundary hidden></small></div>
   <section class="card" id="cu-card"><div class="card-head"><span class="label">原图</span><span class="grow"></span><button class="ghost-btn" data-act="cu-pick" id="cu-change"></button></div><div id="cu-src"></div></section>
+  <div id="channel-slot" class="channel-slot">${typeof StudioChannels!=='undefined'?StudioChannels.barHTML():''}</div>
   <section class="card"><div class="card-head"><span class="label">面积倍率</span><span class="muted small">宽高 ×2 / ×4 / ×8</span></div><div class="opts" id="cu-f">${Object.keys(FACTORS).map(v=>`<button class="opt tall${v===u.factor?" on":""}" data-act="cu-f" data-v="${v}">${v}<small>${FACTORS[v]} 级</small></button>`).join("")}</div><div id="cu-plan"></div></section>
   <section class="card" id="up-requirements-card"><div class="card-head"><span class="label">任务统一要求</span><span class="muted small">各级一致</span></div><textarea class="input" id="cu-inj" rows="2" maxlength="12000" placeholder="统一细节、材质与画风，留空按原图保真增强">${esc(u.inj)}</textarea>${StudioUpscalePrompts.entry('upscale')}</section>
   <p class="note" data-layout="margin:0 4px">每级逐块补绘并行进行，通过验收才进入下一级；失败会保留已完成的块，可在任务里选块重绘。</p>
@@ -221,8 +221,15 @@ function upModeHTML(){const u=S.upc;return `${topBar("创作",modeSeg())}
 <div class="gen-bar"><button class="bp hide" id="bp" data-act="bp"></button><div class="sum static"><span class="st"><b id="sum1"></b><span id="sum2"></span></span></div><button class="gen-btn" id="gen" data-act="up-start"><span class="lab a">开始超分${icon("arrow",18)}</span><span class="lab b">${icon("check",18)}<span id="gen-done">已加入</span></span></button></div>`;}
 function planHTML(...args){return StudioService.planHTML(...args);}
 function setHTML(el,h){if(el&&el.dataset.h!==h){if(typeof StudioProgress!=='undefined')StudioProgress.preserve(el,()=>{el.innerHTML=h;});else el.innerHTML=h;el.dataset.h=h;}}
+function syncChannelSlot(){
+  const slot=$("#channel-slot");
+  if(!slot||typeof StudioChannels==='undefined')return;
+  const h=StudioChannels.barHTML();
+  if(slot.dataset.h!==h){slot.innerHTML=h;slot.dataset.h=h;hydrateIcons(slot);}
+}
 function updateUpCreate(){
   const u=S.upc,im=u.src&&img(u.src);
+  syncChannelSlot();
   setHTML($("#cu-src"),im?`<div class="cu-hero"><img src="${src(im)}" alt="" data-layout="aspect-ratio:${im.w}/${im.h}"><div><b>${esc(im.name)}</b><span>${im.w} × ${im.h} · ${esc(coll(im.coll)?.name||"参考图")}</span></div></div>`
     :`<button class="cu-empty" data-act="cu-pick">${icon("imgplus",26)}<b>选择要超分的图片</b><span>作品、参考图库，或从相册上传</span></button><div class="cu-recent-h">最近作品 · 点一下即可选中</div><div class="cu-recent">${S.images.slice(0,10).map(i=>`<button data-act="cu-src" data-id="${i.id}" aria-label="${esc(i.name)}"><img src="${src(i)}" alt=""></button>`).join("")}</div>`);
   setHTML($("#cu-change"),im?`${icon("refresh",16)}更换`:`${icon("imgplus",16)}选择`);
@@ -244,7 +251,7 @@ function genHTML(){const c=S.composer;return `${topBar("创作",modeSeg())}
     <div class="card-head"><span class="label">参考图</span><span class="muted small" id="ref-count"></span></div>
     <div class="ref-strip" id="refs"></div>
   </section>
-  <div class="channel-quick">${typeof StudioChannels!=='undefined'?StudioChannels.picker():''}<small data-channel-boundary hidden></small></div>
+  <div id="channel-slot" class="channel-slot">${typeof StudioChannels!=='undefined'?StudioChannels.barHTML():''}</div>
   ${typeof StudioQuickSettings!=='undefined'?StudioQuickSettings.html():''}
 </div>
 <aside class="landscape-only landscape-parameters" id="landscape-parameters"></aside>
@@ -290,8 +297,10 @@ function updateCreate(){
   if(S.mode==="up")return updateUpCreate();
   {const seg=$("#mode-seg");if(seg&&!seg.dataset.ready){placeInd(seg,true);seg.dataset.ready=1;}}
   const c=S.composer;updateInto();
+  syncChannelSlot();
   $("#clear-btn")?.classList.toggle("off",!(c.prompt.trim()||c.refs.length||c.template));
-  $("#ref-count").textContent=`${c.refs.length} / ${typeof StudioChannels!=='undefined'?StudioChannels.selected()?.capabilities?.max_references??8:8}`;
+  const maxRef=typeof StudioChannels!=='undefined'?StudioChannels.maxReferences():8;
+  $("#ref-count").textContent=`${c.refs.length} / ${maxRef}`;
   StudioReferences.render($("#refs"),{read:()=>S.composer.refs,write:refs=>StudioService.setComposerRefs(refs),add:()=>pickerSheet()});
   $("#sum1").textContent=`${c.ratio} · ${c.count} 张`;
   const label=StudioService.backendLabel?.()||StudioService.modelName(c.model);
@@ -980,8 +989,8 @@ function goBatch(bid){const b=S.batches.find(x=>x.id===bid);if(!b)return;
   S.filter=["active","failed","done"].find(f=>bfilter(b,f));S.expanded.add(bid);
   closeOverlays().then(()=>vt("tab",()=>{S.tab="queue";renderPage();})).then(()=>{const el=$(`.batch[data-id="${bid}"]`);if(el){el.scrollIntoView({block:"center",behavior:RM?"auto":"smooth"});el.classList.add("hl");setTimeout(()=>el.classList.remove("hl"),1700);}});}
 function flashChip(){setTimeout(()=>{const c=$("#into-chip")||$(".into-chip");if(c){c.classList.remove("flash");void c.offsetWidth;c.classList.add("flash");}},D(260));}
-function useAsRef(id){const c=S.composer;if(!c.refs.includes(id)){if(c.refs.length>=8)return toast("最多 8 张参考图");c.refs.push(id);}
-  toast(`已加入参考图（${c.refs.length}/8）`,S.tab==="create"?{}:{action:"去创作",run:()=>closeOverlays().then(()=>{S.mode="gen";return go("create");})});}
+function useAsRef(id){const c=S.composer,maxRef=typeof StudioChannels!=='undefined'?StudioChannels.maxReferences():8;if(!c.refs.includes(id)){if(c.refs.length>=maxRef)return toast(`最多 ${maxRef} 张参考图`);c.refs.push(id);}
+  toast(`已加入参考图（${c.refs.length}/${maxRef}）`,S.tab==="create"?{}:{action:"去创作",run:()=>closeOverlays().then(()=>{S.mode="gen";return go("create");})});}
 function reroll(...args){return StudioService.reroll(...args);}
 function deleteImage(...args){return StudioService.deleteImage(...args);}
 function loadTemplate(...args){return StudioService.loadTemplate(...args);}
@@ -997,17 +1006,10 @@ function paramsSheet(){
 function paramsBody(){
   const c=S.composer,o=(k,v,lab=v,sub="")=>`<button class="opt${sub?" tall":""}${c[k]===v?" on":""}" data-act="opt" data-k="${k}" data-v="${v}">${lab}${sub?`<small>${sub}</small>`:""}</button>`;
   const sw=(k,lab,sub)=>`<button class="row" data-act="sw" data-k="${k}" data-layout="width:100%"><span class="rl">${lab}<small>${sub}</small></span><span class="switch ${c[k]?"on":""}"></span></button>`;
+  const ratios=(typeof StudioChannels!=='undefined'?StudioChannels.allowedRatios():["1:1","3:2","2:3","16:9","9:16","auto"]).map(v=>v==='auto'?'自动':v);
   return `
-    <div data-image-params>
-      <div class="field-label provider-heading">图片模型来源<small>长按选项可固定</small></div>
-      ${StudioImageProvider.sourceHTML()}${typeof StudioChannels!=='undefined'?StudioChannels.picker():''}<p class="note" data-channel-boundary hidden></p>
-      <div data-for-source="subscription">
-        <div class="field-label">图片模型</div><div class="opts backend-options">${StudioQuickSettings.imageModels.map(([value,label])=>`<button class="opt" data-act="backend-opt" data-k="image_model" data-v="${value}">${label}</button>`).join('')}</div>
-      </div>
-      <button type="button" class="provider-model-row" data-for-source="api" data-act="image-api" hidden><span>图片模型</span><strong data-image-api-label="composer"></strong>${icon('chevr',16)}</button>
-      <div class="field-label">图片质量</div><div class="opts c4">${[['auto','自动'],['low','低'],['medium','中'],['high','高'],['xhigh','极高'],['max','最大']].map(([value,label])=>`<button class="opt" data-act="backend-opt" data-k="quality" data-v="${value}">${label}</button>`).join('')}</div>
-    </div>
-    <div class="field-label">画幅</div><div class="opts">${["1:1","3:2","2:3","16:9","9:16","自动"].map(v=>o("ratio",v)).join("")}</div>
+    ${typeof StudioChannels!=='undefined'?StudioChannels.paramsSectionHTML():`<div data-image-params>${StudioImageProvider.sourceHTML()}</div>`}
+    <div class="field-label">画幅</div><div class="opts">${ratios.map(v=>o("ratio",v)).join("")}</div>
     <div class="row" data-layout="margin-top:8px"><span class="rl">数量<small>每张为独立任务</small></span><span class="stepper"><button data-act="cnt" data-d="-1" aria-label="减少数量">${icon("minus",18)}</button><output id="cnt" data-composer-count>${c.count}</output><button data-act="cnt" data-d="1" aria-label="增加数量">${icon("plus",18)}</button></span></div>
     <div class="field-label">图像尺寸</div><p class="note parameter-hint">请求原生生图尺寸，实际尺寸见图片详情。</p><div class="opts c4">${["自动","1K","2K","4K"].map(v=>o("size",v)).join("")}</div>
     ${sw("polish","帮我润色","由模型补全构图、光线与风格")}${sw("transparent","透明背景","由生图工具决定是否支持")}

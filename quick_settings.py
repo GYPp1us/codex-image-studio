@@ -22,7 +22,7 @@ VALUES = {
 class QuickSetting(BaseModel):
     model_config = ConfigDict(extra='forbid')
     key: Literal['ratio', 'size', 'count', 'stitch', 'polish', 'transparent',
-                 'model', 'effort', 'image_model', 'quality', 'source', 'transport', 'partial_images', 'fallback']
+                 'model', 'effort', 'image_model', 'api_model', 'profile_id', 'quality', 'source', 'transport', 'partial_images', 'fallback']
     value: StrictStr | StrictInt
     label: str = Field(default='', max_length=40)
 
@@ -35,8 +35,8 @@ class QuickSetting(BaseModel):
             # Previously saved presets remain readable and are displayed as one stepper per field.
             if self.value != 'step' and (type(self.value) is not int or not minimum <= self.value <= maximum):
                 raise ValueError('快速设置数值超出范围')
-        if self.key in ('model', 'effort'):
-            if not isinstance(self.value, str) or not 1 <= len(self.value) <= 100:
-                raise ValueError('模型或思考强度无效')
+        if self.key in ('model', 'effort', 'api_model', 'profile_id'):
+            if not isinstance(self.value, str) or not 1 <= len(self.value) <= 128:
+                raise ValueError('模型、渠道或思考强度无效')
         self.label = self.label.strip()
         return self

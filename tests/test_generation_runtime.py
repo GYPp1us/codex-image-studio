@@ -150,7 +150,7 @@ class GenerationRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(requests), 1)
         self.assertEqual(requests[0][0], provider)
         self.assertEqual((requests[0][1].image_model, requests[0][1].quality, requests[0][1].partial_images),
-                         ('queued-model', 'auto', 0))
+                         ('queued-model', 'max', 0))
         self.assertEqual(self.studio.latest()['transport'], 'api')
         legacy.assert_not_called()
 

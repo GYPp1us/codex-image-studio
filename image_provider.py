@@ -1,34 +1,87 @@
-"""Connection settings for a user-configured, OpenAI-compatible image API."""
+"""Connection settings for user-configured third-party image APIs."""
 from __future__ import annotations
 
 import asyncio
 import hashlib
 import ipaddress
 import json
+import math
 import re
 import socket
-import time
 import tempfile
-from pathlib import Path
+import time
 from dataclasses import asdict, dataclass, field
-from typing import get_args
-from urllib.parse import quote
-from urllib.parse import urlsplit
+from pathlib import Path
+from typing import Literal, get_args
+from urllib.parse import quote, urlsplit
 
 import httpx
 from fastapi import Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from generation_choices import AspectRatio, ImageSize
+from generation_choices import ALL_QUALITIES, ALL_RATIOS, ALL_SIZES, AspectRatio, ImageSize
 
 
 SETTING = 'image_api'
 MODEL = 'gpt-image-2'
-QUALITY = ('auto', 'low', 'medium', 'high')
+QUALITY = ALL_QUALITIES
+PRESETS = ('compatible', 'chat_image', 'antigravity', 'gemini_api', 'responses')
+PROTOCOLS = ('images', 'chat_image', 'gemini', 'responses')
+SIZE_MODES = ('standard', 'pixels', 'tier', 'omit')
+EDIT_FIELDS = ('image', 'image[]', 'json')
+SEND_BACKGROUNDS = ('transparent_only', 'always', 'never')
+PROMPT_MODES = ('raw', 'global', 'custom')
+MODEL_PATTERN = r'[a-zA-Z0-9][a-zA-Z0-9._:/+@-]{0,127}'
 NETWORK_ERROR = '无法连接供应商，请检查 API 地址、证书和服务器网络'
 ADDRESS_ERROR = '请输入使用公网 HTTPS 的 API 地址'
 MAX_MODELS_RESPONSE = 1024 * 1024
+
+# Standard pixel presets satisfying multiple-of-16, max edge <= 3840, and total pixels in [655360, 8294400].
+STANDARD_SIZES: dict[tuple[str, str], str] = {
+    ('1:1', '1024'): '1024x1024',
+    ('3:2', '1024'): '1536x1024',
+    ('2:3', '1024'): '1024x1536',
+    ('4:3', '1024'): '1280x960',
+    ('3:4', '1024'): '960x1280',
+    ('5:4', '1024'): '1280x1024',
+    ('4:5', '1024'): '1024x1280',
+    ('16:9', '1024'): '1536x864',
+    ('9:16', '1024'): '864x1536',
+    ('21:9', '1024'): '1536x656',
+    ('1:1', '2048'): '2048x2048',
+    ('3:2', '2048'): '2304x1536',
+    ('2:3', '2048'): '1536x2304',
+    ('4:3', '2048'): '2304x1728',
+    ('3:4', '2048'): '1728x2304',
+    ('5:4', '2048'): '2240x1792',
+    ('4:5', '2048'): '1792x2240',
+    ('16:9', '2048'): '2560x1440',
+    ('9:16', '2048'): '1440x2560',
+    ('21:9', '2048'): '2560x1088',
+    ('1:1', '4096'): '2880x2880',
+    ('3:2', '4096'): '3520x2352',
+    ('2:3', '4096'): '2352x3520',
+    ('4:3', '4096'): '3312x2480',
+    ('3:4', '4096'): '2480x3312',
+    ('5:4', '4096'): '3200x2560',
+    ('4:5', '4096'): '2560x3200',
+    ('16:9', '4096'): '3840x2160',
+    ('9:16', '4096'): '2160x3840',
+    ('21:9', '4096'): '3840x1648',
+}
+DEFAULT_TIER_SIZES: dict[str, str] = {
+    '1:1': '1024x1024',
+    '3:2': '1536x1024',
+    '2:3': '1024x1536',
+    '4:3': '1280x960',
+    '3:4': '960x1280',
+    '5:4': '1280x1024',
+    '4:5': '1024x1280',
+    '16:9': '1536x864',
+    '9:16': '864x1536',
+    '21:9': '1536x656',
+}
 
 
 @dataclass(frozen=True)
@@ -43,17 +96,32 @@ class ImageProvider:
 
 
 class Capabilities(BaseModel):
-    model_config = ConfigDict(extra='forbid', strict=True)
-    ratios: list[AspectRatio] = Field(default_factory=lambda: list(get_args(AspectRatio)), min_length=1)
-    sizes: list[ImageSize] = Field(default_factory=lambda: list(get_args(ImageSize)), min_length=1)
-    max_references: int = Field(default=8, ge=0, le=8)
+    model_config = ConfigDict(extra='ignore', strict=True)
+    ratios: list[AspectRatio] = Field(default_factory=lambda: list(ALL_RATIOS), min_length=1)
+    sizes: list[ImageSize] = Field(default_factory=lambda: list(ALL_SIZES), min_length=1)
+    qualities: list[Literal['auto', 'low', 'medium', 'high', 'xhigh', 'max']] = Field(
+        default_factory=lambda: list(ALL_QUALITIES)
+    )
+    max_references: int = Field(default=8, ge=0, le=14)
     transparent: bool = True
     edit: bool = True
     inpaint: bool = True
+    stream: bool = False
 
 
-AUTH = {'bearer': 'Authorization', 'api-key': 'api-key', 'x-api-key': 'x-api-key',
-        'x-goog-api-key': 'x-goog-api-key', 'none': None}
+AUTH = {
+    'bearer': 'Authorization',
+    'api-key': 'api-key',
+    'x-api-key': 'x-api-key',
+    'x-goog-api-key': 'x-goog-api-key',
+    'none': None,
+}
+
+CHANNEL_OPTION_KEYS = (
+    'preset', 'protocol', 'auth', 'models', 'capabilities', 'parameters', 'routes',
+    'size_mode', 'size_map', 'edit_field', 'send_background', 'send_quality', 'send_n',
+    'prompt_mode', 'prompt_template',
+)
 
 
 @dataclass(frozen=True)
@@ -61,25 +129,66 @@ class Channel(ImageProvider):
     preset: str = 'compatible'
     protocol: str = 'images'
     auth: str = 'bearer'
+    models: list[str] = field(default_factory=list)
     capabilities: dict = field(default_factory=lambda: Capabilities().model_dump())
     parameters: dict = field(default_factory=dict)
     routes: dict = field(default_factory=dict)
+    size_mode: str = 'standard'
+    size_map: dict = field(default_factory=dict)
+    edit_field: str = 'image'
+    send_background: str = 'transparent_only'
+    send_quality: bool = True
+    send_n: bool = True
+    prompt_mode: str = 'raw'
+    prompt_template: str = ''
     profile_id: str = ''
     name: str = ''
 
+    def normalized_models(self):
+        result = []
+        for item in [self.model, *(self.models or [])]:
+            if isinstance(item, str) and item and item not in result:
+                result.append(item)
+        return result
+
+    def normalized_capabilities(self):
+        defaults = Capabilities().model_dump()
+        caps = {**defaults, **(self.capabilities or {})}
+        if self.protocol in ('gemini', 'chat_image'):
+            caps['transparent'] = False
+        return caps
+
     def options(self):
-        return {key: getattr(self, key) for key in ('preset','protocol','auth','capabilities','parameters','routes')}
+        data = {key: getattr(self, key) for key in CHANNEL_OPTION_KEYS}
+        data['models'] = self.normalized_models()
+        data['capabilities'] = self.normalized_capabilities()
+        return data
 
-    def frozen(self):
-        return dict(profile_id=self.profile_id, name=self.name, destination=self.destination,
-                    base_url=self.base_url, model=self.model, **self.options())
+    def frozen(self, model_override=None):
+        chosen = model_override or self.model
+        return dict(
+            profile_id=self.profile_id,
+            name=self.name,
+            destination=self.destination,
+            base_url=self.base_url,
+            model=chosen,
+            **self.options(),
+        )
 
-    def route(self, default):
+    def route(self, default, *, model=None):
         paths = {'images/generations': 'generate', 'images/edits': 'edit', 'models': 'models'}
-        path = self.routes.get(paths.get(default, default), default)
-        if self.protocol == 'gemini' and default in ('generate', 'edit'):
-            path = self.routes.get(default, 'models/{model}:generateContent')
-        return path.replace('{model}', quote(self.model, safe=''))
+        key = paths.get(default, default)
+        if key in self.routes and self.routes[key]:
+            path = self.routes[key]
+        elif self.protocol == 'gemini' and key in ('generate', 'edit'):
+            path = 'models/{model}:generateContent'
+        elif self.protocol == 'chat_image' and key in ('generate', 'edit'):
+            path = 'chat/completions'
+        elif self.protocol == 'responses' and key in ('generate', 'edit'):
+            path = 'responses'
+        else:
+            path = default
+        return path.replace('{model}', quote(model or self.model, safe=''))
 
 
 def authorization(provider):
@@ -89,55 +198,240 @@ def authorization(provider):
     return {AUTH[method]: ('Bearer ' if method == 'bearer' else '') + provider.api_key}
 
 
-def parse_channel(body, current=None):
+def _snap_16(value, *, minimum=16, maximum=3840):
+    return max(minimum, min(maximum, round(value / 16) * 16))
+
+
+def resolve_size(channel, ratio, edge, expected=None, *, quick_keep_spec=False):
+    """Compute the provider size argument honoring channel size_mode and size_map."""
+    size_mode = getattr(channel, 'size_mode', 'pixels') if isinstance(channel, Channel) else 'pixels'
+    size_map = getattr(channel, 'size_map', {}) if isinstance(channel, Channel) else {}
+    if size_mode == 'omit':
+        return None
+    if expected:
+        w, h = int(expected[0]), int(expected[1])
+        if quick_keep_spec and size_mode == 'standard':
+            scale = 1.0
+            if max(w, h) > 3840:
+                scale = min(scale, 3840 / max(w, h))
+            if w * h * scale * scale > 8_294_400:
+                scale = min(scale, math.sqrt(8_294_400 / (w * h)))
+            if w * h * scale * scale < 655_360:
+                scale = max(scale, math.sqrt(655_360 / max(1, w * h)))
+            sw = _snap_16(w * scale)
+            sh = _snap_16(h * scale)
+            while sw * sh > 8_294_400 and min(sw, sh) > 16:
+                if sw >= sh:
+                    sw -= 16
+                else:
+                    sh -= 16
+            return f'{sw}x{sh}'
+        return f'{w}x{h}'
+    if size_map:
+        for lookup in (f'{ratio}:{edge}', ratio, edge):
+            if lookup in size_map:
+                return size_map[lookup]
+    if size_mode == 'tier':
+        return {'1024': '1K', '2048': '2K', '4096': '4K'}.get(edge, 'auto')
+    if ratio == 'auto':
+        if edge != 'auto' and size_mode == 'standard':
+            return STANDARD_SIZES.get(('1:1', edge), f'{edge}x{edge}')
+        return 'auto'
+    if size_mode == 'standard':
+        if edge == 'auto':
+            return DEFAULT_TIER_SIZES.get(ratio, '1024x1024')
+        if (ratio, edge) in STANDARD_SIZES:
+            return STANDARD_SIZES[(ratio, edge)]
+    a, b = map(int, ratio.split(':'))
+    pixels = int(edge) if edge != 'auto' else (1024 if a == b else 1536)
+    return f'{max(16, round(pixels * a / max(a, b) / 16) * 16)}x{max(16, round(pixels * b / max(a, b) / 16) * 16)}'
+
+
+def _validate_param_value(value, depth=0, budget=None):
+    if budget is None:
+        budget = [64]
+    if depth > 4:
+        raise ValueError('附加请求参数嵌套过深（最多 4 层）')
+    if type(value) in (int, float, bool):
+        if type(value) in (int, float) and (not math.isfinite(value) or not -1e12 <= value <= 1e12):
+            raise ValueError('附加数值参数超出范围')
+        return
+    if isinstance(value, str):
+        if len(value) > 256:
+            raise ValueError('附加字符串参数最长 256 字符')
+        return
+    if isinstance(value, list):
+        if len(value) > 32:
+            raise ValueError('附加数组参数最多 32 项')
+        for item in value:
+            budget[0] -= 1
+            if budget[0] < 0:
+                raise ValueError('附加请求参数项数过多')
+            _validate_param_value(item, depth + 1, budget)
+        return
+    if isinstance(value, dict):
+        if len(value) > 24:
+            raise ValueError('附加对象字段过多')
+        for k, v in value.items():
+            budget[0] -= 1
+            if budget[0] < 0:
+                raise ValueError('附加请求参数项数过多')
+            if (not isinstance(k, str) or not re.fullmatch(r'[A-Za-z][A-Za-z0-9_.-]{0,63}', k)
+                    or re.search(r'auth|key|token|secret|credential|cookie|password|header|url|host|endpoint', k, re.I)):
+                raise ValueError('附加参数字段名无效或不允许覆盖认证、端点字段')
+            _validate_param_value(v, depth + 1, budget)
+        return
+    raise ValueError('附加请求参数仅支持字符串、数值、布尔值、数组与浅层 JSON 对象')
+
+
+def parse_channel(body, current=None, *, inherited_key=None):
     preset = body.get('preset', 'compatible')
-    protocol = body.get('protocol', 'gemini' if preset in ('antigravity','gemini_api') else 'images')
-    auth = body.get('auth', 'x-goog-api-key' if protocol == 'gemini' and preset != 'antigravity' else 'bearer')
-    if preset not in ('compatible','antigravity','gemini_api') or protocol not in ('images','gemini') or not isinstance(auth,str) or auth not in AUTH:
+    default_protocol = (
+        'gemini' if preset in ('antigravity', 'gemini_api')
+        else 'chat_image' if preset == 'chat_image'
+        else 'responses' if preset == 'responses'
+        else 'images'
+    )
+    protocol = body.get('protocol', default_protocol)
+    default_auth = 'x-goog-api-key' if protocol == 'gemini' and preset == 'gemini_api' else 'bearer'
+    auth = body.get('auth', default_auth)
+    if preset not in PRESETS or protocol not in PROTOCOLS or not isinstance(auth, str) or auth not in AUTH:
         raise ValueError('请选择有效的渠道、网关协议和认证方式')
-    kept = current if current and getattr(current,'auth','bearer') == auth else None
-    base = parse_profile(body, kept, '/v1beta' if protocol == 'gemini' else '/v1', require_key=auth!='none')
+    kept = current if current and getattr(current, 'auth', 'bearer') == auth else None
+    effective_body = body
+    if inherited_key and not (body.get('api_key') or '').strip():
+        effective_body = {**body, 'api_key': inherited_key}
+    base = parse_profile(
+        effective_body,
+        kept,
+        '/v1beta' if protocol == 'gemini' else '/v1',
+        model_pattern=MODEL_PATTERN,
+        require_key=auth != 'none',
+    )
+    raw_models = body.get('models', [])
+    if not isinstance(raw_models, list) or len(raw_models) > 100:
+        raise ValueError('可选模型列表最多 100 项')
+    models = [base.model]
+    for item in raw_models:
+        if not isinstance(item, str):
+            raise ValueError('可选模型 ID 格式无效')
+        cleaned = item.strip()
+        if not cleaned:
+            continue
+        if not re.fullmatch(MODEL_PATTERN, cleaned):
+            raise ValueError('可选模型 ID 格式无效：' + cleaned[:40])
+        if cleaned not in models:
+            models.append(cleaned)
+
     capabilities = body.get('capabilities', {})
-    if not isinstance(capabilities,dict):
+    if not isinstance(capabilities, dict):
         raise ValueError('请检查渠道能力配置')
+    default_transparent = protocol not in ('gemini', 'chat_image')
+    default_qualities = [] if protocol in ('gemini', 'chat_image') else list(ALL_QUALITIES)
+    merged_caps = {
+        'transparent': default_transparent,
+        'qualities': default_qualities,
+        **capabilities,
+    }
     try:
-        caps = Capabilities.model_validate({'transparent': protocol != 'gemini', **capabilities}).model_dump()
+        caps = Capabilities.model_validate(merged_caps).model_dump()
     except ValidationError:
-        raise ValueError('请检查画幅、尺寸、参考图数量与编辑能力') from None
-    if protocol == 'gemini' and caps['transparent']:
-        raise ValueError('Gemini 生图协议没有透明背景参数')
+        raise ValueError('请检查画幅、尺寸、质量、参考图数量与编辑能力') from None
+    if protocol in ('gemini', 'chat_image') and caps['transparent']:
+        raise ValueError('当前协议不支持透明背景参数')
     if (not caps['edit'] or not caps['max_references']) and caps['inpaint']:
         raise ValueError('局部重绘需要启用图生图并允许至少一张参考图')
+
+    size_mode = body.get('size_mode', 'standard')
+    if size_mode not in SIZE_MODES:
+        raise ValueError('尺寸映射方式无效')
+    size_map = body.get('size_map', {})
+    if not isinstance(size_map, dict) or len(size_map) > 64:
+        raise ValueError('自定义尺寸映射最多 64 项')
+    clean_size_map = {}
+    for k, v in size_map.items():
+        if (not isinstance(k, str) or not isinstance(v, str)
+                or not re.fullmatch(r'[0-9:a-zA-Z_-]{1,32}', k.strip())
+                or not re.fullmatch(r'(?:auto|[124]K|[0-9]{2,5}x[0-9]{2,5})', v.strip())):
+            raise ValueError('自定义尺寸映射格式无效（示例：16:9:4096 -> 3840x2160）')
+        clean_size_map[k.strip()] = v.strip()
+
+    edit_field = body.get('edit_field', 'image')
+    if edit_field not in EDIT_FIELDS:
+        raise ValueError('多图编辑字段模式无效')
+    send_background = body.get('send_background', 'transparent_only')
+    if send_background not in SEND_BACKGROUNDS:
+        raise ValueError('背景参数发送策略无效')
+    send_quality = body.get('send_quality', protocol not in ('gemini', 'chat_image'))
+    send_n = body.get('send_n', protocol == 'images')
+    if not isinstance(send_quality, bool) or not isinstance(send_n, bool):
+        raise ValueError('参数开关格式无效')
+
+    prompt_mode = body.get('prompt_mode', 'raw')
+    prompt_template = body.get('prompt_template', '')
+    if prompt_mode not in PROMPT_MODES or not isinstance(prompt_template, str) or len(prompt_template) > 12000:
+        raise ValueError('提示词模式或模板无效')
+    if prompt_mode == 'custom' and '{prompt}' not in prompt_template:
+        raise ValueError('自定义提示词模板必须包含 {prompt}')
+
     routes = body.get('routes', {})
-    if not isinstance(routes,dict) or set(routes) - {'generate','edit','models'} or any(
-            not isinstance(path,str) or len(path)>256 or not re.fullmatch(r'[a-zA-Z0-9._~:/-]+',path.replace('{model}','model'))
-            or any(part in ('','..','.') for part in path.split('/')) for path in routes.values()):
+    if not isinstance(routes, dict) or set(routes) - {'generate', 'edit', 'models'} or any(
+        not isinstance(path, str) or len(path) > 256
+        or not re.fullmatch(r'[a-zA-Z0-9._~:/-]+', path.replace('{model}', 'model'))
+        or any(part in ('', '..', '.') for part in path.split('/'))
+        for path in routes.values()
+    ):
         raise ValueError('网关路径必须为相对路径，可用 {model} 代表模型 ID')
+
     params = body.get('parameters', {})
-    # Only model tuning fields can be overridden. Credentials, URLs, prompts and media stay app-owned.
-    numeric = {'seed': (-2147483648,2147483647), 'temperature': (0,2), 'topP': (0,1), 'topK': (1,1000)}
-    choices = {'output_format': ('png','jpeg','webp'), 'response_format': ('b64_json','url'),
-               'moderation': ('auto','low'), 'style': ('vivid','natural')}
-    allowed = numeric if protocol == 'gemini' else {'seed': numeric['seed'], **choices}
-    if not isinstance(params,dict) or len(params)>24:
+    numeric = {'seed': (-2147483648, 2147483647), 'temperature': (0, 2), 'topP': (0, 1), 'topK': (1, 1000)}
+    choices = {
+        'output_format': ('png', 'jpeg', 'webp'),
+        'response_format': ('b64_json', 'url'),
+        'moderation': ('auto', 'low'),
+        'style': ('vivid', 'natural'),
+    }
+    if not isinstance(params, dict) or len(params) > 24:
         raise ValueError('附加请求参数须为最多 24 个字段的 JSON 对象')
-    owned={'model','prompt','size','quality','background','stream','partial_images','images','image','mask',
-           'input','contents','generationconfig','responsemodalities','imageconfig','tools','tool_choice'}
+    owned = {
+        'model', 'prompt', 'messages', 'contents', 'input', 'images', 'image', 'mask',
+        'tools', 'tool_choice', 'stream', 'partial_images',
+    }
     for key, value in params.items():
-        if key not in allowed:
-            # Numeric and boolean gateway extensions cannot carry credentials or destinations.
-            if (not re.fullmatch(r'[A-Za-z][A-Za-z0-9_]{0,63}',key) or key.lower() in owned
-                    or re.search(r'auth|key|token|secret|credential|cookie|password|header|url|host|endpoint',key,re.I)
-                    or type(value) not in (int,float,bool) or not -1e12<=value<=1e12):
-                raise ValueError('网关自定义字段仅支持数值与开关，不能覆盖认证、端点或工作台管理的字段')
-            continue
+        if (not isinstance(key, str) or not re.fullmatch(r'[A-Za-z][A-Za-z0-9_.-]{0,63}', key)
+                or key.lower() in owned
+                or re.search(r'auth|key|token|secret|credential|cookie|password|header|url|host|endpoint', key, re.I)):
+            raise ValueError('附加参数不允许覆盖认证、端点或核心请求字段')
         if key in numeric:
-            lo,hi = numeric[key]
-            if type(value) not in (int,float) or not lo <= value <= hi or (key in ('seed','topK') and type(value) != int):
+            lo, hi = numeric[key]
+            if type(value) not in (int, float) or not lo <= value <= hi or (key in ('seed', 'topK') and type(value) != int):
                 raise ValueError('附加数值参数超出范围')
-        elif value not in choices[key]:
-            raise ValueError('附加参数选项无效')
-    return Channel(base.base_url, base.model, base.api_key, preset, protocol, auth, caps, params, routes)
+        elif key in choices:
+            if value not in choices[key]:
+                raise ValueError('附加参数选项无效')
+        else:
+            _validate_param_value(value)
+
+    return Channel(
+        base.base_url,
+        base.model,
+        base.api_key,
+        preset,
+        protocol,
+        auth,
+        models,
+        caps,
+        params,
+        routes,
+        size_mode,
+        clean_size_map,
+        edit_field,
+        send_background,
+        send_quality,
+        send_n,
+        prompt_mode,
+        prompt_template,
+    )
 
 
 def configured(studio, ident=None, *, destination=None):
@@ -149,16 +443,20 @@ def configured(studio, ident=None, *, destination=None):
 
 
 def public_settings(provider):
-    return {'configured': bool(provider), 'base_url': provider.base_url if provider else '',
-            'model': provider.model if provider else MODEL}
+    return {
+        'configured': bool(provider),
+        'base_url': provider.base_url if provider else '',
+        'model': provider.model if provider else MODEL,
+    }
 
 
 def check_job(frozen, body, refs):
-    caps = frozen.get('api', {}).get('capabilities')
+    api = frozen.get('api', {})
+    caps = api.get('capabilities')
     if not caps:
         return
-    for field, values, name in (('ratio','ratios','画幅'),('size','sizes','尺寸')):
-        if getattr(body,field) != 'auto' and getattr(body,field) not in caps[values]:
+    for field_name, values, name in (('ratio', 'ratios', '画幅'), ('size', 'sizes', '尺寸')):
+        if getattr(body, field_name) != 'auto' and getattr(body, field_name) not in caps[values]:
             raise HTTPException(400, '当前渠道不支持所选' + name)
     if body.transparent and not caps['transparent']:
         raise HTTPException(400, '当前渠道不支持透明背景，请关闭透明背景或切换渠道')
@@ -170,7 +468,7 @@ def check_job(frozen, body, refs):
         raise HTTPException(400, '当前渠道不支持局部重绘，请切换渠道')
 
 
-def parse_profile(body, current=None, default_path='/v1', *, model_pattern=r'[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,127}', require_key=True):
+def parse_profile(body, current=None, default_path='/v1', *, model_pattern=MODEL_PATTERN, require_key=True):
     address, model, key = (body.get(name, '') for name in ('base_url', 'model', 'api_key'))
     if not all(isinstance(value, str) for value in (address, model, key)):
         raise ValueError('请检查 API 地址、模型 ID 和密钥')
@@ -202,7 +500,6 @@ def public_ip(host):
     if not addr.is_global or addr.is_multicast:
         return False
     if addr.version == 6:
-        # Use global unicast, excluding transition addresses that can map to private IPv4.
         return addr in ipaddress.IPv6Network('2000::/3') and addr.sixtofour is None and addr.teredo is None
     return True
 
@@ -231,7 +528,6 @@ async def public_target(url):
     addresses = {row[4][0] for row in records}
     if not addresses or not all(public_ip(address) for address in addresses):
         raise ValueError(ADDRESS_ERROR)
-    # Prefer IPv4 when available. The URL handed to the client contains no hostname to re-resolve.
     address = min(addresses, key=lambda value: (':' in value, value))
     return url.copy_with(host=address), {'Host': url.netloc.decode('ascii')}, {'sni_hostname': host}
 
@@ -258,15 +554,15 @@ async def probe(provider):
                         if len(content) > MAX_MODELS_RESPONSE:
                             raise ValueError('供应商的模型目录过大')
                     data = json.loads(content)
-                    gemini = getattr(provider,'protocol','images') == 'gemini'
+                    gemini = getattr(provider, 'protocol', 'images') == 'gemini'
                     models = data.get('models' if gemini else 'data') if isinstance(data, dict) else None
                     if not isinstance(models, list):
                         raise ValueError('供应商未返回兼容的模型目录，请核对 API 地址')
-                    entry = next((item for item in models if isinstance(item,dict) and (
+                    entry = next((item for item in models if isinstance(item, dict) and (
                         item.get('name') == 'models/' + provider.model if gemini else item.get('id') == provider.model)), None)
                     listed = entry is not None
                     if listed and gemini and 'supportedGenerationMethods' in entry and 'generateContent' not in entry['supportedGenerationMethods']:
-                        return {'status':'failed','message':'模型目录未声明 generateContent，无法使用当前网关协议'}
+                        return {'status': 'failed', 'message': '模型目录未声明 generateContent，无法使用当前网关协议'}
     except (httpx.HTTPError, TimeoutError):
         return {'status': 'failed', 'message': NETWORK_ERROR}
     except (json.JSONDecodeError, UnicodeDecodeError, RecursionError):
@@ -275,27 +571,32 @@ async def probe(provider):
         return {'status': 'failed', 'message': str(error)}
     found = []
     for row in models:
-        if not isinstance(row,dict):
+        if not isinstance(row, dict):
             continue
         value = row.get('name' if gemini else 'id')
-        if isinstance(value,str):
+        if isinstance(value, str):
             value = value.removeprefix('models/') if gemini else value
-            if re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,127}',value) and (not provider.api_key or provider.api_key not in value):
+            if re.fullmatch(MODEL_PATTERN, value) and (not provider.api_key or provider.api_key not in value):
                 found.append(value)
-        if len(found)>=100:
+        if len(found) >= 200:
             break
-    return {'status': 'ok' if listed else 'unverified', 'elapsed_ms': round((time.monotonic() - started) * 1000),
-            'models': found,
-            'capabilities': getattr(provider,'capabilities',{}),
-            'message': '认证成功，已找到模型。出图与编辑能力按档位声明，以实际调用为准' if listed else '连接成功，目录中未找到此模型 ID'}
+    return {
+        'status': 'ok' if listed else 'unverified',
+        'elapsed_ms': round((time.monotonic() - started) * 1000),
+        'models': found,
+        'capabilities': provider.normalized_capabilities() if isinstance(provider, Channel) else {},
+        'message': (
+            f'认证成功，找到 {len(found)} 个模型（已匹配默认模型）。可直接勾选启用多个模型'
+            if listed else f'连接成功，目录返回 {len(found)} 个模型（未列出当前模型 ID，仍可按网关实际权限调用）'
+        ),
+    }
 
 
 async def read_config(request):
-    # Do not reflect credentials in framework-generated validation errors.
     content = bytearray()
     async for chunk in request.stream():
         content.extend(chunk)
-        if len(content) > 32768:
+        if len(content) > 65536:
             raise HTTPException(413, '配置内容过长')
     try:
         body = json.loads(content)
@@ -318,29 +619,54 @@ async def sample(provider):
     with tempfile.TemporaryDirectory(prefix='studio-image-test-') as temp:
         root = Path(temp)
         backend = Backend(root, deadline=100, provider=provider)
-        cap = provider.capabilities
-        ratio = next((r for r in ('1:1',*cap['ratios']) if r in cap['ratios']), 'auto')
-        resolution = next((s for s in ('1024',*cap['sizes']) if s in cap['sizes']), 'auto')
-        size = 'auto'
-        if ratio != 'auto' and resolution != 'auto':
-            a,b=map(int,ratio.split(':'))
-            size='x'.join(str(max(16,round(int(resolution)*n/max(a,b)/16)*16)) for n in (a,b))
+        cap = provider.normalized_capabilities() if isinstance(provider, Channel) else Capabilities().model_dump()
+        ratio = next((r for r in ('1:1', *cap['ratios']) if r in cap['ratios']), 'auto')
+        resolution = next((s for s in ('1024', *cap['sizes']) if s in cap['sizes']), 'auto')
+        size = resolve_size(provider, ratio, resolution) or 'auto'
+        qualities = cap.get('qualities') or []
+        quality = 'auto' if 'auto' in qualities else (qualities[0] if qualities else '')
+
         async def run(prompt, path, references=()):
-            result = await backend.generate(ImageRequest(prompt,image_model=provider.model,size=size,
-                aspect_ratio=ratio,resolution=resolution,partial_images=0,reference_paths=references),path)
-            checks.append({'kind':'edit' if references else 'generate', **result.actual_image})
+            result = await backend.generate(
+                ImageRequest(
+                    prompt,
+                    image_model=provider.model,
+                    size=size,
+                    quality=quality,
+                    aspect_ratio=ratio,
+                    resolution=resolution,
+                    partial_images=0,
+                    reference_paths=references,
+                    transport='responses' if getattr(provider, 'protocol', 'images') == 'responses' else 'images',
+                    response_model=provider.model if getattr(provider, 'protocol', 'images') == 'responses' else None,
+                ),
+                path,
+            )
+            checks.append({'kind': 'edit' if references else 'generate', **result.actual_image})
+
         try:
-            image = root/'sample.png'
-            await run('Draw a simple green circle centered on a white background.',image)
+            image = root / 'sample.png'
+            await run('Draw a simple green circle centered on a white background.', image)
             if cap['edit'] and cap['max_references']:
-                await run('Change the green circle to blue; preserve its position.',root/'edit.png',(image,))
+                await run('Change the green circle to blue; preserve its position.', root / 'edit.png', (image,))
         except BackendError as error:
             reason = API_ERRORS.get(error.code) or ERRORS.get(error.code) or '未收到完整可解码的图片'
+            if error.detail:
+                reason += f'（{error.detail}）'
+            if error.request_id:
+                reason += f' [request_id: {error.request_id}]'
             stage = '带图编辑' if checks else '文本生图'
-            return {'status':'failed','checks':checks,'message':f'{stage}验证失败。{reason}'}
-    summary = '、'.join(('带图编辑' if item['kind']=='edit' else '文本生图')+f" {item['width']}×{item['height']}" for item in checks)
-    return {'status':'ok','checks':checks,'elapsed_ms':round((time.monotonic()-started)*1000),
-            'message':'已验证供应商返回的可解码图像。'+summary}
+            return {'status': 'failed', 'checks': checks, 'message': f'{stage}验证失败。{reason}'}
+    summary = '、'.join(
+        ('带图编辑' if item['kind'] == 'edit' else '文本生图') + f" {item['width']}×{item['height']}"
+        for item in checks
+    )
+    return {
+        'status': 'ok',
+        'checks': checks,
+        'elapsed_ms': round((time.monotonic() - started) * 1000),
+        'message': '已验证供应商返回的可解码图像。' + summary,
+    }
 
 
 def register(app, studio):
@@ -359,20 +685,25 @@ def register(app, studio):
         if hasattr(studio, 'provider_profiles'):
             from provider_profiles import save
             old = configured(studio)
-            save(studio, 'image', old.profile_id if old else None, old.name if old else '图片 API',
-                 Channel(provider.base_url, provider.model, provider.api_key, **(old.options() if old else {})))
+            save(
+                studio,
+                'image',
+                old.profile_id if old else None,
+                old.name if old else '图片 API',
+                Channel(provider.base_url, provider.model, provider.api_key, **(old.options() if old else {})),
+            )
         else:
             studio.set_setting(SETTING, asdict(provider))
         return connection_response(provider)
 
     @app.post('/api/settings/image-api/test')
     async def test_connection(request: Request, session=Depends(studio.require_user)):
-        body=await read_config(request)
+        body = await read_config(request)
         if 'name' in body:
             from provider_profiles import test_profile
-            result=await test_profile(studio,'image',body)
+            result = await test_profile(studio, 'image', body)
         else:
-            result=await probe(read_profile(body))
+            result = await probe(read_profile(body))
         return JSONResponse(result, headers={'Cache-Control': 'no-store'})
 
     @app.delete('/api/settings/image-api')
