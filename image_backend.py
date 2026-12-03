@@ -17,6 +17,7 @@ from typing import Any, Callable
 import httpx
 from PIL import Image, UnidentifiedImageError
 from image_provider import Channel, authorization, public_target
+import outbound_proxy
 
 BASE = 'https://chatgpt.com/backend-api/codex/'
 MAX_IMAGE = 64 * 1024 * 1024
@@ -381,18 +382,42 @@ def _extract_chat_image(event: dict) -> tuple[str | None, str | None, str | None
 class Backend:
     def __init__(self, codex_home, client_factory=None, deadline=900, provider=None):
         self.codex_home = Path(codex_home)
+        self._custom_client_factory = client_factory is not None
         self.client_factory = client_factory or (
             lambda: httpx.AsyncClient(timeout=httpx.Timeout(60, connect=15), follow_redirects=False, trust_env=False)
         )
         self.deadline = deadline
         self.provider = provider
 
+    def _resolve_proxy(self, category, target_url):
+        """Return the effective proxy URL for this request, or None for direct connection."""
+        if self._custom_client_factory:
+            # Preserve test-injected client factories verbatim.
+            return None
+        override = getattr(self.provider, 'proxy_mode', 'inherit') if category == 'third_party' and self.provider else 'inherit'
+        return outbound_proxy.proxy_for(category, target_url, override=override)
+
+    def _open_client(self, proxy_url):
+        """Create an httpx.AsyncClient honoring the resolved outbound proxy."""
+        if self._custom_client_factory or not proxy_url:
+            return self.client_factory()
+        return httpx.AsyncClient(
+            timeout=httpx.Timeout(60, connect=15),
+            follow_redirects=False,
+            trust_env=False,
+            proxy=proxy_url,
+        )
+
     async def _call(self, endpoint, payload, callback, mode, *, files=None, model=None):
         if self.provider:
             token, account = self.provider.api_key, ''
             try:
                 route = self.provider.route(endpoint, model=model) if isinstance(self.provider, Channel) else endpoint
-                url, headers, extensions = await public_target(self.provider.base_url + '/' + route)
+                target_url = self.provider.base_url + '/' + route
+                proxy_url = self._resolve_proxy('third_party', target_url)
+                url, headers, extensions = await (
+                    public_target(target_url, via_proxy=True) if proxy_url else public_target(target_url)
+                )
                 headers.update(authorization(self.provider))
             except ValueError:
                 raise _error('api_address_rejected') from None
@@ -402,6 +427,7 @@ class Backend:
             token, account = _auth(self.codex_home)
             turn = str(uuid.uuid4())
             url = BASE + endpoint
+            proxy_url = self._resolve_proxy('first_party', url)
             headers = {
                 'Authorization': 'Bearer ' + token,
                 'ChatGPT-Account-Id': account,
@@ -417,7 +443,7 @@ class Backend:
         await _emit(callback, {'type': 'stage', 'stage': 'polishing' if mode == 'polish' else 'sending'})
         try:
             async with asyncio.timeout(self.deadline):
-                async with self.client_factory() as client:
+                async with self._open_client(proxy_url) as client:
                     async with client.stream(
                         'POST',
                         url,
@@ -830,8 +856,11 @@ class Backend:
         if len(address) > 8192:
             raise _error('image_download_failed', ambiguous=True)
         try:
-            url, headers, extensions = await public_target(address)
-            async with self.client_factory() as client:
+            proxy_url = self._resolve_proxy('third_party', address)
+            url, headers, extensions = await (
+                public_target(address, via_proxy=True) if proxy_url else public_target(address)
+            )
+            async with self._open_client(proxy_url) as client:
                 async with client.stream('GET', url, headers=headers, extensions=extensions, follow_redirects=False) as response:
                     response.raise_for_status()
                     raw = bytearray()

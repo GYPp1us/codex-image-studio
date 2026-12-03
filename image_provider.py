@@ -21,6 +21,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from generation_choices import ALL_QUALITIES, ALL_RATIOS, ALL_SIZES, AspectRatio, ImageSize
+import outbound_proxy
 
 
 SETTING = 'image_api'
@@ -120,7 +121,7 @@ AUTH = {
 CHANNEL_OPTION_KEYS = (
     'preset', 'protocol', 'auth', 'models', 'capabilities', 'parameters', 'routes',
     'size_mode', 'size_map', 'edit_field', 'send_background', 'send_quality', 'send_n',
-    'prompt_mode', 'prompt_template',
+    'prompt_mode', 'prompt_template', 'proxy_mode',
 )
 
 
@@ -141,6 +142,7 @@ class Channel(ImageProvider):
     send_n: bool = True
     prompt_mode: str = 'raw'
     prompt_template: str = ''
+    proxy_mode: str = 'inherit'
     profile_id: str = ''
     name: str = ''
 
@@ -412,6 +414,10 @@ def parse_channel(body, current=None, *, inherited_key=None):
         else:
             _validate_param_value(value)
 
+    proxy_mode = body.get('proxy_mode', 'inherit')
+    if not isinstance(proxy_mode, str) or proxy_mode not in outbound_proxy.PROXY_MODES:
+        raise ValueError('代理策略必须是 inherit、direct 或 proxy')
+
     return Channel(
         base.base_url,
         base.model,
@@ -431,6 +437,7 @@ def parse_channel(body, current=None, *, inherited_key=None):
         send_n,
         prompt_mode,
         prompt_template,
+        proxy_mode,
     )
 
 
@@ -516,18 +523,28 @@ def validate_host(url):
     return host
 
 
-async def public_target(url):
-    """Connect to the validated IP while verifying TLS for the supplied hostname."""
+async def public_target(url, *, via_proxy=False):
+    """Validate destination host against SSRF.
+
+    Direct requests pin the resolved public IP and pass Host/SNI explicitly.
+    Proxied requests preserve the original hostname so the proxy receives a standard
+    `CONNECT host:port` request (required for domain routing and TLS SNI).
+    """
     url = httpx.URL(url)
     host = validate_host(url)
     try:
         async with asyncio.timeout(5):
             records = await asyncio.get_running_loop().getaddrinfo(host, url.port or 443, type=socket.SOCK_STREAM)
     except (OSError, TimeoutError):
+        if via_proxy:
+            # Allow remote proxy DNS resolution for validated public hostnames.
+            return url, {}, {}
         raise httpx.ConnectError(NETWORK_ERROR) from None
     addresses = {row[4][0] for row in records}
     if not addresses or not all(public_ip(address) for address in addresses):
         raise ValueError(ADDRESS_ERROR)
+    if via_proxy:
+        return url, {}, {}
     address = min(addresses, key=lambda value: (':' in value, value))
     return url.copy_with(host=address), {'Host': url.netloc.decode('ascii')}, {'sni_hostname': host}
 
@@ -537,9 +554,21 @@ async def probe(provider):
     try:
         async with asyncio.timeout(12):
             route = provider.route('models') if isinstance(provider, Channel) else 'models'
-            url, headers, extensions = await public_target(provider.base_url + '/' + route)
+            target_url = provider.base_url + '/' + route
+            proxy_url = outbound_proxy.proxy_for(
+                'third_party',
+                target_url,
+                override=getattr(provider, 'proxy_mode', 'inherit'),
+            )
+            url, headers, extensions = await (
+                public_target(target_url, via_proxy=True) if proxy_url else public_target(target_url)
+            )
             headers.update(authorization(provider), Accept='application/json')
-            async with httpx.AsyncClient(trust_env=False, follow_redirects=False) as client:
+            async with httpx.AsyncClient(
+                trust_env=False,
+                follow_redirects=False,
+                **outbound_proxy.httpx_client_kwargs(proxy_url),
+            ) as client:
                 async with client.stream('GET', url, headers=headers, extensions=extensions) as response:
                     status = response.status_code
                     if status in (401, 403):

@@ -18,6 +18,7 @@ from pydantic import BaseModel, Field
 
 from image_backend import Backend, BackendError, ImageRequest
 import image_provider
+import outbound_proxy
 import text_provider
 import provider_profiles
 
@@ -94,6 +95,7 @@ def settings_payload(studio):
         'image_api': image_provider.public_settings(image_provider.configured(studio)),
         'text_api': text_provider.public_settings(text_provider.configured(studio)),
         'provider_profiles': provider_profiles.catalog(studio),
+        'outbound_proxy': outbound_proxy.current().public_view(),
     }
 
 

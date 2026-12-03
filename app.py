@@ -42,6 +42,8 @@ import account_profile
 import upscale_prompts
 import generation_runtime
 import image_provider
+import outbound_proxy
+from outbound_proxy import OutboundProxyPatch
 import provider_profiles
 import text_provider
 import workspace_shell
@@ -224,6 +226,12 @@ def initialize():
     if not config.exists():
         config.write_text('model = "gpt-6.1-sol"\nmodel_reasoning_effort = "xhigh"\ncli_auth_credentials_store = "file"\n[features]\nimage_generation = true\n', encoding="utf-8")
         os.chmod(config, 0o600)
+    # Sync outbound proxy runtime config from DB (falls back to STUDIO_OUTBOUND_PROXY env).
+    saved_proxy = setting("outbound_proxy", None)
+    try:
+        outbound_proxy.configure(saved_proxy)
+    except ValueError:
+        outbound_proxy.configure(None)
 
 
 def password_hash(password):
@@ -263,7 +271,7 @@ def login_response(request):
 def codex_env():
     env = {k: v for k, v in os.environ.items() if k not in {"OPENAI_API_KEY", "STUDIO_SETUP_TOKEN", "STUDIO_SETUP_TOKEN_FILE", "CODEX_ACCESS_TOKEN"}}
     env.update(CODEX_HOME=str(CODEX_HOME), HOME=str(DATA), NO_COLOR="1", TERM="dumb", STUDIO_STITCH_PYTHON=sys.executable, STUDIO_STITCH_ENGINE=str(ROOT/"stitch_engine.py"), OMP_NUM_THREADS="1", OPENBLAS_NUM_THREADS="1")
-    return env
+    return outbound_proxy.apply_codex_env(env)
 
 
 async def command(*args, timeout=15, max_chars=16000):
@@ -608,12 +616,14 @@ class Settings(BaseModel):
     motion_mode: Literal['system', 'reduce', 'full'] | None = None
     notify: bool | None = None
     quick_settings: list[QuickSetting] | None = Field(default=None,max_length=24)
+    outbound_proxy: OutboundProxyPatch | None = None
 
-    @field_validator('image_backend','defaults','quick','upscale','appearance','upscale_system_prompts',mode='before')
+    @field_validator('image_backend','defaults','quick','upscale','appearance','upscale_system_prompts','outbound_proxy',mode='before')
     @classmethod
     def known_fields(cls, value, info):
         models={'image_backend':generation_runtime.ImageSettings,'defaults':GenerationDefaults,'quick':QuickDefaults,
-                'upscale':UpscaleDefaults,'appearance':Appearance,'upscale_system_prompts':upscale_prompts.PromptPatch}
+                'upscale':UpscaleDefaults,'appearance':Appearance,'upscale_system_prompts':upscale_prompts.PromptPatch,
+                'outbound_proxy':OutboundProxyPatch}
         if isinstance(value,dict) and set(value)-set(models[info.field_name].model_fields):
             raise ValueError('含有未支持的设置')
         return value
@@ -630,7 +640,7 @@ VALIDATION_FIELDS = {'body','query','path','username','password','api_key','toke
                      'width','height','x','y','ratio','size','factor','name','revision','value','key','label','count',
                      'file','id','offset','limit','source_asset_id', *Settings.model_fields,*generation_runtime.ImageSettings.model_fields,
                      *GenerationDefaults.model_fields,*QuickDefaults.model_fields,*UpscaleDefaults.model_fields,*Appearance.model_fields,
-                     *upscale_prompts.PromptPatch.model_fields}
+                     *upscale_prompts.PromptPatch.model_fields,*outbound_proxy.OutboundProxyPatch.model_fields}
 
 
 @app.patch("/api/settings")
@@ -663,13 +673,33 @@ def settings(body: Settings, session=Depends(require_user)):
             if key == 'image_backend' and value.get('source') == 'api' and value.get('profile_id'):
                 if not conn.execute("SELECT 1 FROM provider_profiles WHERE kind='image' AND id=?",(value['profile_id'],)).fetchone():
                     raise HTTPException(409,'选择的图片档位已移除，请重新选择')
+            if key == 'outbound_proxy':
+                try:
+                    resolved_proxy = outbound_proxy.parse_config(value, base=outbound_proxy.current())
+                except ValueError as error:
+                    raise HTTPException(400, str(error)) from None
+                value = resolved_proxy.to_storage()
             conn.execute('INSERT OR REPLACE INTO settings VALUES (?,?)',(key,json.dumps(value)))
         if 'motion_mode' in changes:
             conn.execute("DELETE FROM settings WHERE key='motion'")
+    if 'outbound_proxy' in changes:
+        outbound_proxy.configure(setting('outbound_proxy', None))
     STORAGE.invalidate()
     WAKE.set()
     if CALL_POOL:CALL_POOL.notify()
     return {"ok": True}
+
+
+@app.post("/api/settings/outbound-proxy/test")
+async def test_outbound_proxy(body: outbound_proxy.OutboundProxyPatch | None = None, session=Depends(require_user)):
+    """Test connectivity through either the submitted proxy draft or the saved config."""
+    try:
+        patch_data = body.model_dump(exclude_unset=True) if body is not None else {}
+        # Allow testing a draft URL even before flipping the global enabled switch.
+        candidate = outbound_proxy.parse_config({**patch_data, 'enabled': False}, base=outbound_proxy.current())
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from None
+    return await outbound_proxy.probe_proxy(candidate)
 
 
 PORTABLE_SETTINGS = ('defaults','quick','upscale','appearance','motion_mode','notify','quick_settings','concurrency','max_attempts',
