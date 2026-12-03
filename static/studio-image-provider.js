@@ -505,6 +505,8 @@ const StudioChannels = (() => {
     const sendN = p.send_n ?? def.send_n ?? (protocol === 'images');
     const promptMode = p.prompt_mode || 'raw';
     const promptTemplate = p.prompt_template || '';
+    const proxyMode = p.proxy_mode || 'inherit';
+    const proxyOptions = [['inherit', '跟随全局出站代理'], ['direct', '强制直连（不走代理，适合桥接层）'], ['proxy', '强制走代理']];
     const selectedModels = new Set(p.id ? modelsOf(p) : [model, ...(def.models || [])].filter(Boolean));
     const reusable = allProviders().filter(item => item.id !== p.id && item.auth !== 'none');
 
@@ -545,7 +547,7 @@ const StudioChannels = (() => {
             <div class="channel-selected-models" data-selected-models></div>
             <div class="channel-add-model-row"><input class="input" type="text" data-add-model-input placeholder="输入模型 ID 回车添加（如 gpt-image-2.5-sunburst）" maxlength="128"><button type="button" class="pill-btn" data-add-model-btn>添加</button></div>
             <div class="channel-catalog-picker" data-catalog-picker hidden></div>
-          </div>` : `${field('vision_model', '带图模型 ID（可选）', p.vision_model, 'placeholder="留空则沿用主模型"')}${toggleRow('enabled', '启用为润色与超分验收模型', '开启后替代订阅文本通道执行润色和验收', p.enabled !== false)}`}
+          </div>` : `${field('vision_model', '带图模型 ID（可选）', p.vision_model, 'placeholder="留空则沿用主模型"')}${select('proxy_mode', '代理策略', proxyOptions, proxyMode)}${toggleRow('enabled', '启用为润色与超分验收模型', '开启后替代订阅文本通道执行润色和验收', p.enabled !== false)}`}
         </div>
         ${!text ? `<div class="channel-cap-section">
           ${pillGroup('ratios', '支持画幅', ALL_RATIOS, cap.ratios || ALL_RATIOS, label)}
@@ -588,6 +590,7 @@ const StudioChannels = (() => {
                 ['global', '沿用全局生图模板'],
                 ['custom', '渠道专属模板'],
               ], promptMode)}
+              ${select('proxy_mode', '出站代理策略', proxyOptions, proxyMode)}
             </div>
             <label class="field-label" data-custom-prompt-wrap${promptMode === 'custom' ? '' : ' hidden'}><span>渠道专属模板（需含 {prompt}）</span><textarea class="input mono" name="prompt_template" rows="3" placeholder="{prompt}">${esc(promptTemplate)}</textarea></label>
             ${toggleRow('send_n', '附带 n=1 参数', '部分 OpenAI Images 中转站推荐显式传 n: 1', !!sendN)}
@@ -834,6 +837,7 @@ const StudioChannels = (() => {
         auth: get('auth').value,
         api_key: get('api_key').value.trim(),
         protocol: get('protocol').value,
+        proxy_mode: get('proxy_mode')?.value || 'inherit',
       };
       if (get('inherit_from')?.value) data.inherit_from = get('inherit_from').value;
       if (p.id) Object.assign(data, { id: p.id, revision: p.revision });
@@ -1038,6 +1042,99 @@ const StudioChannels = (() => {
     };
   }
 
+  function proxySummary() {
+    const cfg = S.settings.outboundProxy || {};
+    if (!cfg.enabled || !cfg.url) return '未启用（直连）';
+    const scopes = [cfg.codex_cli && 'CLI', cfg.first_party && '一方', cfg.third_party && '三方'].filter(Boolean);
+    const host = hostOf(cfg.url) || cfg.url;
+    return scopes.length ? `${host} · ${scopes.join(' / ')}` : `${host} · 未勾选范围`;
+  }
+
+  function proxySheet() {
+    const cfg = {
+      enabled: false,
+      url: '',
+      codex_cli: true,
+      first_party: true,
+      third_party: true,
+      bypass: [],
+      ...(S.settings.outboundProxy || {}),
+    };
+    const toggleRow = (key, title, sub, checked) =>
+      `<label class="channel-switch-row"><span class="rl">${title}${sub ? `<small>${sub}</small>` : ''}</span><input type="checkbox" name="${key}" ${checked ? 'checked' : ''}><span class="switch-track" aria-hidden="true"></span></label>`;
+    const layer = openSheet({
+      title: '出站代理',
+      cls: 'provider-sheet',
+      stack: true,
+      html: `<form class="provider-form channel-form" autocomplete="off">
+        <div class="channel-switches">
+          ${toggleRow('enabled', '启用出站代理', '按下方分类和排除规则分流出站请求', !!cfg.enabled)}
+        </div>
+        <div class="provider-fields">
+          <label class="field-label field-full"><span>代理地址（支持 http:// 与 socks5://）</span><input class="input mono" name="url" value="${esc(cfg.url || '')}" placeholder="http://127.0.0.1:7890" maxlength="512"></label>
+        </div>
+        <div class="channel-cap-section">
+          <div class="field-label"><span>代理适用范围（可按需勾选）</span></div>
+          <div class="channel-switches">
+            ${toggleRow('codex_cli', 'Codex CLI 子进程', '注入 HTTP_PROXY / HTTPS_PROXY / ALL_PROXY 与 NO_PROXY', cfg.codex_cli !== false)}
+            ${toggleRow('first_party', '第一方直连请求', 'ChatGPT 订阅的图片与文本直连 API 请求', cfg.first_party !== false)}
+            ${toggleRow('third_party', '第三方渠道请求', '自定义图片与语言模型 API 的探测、生图和图片下载', cfg.third_party !== false)}
+          </div>
+          <label class="field-label"><span>直连排除列表（不走代理，逗号或换行分隔）</span><textarea class="input mono" name="bypass" rows="3" placeholder="例如：agy.example.com&#10;*.internal.local&#10;10.0.0.0/8">${esc((cfg.bypass || []).join('\n'))}</textarea></label>
+          <p class="note">本机回环地址（localhost / 127.0.0.1 / ::1）始终直连。可在此排除 agy 桥接层域名，或在单个渠道的「高级设置」里单独强制直连。</p>
+        </div>
+        <p class="provider-status note" role="status" aria-live="polite"></p>
+        <div class="channel-form-footer">
+          <div class="provider-actions">
+            <button type="button" class="secondary" data-proxy-test>测试代理</button>
+            <button type="submit" class="primary">保存设置</button>
+          </div>
+        </div>
+      </form>`,
+    });
+    const f = layer.querySelector('form'), get = n => f.elements.namedItem(n), status = f.querySelector('[role=status]');
+    const show = (msg, tone = '') => { status.textContent = msg; status.dataset.tone = tone; };
+    show(cfg.from_env ? '当前使用环境变量默认配置；保存后将写入工作台设置。' : '修改后会立即作用于后续请求与新启动的 Codex CLI 进程。');
+    const draft = () => ({
+      enabled: get('enabled').checked,
+      url: get('url').value.trim(),
+      codex_cli: get('codex_cli').checked,
+      first_party: get('first_party').checked,
+      third_party: get('third_party').checked,
+      bypass: get('bypass').value.split(/[\s,;]+/).map(s => s.trim()).filter(Boolean),
+    });
+    layer.querySelector('[data-proxy-test]').onclick = async e => {
+      const btn = e.currentTarget;
+      btn.disabled = true;
+      show('正在经代理测试公网连通性…');
+      try {
+        const res = await StudioService.api('/api/settings/outbound-proxy/test', { method: 'POST', body: draft() });
+        show(res.message || '代理测试完成', res.status === 'ok' ? 'ok' : 'failed');
+      } catch (error) {
+        show(error.message, 'failed');
+      } finally {
+        btn.disabled = false;
+      }
+    };
+    f.onsubmit = async e => {
+      e.preventDefault();
+      const submitBtn = f.querySelector('[type=submit]');
+      submitBtn.disabled = true;
+      show('正在保存…');
+      try {
+        await StudioService.api('/api/settings', { method: 'PATCH', body: { outbound_proxy: draft() } });
+        await StudioService.reloadPreferences();
+        document.querySelectorAll('[data-proxy-summary]').forEach(el => { el.textContent = proxySummary(); });
+        await traverseHistory(() => topSheet() === layer ? 1 : 0);
+        toast('出站代理设置已保存');
+      } catch (error) {
+        show(error.message, 'failed');
+      } finally {
+        submitBtn.disabled = false;
+      }
+    };
+  }
+
   return {
     selected,
     selectedModel,
@@ -1049,6 +1146,8 @@ const StudioChannels = (() => {
     barHTML,
     paramsSectionHTML,
     settingsListHTML,
+    proxySummary,
+    proxySheet,
     choose,
     chooseModel,
     paint,

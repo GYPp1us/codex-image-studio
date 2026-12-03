@@ -16,6 +16,7 @@ from fastapi.responses import JSONResponse
 
 from image_backend import BackendError, PolishResult, _clean_fields, _reference_files
 from image_provider import ImageProvider, NETWORK_ERROR, parse_profile, public_target, read_config
+import outbound_proxy
 
 SETTING = 'text_api'
 PROTOCOLS = {'chat': '/v1', 'responses': '/v1', 'messages': '/v1', 'gemini': '/v1beta'}
@@ -43,6 +44,7 @@ class TextProvider(ImageProvider):
     auth: str = 'bearer'
     vision_model: str = ''
     enabled: bool = True
+    proxy_mode: str = 'inherit'
     profile_id: str = ''
     name: str = ''
 
@@ -67,7 +69,7 @@ def configured(studio, ident=None, *, destination=None):
 def public_settings(provider):
     if not provider:
         return {'configured': False, 'enabled': False}
-    return {key: getattr(provider, key) for key in ('base_url', 'model', 'protocol', 'auth', 'vision_model', 'enabled')} | {'configured': True}
+    return {key: getattr(provider, key) for key in ('base_url', 'model', 'protocol', 'auth', 'vision_model', 'enabled', 'proxy_mode')} | {'configured': True}
 
 
 def parse(body, current=None, *, inherited_key=None):
@@ -89,7 +91,10 @@ def parse(body, current=None, *, inherited_key=None):
     vision = vision.strip()
     if vision and not re.fullmatch(MODEL_PATTERN, vision):
         raise ValueError('请输入有效的视觉模型 ID')
-    return TextProvider(base.base_url, base.model, base.api_key, protocol, auth, vision, enabled)
+    proxy_mode = body.get('proxy_mode', 'inherit')
+    if not isinstance(proxy_mode, str) or proxy_mode not in outbound_proxy.PROXY_MODES:
+        raise ValueError('代理策略必须是 inherit、direct 或 proxy')
+    return TextProvider(base.base_url, base.model, base.api_key, protocol, auth, vision, enabled, proxy_mode)
 
 
 def for_job(studio, frozen):
@@ -178,13 +183,26 @@ async def complete(provider, instructions, prompt, references=(), *, test=False)
     path, payload = request_payload(provider.protocol, model, instructions, prompt, images, test)
     try:
         async with asyncio.timeout(18 if test else 180):
-            url, headers, extensions = await public_target(provider.base_url + '/' + path)
+            target_url = provider.base_url + '/' + path
+            proxy_url = outbound_proxy.proxy_for(
+                'third_party',
+                target_url,
+                override=getattr(provider, 'proxy_mode', 'inherit'),
+            )
+            url, headers, extensions = await (
+                public_target(target_url, via_proxy=True) if proxy_url else public_target(target_url)
+            )
             if header := AUTH_HEADERS[provider.auth]:
                 headers[header] = 'Bearer ' + provider.api_key if provider.auth == 'bearer' else provider.api_key
             if provider.protocol == 'messages':
                 headers['anthropic-version'] = '2023-06-01'
             timeout = httpx.Timeout(180, connect=10, write=30)
-            async with httpx.AsyncClient(timeout=timeout, follow_redirects=False, trust_env=False) as client:
+            async with httpx.AsyncClient(
+                timeout=timeout,
+                follow_redirects=False,
+                trust_env=False,
+                **outbound_proxy.httpx_client_kwargs(proxy_url),
+            ) as client:
                 async with client.stream('POST', url, headers=headers, extensions=extensions, json=payload) as response:
                     if not response.is_success:
                         raise BackendError(rejected(response.status_code))
