@@ -48,16 +48,16 @@ const StudioGeneration=(()=>{
     if(r.response_model||p.response_model)rows.push([call.kind==='polish'?'润色文本模型':'派发 / 验收文本模型',r.response_model,p.response_model]);
     return `<div class="generation-compare"><table><caption>本次请求与服务端回显</caption><thead><tr><th>参数</th><th>请求值</th><th>服务端回显</th></tr></thead><tbody>${rows.map(([k,a,b])=>`<tr><th>${k}</th><td>${esc(wanted(a))}</td><td${b!==undefined&&b!==null&&a!==undefined&&String(a)!==String(b)&&a!=='auto'?' class="generation-different"':''}>${esc(val(b))}</td></tr>`).join('')}</tbody></table></div>
       ${image.width?`<p class="generation-native">实际图片 <b>${image.width} × ${image.height}</b>${image.format?' · '+esc(image.format.toUpperCase()):''}${image.bytes?' · '+fmtBytes(image.bytes):''}</p>`:''}
-      <p class="note generation-source">回显是服务端声明，不能证明底层模型身份；缺失字段保留为“未回显”。实际尺寸来自图片本身。</p>
+      <p class="note generation-source">服务端回显仅作参考，未返回字段保留为“未回显”；实际尺寸读取自图片文件。</p>
       ${call.error_detail||call.http_status||call.request_id?`<div class="generation-error-box"><b>上游返回诊断</b>${call.http_status?`<span class="err-code">HTTP ${esc(call.http_status)}</span>`:''}${call.error_detail?`<p>${esc(call.error_detail)}</p>`:''}${call.request_id?`<small>Request ID: ${esc(call.request_id)}</small>`:''}</div>`:''}
       ${call.fallback?`<p class="generation-warning">已从 ${esc(names[call.fallback.from]||call.fallback.from)} 降级为 ${esc(names[call.fallback.to]||call.fallback.to)} · ${esc(call.fallback.reason)}。原请求值保留，兼容通道不保证支持同一模型或质量。</p>`:''}
       ${call.ambiguous?'<p class="generation-warning">未能确认服务端是否已生成。系统没有自动重发，请核对后决定是否重试。</p>':''}
       ${call.revised_prompt?`<details class="task-disclosure"><summary>服务端生图提示词</summary><div class="prompt-box">${esc(call.revised_prompt)}</div></details>`:''}`;
   }
   function fmtBytes(n){return n>=1048576?(n/1048576).toFixed(1)+' MB':Math.round(n/1024)+' KB';}
-  function create(root,job,adapter){
-    const c={root,job,adapter,calls:new Map(),selected:null,source:null,closed:false,revision:0,imageToken:0,offset:0,total:0};
-    root.innerHTML=`<h2>图像调用</h2><div class="generation-live"><div class="generation-live-head"><span data-generation-label>等待显影帧</span><span data-generation-state></span></div><div class="generation-frame" hidden><img class="generation-image" alt="当前调用的真实显影帧"><span class="generation-frame-badge">显影中 · 非最终作品</span></div><p class="note" data-generation-empty>服务端提供渐进帧时会在这里实时显示；未提供时等待最终图片。</p></div><div class="generation-select" hidden><span>调用记录</span><button type="button" class="generation-trigger" aria-haspopup="dialog" aria-expanded="false"><span class="generation-choice-text"><b data-call-title></b><small data-call-meta></small></span>${icon('chevd',16)}</button></div><div data-generation-observation></div><button class="secondary generation-more" hidden>更早的调用</button>`;
+  function create(root,job,adapter,opts={}){
+    const c={root,job,adapter,opts:opts||{},calls:new Map(),selected:null,source:null,closed:false,revision:0,imageToken:0,offset:0,total:0};
+    root.innerHTML=`<h2>调用与审计回显</h2><div class="generation-live"><div class="generation-live-head"><span data-generation-label>等待显影帧</span><span data-generation-state></span></div><div class="generation-frame" hidden><img class="generation-image" alt="当前调用的真实显影帧"><span class="generation-frame-badge">显影中 · 非最终作品</span></div><p class="note" data-generation-empty>服务端提供渐进帧时会在这里实时显示；未提供时等待最终图片。</p></div><div class="generation-select" hidden><span>调用记录</span><button type="button" class="generation-trigger" aria-haspopup="dialog" aria-expanded="false"><span class="generation-choice-text"><b data-call-title></b><small data-call-meta></small></span>${icon('chevd',16)}</button></div><div data-generation-observation></div><button class="secondary generation-more" hidden>更早的调用</button>`;
     c.trigger=root.querySelector('.generation-trigger');c.observation=root.querySelector('[data-generation-observation]');c.frame=root.querySelector('.generation-frame');c.image=root.querySelector('img');c.empty=root.querySelector('[data-generation-empty]');c.label=root.querySelector('[data-generation-label]');c.state=root.querySelector('[data-generation-state]');c.more=root.querySelector('.generation-more');
     c.retry=document.createElement('button');c.retry.className='link-btn generation-preview-retry';c.retry.textContent='重试加载显影帧';c.retry.hidden=true;c.root.querySelector('.generation-live').append(c.retry);c.retry.onclick=()=>feedback('generation-preview:'+c.job.id,c.retry,()=>{c.imageURL=null;paint(c);return c.previewLoad?.promise;});
     c.trigger.onclick=()=>openCallPicker(c);
@@ -78,17 +78,18 @@ const StudioGeneration=(()=>{
     const list=callList(c);
     if(c.selected&&!c.calls.has(c.selected))c.selected=null;
     const call=c.calls.get(c.selected)||list[0];
-    c.root.querySelector('.generation-select').hidden=!call;c.more.hidden=c.offset>=c.total;c.more.disabled=!!c.loading;
-    if(!call){const modern=!!c.job.options?.generation;c.root.querySelector('.generation-live').hidden=!modern;c.observation.innerHTML=modern?'<p class="note">尚未发出调用。开始执行后会保留真实请求和服务端回显。</p>':'<p class="note">旧任务没有结构化请求记录。可查看原始调用日志；系统不会补造模型或质量回显。</p>';c.state.textContent='暂无记录';return;}
+    c.root.querySelector('.generation-select').hidden=!call||(list.length<=1&&c.total<=1);c.more.hidden=c.offset>=c.total;c.more.disabled=!!c.loading;
+    if(!call){const modern=!!c.job.options?.generation;const active=['queued','running','retrying'].includes(c.job.status);c.root.querySelector('.generation-live').hidden=!modern||!active;c.observation.innerHTML=modern?'<p class="note">尚未发出调用。开始执行后会保留真实请求和服务端回显。</p>':'<p class="note">旧任务没有结构化请求记录。可查看原始调用日志；系统不会补造模型或质量回显。</p>';c.state.textContent='暂无记录';return;}
     c.trigger.querySelector('[data-call-title]').textContent=callTitle(call);
     c.trigger.querySelector('[data-call-meta]').textContent=callMeta(call);
-    c.root.querySelector('.generation-live').hidden=call.kind!=='image';
+    const final=c.job.status==='succeeded'&&call.status==='succeeded'&&call.id===c.job.generation?.id&&!c.job.options?.stitch&&!c.job.options?.regions&&!c.job.options?.region&&call.kind==='image'&&/^image-/.test(call.scope||'')?c.job.outputs?.[0]:null;
+    const hideLive=call.kind!=='image'||((['failed','cancelled'].includes(call.status))&&!call.preview?.url)||(!!c.opts.hideFinalPreview&&!!final&&!call.preview?.url);
+    c.root.querySelector('.generation-live').hidden=hideLive;
     if(c.displayCall!==call.id){stopPreview(c);c.displayCall=call.id;c.image.removeAttribute('src');c.frame.hidden=true;c.imageURL=null;++c.imageToken;c.retry.hidden=true;c.empty.textContent='服务端提供渐进帧时会在这里实时显示；未提供时等待最终图片。';}
     const detail=comparison(call);if(c.detailSignature!==detail){c.detailSignature=detail;c.observation.innerHTML=detail;}
     c.label.textContent=(call.kind==='image'?'真实显影 · ':call.kind==='polish'?'独立润色 · ':'视觉验收 · ')+(call.scope||'');
     c.state.textContent=states[call.status]||call.status||'';
-    const final=c.job.status==='succeeded'&&call.status==='succeeded'&&call.id===c.job.generation?.id&&!c.job.options?.stitch&&!c.job.options?.regions&&!c.job.options?.region&&call.kind==='image'&&/^image-/.test(call.scope||'')?c.job.outputs?.[0]:null;
-    const url=final?(final.preview||final.thumbnail||final.url):call.preview?.url;
+    const url=hideLive?null:(final?(final.preview||final.thumbnail||final.url):call.preview?.url);
     const badge=c.root.querySelector('.generation-frame-badge');badge.textContent=final?'最终作品':call.status==='failed'?'未完成显影 · 非最终作品':call.status==='cancelled'?'已取消 · 非最终作品':'显影帧 · 非最终作品';
     c.empty.hidden=!!url;
     if(!url){stopPreview(c);c.frame.hidden=true;c.retry.hidden=true;c.image.removeAttribute('src');c.imageURL=null;++c.imageToken;return;}
@@ -117,7 +118,7 @@ const StudioGeneration=(()=>{
     source.onerror=()=>{if(c.closed||c.source!==source)return;c.state.textContent='连接恢复中';};
   }
   function close(c){if(!c||c.closed)return;c.closed=true;if(c.picker)dismissCallPicker(c.picker);cancelRead(c);stopPreview(c);++c.imageToken;disconnect(c);document.removeEventListener('visibilitychange',c.visibility);sessions.delete(c);c.image.removeAttribute('src');}
-  function mount(root,job,adapter){if(!root)return;for(const c of sessions)if(c.root===root)close(c);return create(root,job,adapter);}
+  function mount(root,job,adapter,opts={}){if(!root)return;for(const c of sessions)if(c.root===root)close(c);return create(root,job,adapter,opts);}
   function update(root,job){for(const c of sessions)if(c.root===root&&!c.closed){c.job={...c.job,...job};if(job.generation?.id)accept(c,[job.generation]);paint(c);if(!['running','queued','retrying'].includes(job.status))disconnect(c);else connect(c);}}
   new MutationObserver(()=>{for(const c of sessions)if(!c.root.isConnected)close(c);}).observe(document.documentElement,{childList:true,subtree:true});
   return {mount,update,close,comparison,logSummary};

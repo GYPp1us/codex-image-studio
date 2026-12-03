@@ -12,24 +12,63 @@ const StudioTasks=(()=>{
   }
   function errorHTML(message){
     if(!message)return '';
-    return message.length>100?`<div class="task-error"><p class="task-error-summary">${esc(message)}</p><details><summary>查看完整错误</summary><pre>${esc(message)}</pre></details></div>`:`<p class="task-error">${esc(message)}</p>`;
+    return message.length>140?`<div class="task-error"><p class="task-error-summary">${esc(message)}</p><details><summary>查看完整错误</summary><pre>${esc(message)}</pre></details></div>`:`<p class="task-error">${esc(message)}</p>`;
+  }
+  function primaryImageCall(j){
+    if(j?.generation?.kind==='image')return j.generation;
+    return j?.generation_calls?.items?.find(call=>call.kind==='image')||null;
+  }
+  function quickAuditBadges(j,a){
+    const call=primaryImageCall(j);
+    const channel=a.imageChannelSummary?.(j.options)||j.options?.generation?.api?.name||(j.options?.generation?.image_backend?.source==='api'?'第三方 API':j.options?.generation?'ChatGPT 订阅':'');
+    const pills=[];
+    if(channel)pills.push(`<span class="task-badge">${esc(channel)}</span>`);
+    if(call){
+      const rq=call.requested?.quality,pq=call.provider_reported?.quality;
+      if(rq||pq){
+        const mismatch=pq!==undefined&&pq!==null&&rq!==undefined&&rq!=='auto'&&String(rq)!==String(pq);
+        const cls=mismatch?' warn':(pq?' ok':'');
+        pills.push(`<span class="task-badge${cls}">质量 ${esc(rq||'自动')} → ${esc(pq||'未回显')}</span>`);
+      }
+    }
+    return pills.join('');
   }
   function detailsHTML(j,a){
     const stopped=['failed','cancelled'].includes(j.status),upscale=!!j.options.stitch;
     const source=j.source_image||a.asset(j.options.source_asset_id),plan=j.upscale_plan;
     const stage=plan?.stages?.find(s=>s.status==='running'||s.status==='failed')||plan?.stages?.at(-1);
     const preview=stage?.layout_url||stage?.preview_url||source?.preview||source?.thumbnail||source?.url;
-    return `${header(fmtTime(j.created*1000))}<nav class="task-jumpbar" aria-label="任务详情分区"><button data-task-jump="task-overview">概览</button><button data-task-jump="task-calls">图像调用</button><button data-task-jump="task-logs">日志</button></nav>
+    const imageCall=primaryImageCall(j);
+    const promptText=upscale?(j.options.upscale_requirements||j.options.upscale_injection||'按原图保真增强'):(j.prompt||'');
+    const refIds=Array.isArray(j.refs)?j.refs:[];
+    const refItems=(j.references?.length?j.references:refIds.map(rid=>a.asset(rid)).filter(Boolean));
+    const channelText=a.imageChannelSummary?.(j.options)||(j.options.generation?.api?.name||(j.options.generation?.image_backend?.source==='api'?'第三方 API':'ChatGPT 订阅'));
+    const ratioText=a.labelRatio?a.labelRatio(j.options.ratio):j.options.ratio;
+    const sizeText=a.labelSize?a.labelSize(j.options.size):j.options.size;
+    const specText=[ratioText,sizeText?sizeText+'尺寸':'',j.options.transparent&&'透明背景'].filter(Boolean).join(' · ');
+    const showTextModel=a.textModelUsed?a.textModelUsed(j,imageCall):true;
+    const textModelText=a.textModelSummary?a.textModelSummary(j):`${a.modelName(j.model)} · ${j.effort}`;
+    const folderText=j.folder_name||(a.folderName?a.folderName(j.options?.folder_id||j.collection_id):'');
+    return `${header(fmtTime(j.created*1000))}<nav class="task-jumpbar" aria-label="任务详情分区"><div class="task-jumpbar-inner"><button type="button" data-task-jump="task-overview">概览</button><button type="button" data-task-jump="task-calls">参数回显</button><button type="button" data-task-jump="task-prompt">提示词</button><button type="button" data-task-jump="task-logs">日志</button></div></nav>
       <div class="scroll task-work-scroll"><main class="task-detail-main">
-      <section class="task-section task-overview" id="task-overview"><div data-task-status>${status(j)}</div><div data-task-board>${progressHTML(j,a)}</div>${errorHTML(j.error)}
-      ${stopped?`<button class="secondary task-recovery-entry" data-act="${upscale?'failure-job':'retry-job'}" data-id="${j.id}">${icon(upscale?'grid':'refresh',16)}${upscale?'处理失败与检查点':'重新执行任务'}</button>`:''}</section>
-      ${upscale&&j.status==='succeeded'&&plan?.stages?.some(s=>s.diagnostic_available)?`<section class="task-section"><h2>局部修复</h2>${StudioTilePlans.repairEntries(j.id,plan.stages)}</section>`:''}
-      ${j.outputs?.length?`<section class="task-section"><h2>结果</h2><div class="task-outputs">${j.outputs.map(im=>`<button data-act="img" data-id="${im.id}" data-list="batch:${j.batch_id}" aria-label="查看结果"><img src="${esc(im.thumbnail||im.url)}" alt=""><span>${im.width} × ${im.height}</span></button>`).join('')}</div></section>`:''}
-      <section class="task-section"><h2>${upscale?'任务统一要求':'提示词'}</h2><div class="prompt-box">${esc(upscale?(j.options.upscale_requirements||j.options.upscale_injection||'按原图保真增强'):j.prompt)}</div>${j.polished_prompt?`<details class="task-disclosure"><summary>润色后的提示词</summary><div class="prompt-box">${esc(j.polished_prompt)}</div></details>`:''}</section>
-      ${upscale&&!stopped?`<details class="task-section task-plan" id="task-plan"><summary>尺寸、切法与预算</summary>${preview?`<img class="up-check-image" src="${esc(preview)}" alt="本级输入与切图方案">`:''}${a.planHTML(source,j.options.stitch+'×',plan)}<p class="note">已调用 ${a.budget(plan?.calls)} · 缓存 ${a.bytes(j.cache_bytes||0)}</p></details>`:''}
+      <section class="task-section task-overview" id="task-overview">
+        <div class="task-overview-head"><div data-task-status>${status(j)}</div><div class="task-overview-badges">${quickAuditBadges(j,a)}</div></div>
+        <div data-task-board>${progressHTML(j,a)}</div>
+        ${j.outputs?.length?`<div class="task-outputs task-overview-outputs">${j.outputs.map(im=>`<button type="button" data-act="img" data-id="${im.id}" data-list="batch:${j.batch_id}" aria-label="查看结果"><img src="${esc(im.thumbnail||im.url)}" alt=""><span>${im.width} × ${im.height}</span></button>`).join('')}</div>`:''}
+        ${errorHTML(j.error)}
+        ${stopped?`<button type="button" class="secondary task-recovery-entry" data-act="${upscale?'failure-job':'retry-job'}" data-id="${j.id}">${icon(upscale?'grid':'refresh',16)}${upscale?'处理失败与检查点':'重新执行任务'}</button>`:''}
+      </section>
       <section class="task-section generation-workspace" id="task-calls" data-generation-workspace></section>
-      <section class="task-section" id="task-logs"><h2>执行日志</h2><div class="task-log-panel" data-task-log><pre class="prompt-box task-log" data-log-content tabindex="0">正在读取日志…</pre><button class="secondary" data-log-refresh>${icon('refresh',15)}刷新日志</button><details class="task-disclosure"><summary>原始 JSONL</summary><pre class="prompt-box task-log" data-log-raw tabindex="0"></pre></details></div></section></main>
-      <aside class="task-detail-side"><section class="task-section"><h2>任务参数</h2><dl class="kv"><dt>图片渠道</dt><dd>${esc(j.options.generation?.api?.name || (j.options.generation?.image_backend?.source==='api'?'第三方 API':'ChatGPT 订阅'))}${j.options.generation?.api?.model?' · '+esc(j.options.generation.api.model):''}</dd><dt>文本模型</dt><dd>${esc(a.modelName(j.model))} · ${esc(j.effort)}</dd><dt>尝试</dt><dd>${j.attempt} / ${j.max_attempts}</dd><dt>创建</dt><dd>${fmtTime(j.created*1000)}</dd><dt>任务 ID</dt><dd class="task-id">${esc(j.id)}</dd></dl></section><section class="task-section" data-task-prompts></section></aside></div>`;
+      <section class="task-section" id="task-prompt">
+        <div class="task-sec-head"><h2>${upscale?'任务统一要求':'提示词'}</h2><button type="button" class="ghost-btn task-copy-btn" data-task-copy="raw">${icon('copy',14)}复制</button></div>
+        <div class="prompt-box">${esc(promptText)}</div>
+        ${j.polished_prompt?`<details class="task-disclosure"><summary class="task-polish-summary"><span>润色后的提示词</span><button type="button" class="link-btn" data-task-copy="polished">复制</button></summary><div class="prompt-box">${esc(j.polished_prompt)}</div></details>`:''}
+        ${refItems.length?`<div class="task-refs-block"><span class="muted small">参考图（${refItems.length} 张）</span><div class="info-refs">${refItems.map(r=>`<button type="button" class="info-ref-thumb" data-task-ref="${esc(r.id)}" aria-label="预览参考图 ${esc(r.name||'参考图')}"><img src="${esc(r.thumbnail||r.thumb||r.url)}" alt=""></button>`).join('')}</div></div>`:''}
+      </section>
+      ${upscale&&j.status==='succeeded'&&plan?.stages?.some(s=>s.diagnostic_available)?`<section class="task-section"><h2>局部修复</h2>${StudioTilePlans.repairEntries(j.id,plan.stages)}</section>`:''}
+      ${upscale&&!stopped?`<details class="task-section task-plan" id="task-plan"><summary>尺寸、切法与预算</summary>${preview?`<img class="up-check-image" src="${esc(preview)}" alt="本级输入与切图方案">`:''}${a.planHTML(source,j.options.stitch+'×',plan)}<p class="note">已调用 ${a.budget(plan?.calls)} · 缓存 ${a.bytes(j.cache_bytes||0)}</p></details>`:''}
+      <section class="task-section" id="task-logs"><div class="task-sec-head"><h2>执行日志</h2><button type="button" class="ghost-btn task-copy-btn" data-log-refresh>${icon('refresh',14)}刷新</button></div><div class="task-log-panel" data-task-log><pre class="prompt-box task-log" data-log-content tabindex="0">正在读取日志…</pre><details class="task-disclosure"><summary>原始 JSONL</summary><pre class="prompt-box task-log" data-log-raw tabindex="0"></pre></details></div></section></main>
+      <aside class="task-detail-side"><section class="task-section"><h2>任务参数</h2><dl class="kv"><dt>图片渠道</dt><dd>${esc(channelText)}</dd>${specText&&!upscale?`<dt>生图规格</dt><dd>${esc(specText)}</dd>`:''}${upscale?`<dt>超分倍率</dt><dd>${esc(j.options.stitch)}× 超分</dd>`:''}${showTextModel?`<dt>文本模型</dt><dd>${esc(textModelText)}</dd>`:''}${folderText?`<dt>归入</dt><dd>${esc(folderText)}</dd>`:''}<dt>尝试</dt><dd>${j.attempt} / ${j.max_attempts}</dd><dt>创建</dt><dd>${fmtTime(j.created*1000)}</dd><dt>任务 ID</dt><dd><span class="task-id-row"><code class="task-id">${esc(j.id)}</code><button type="button" class="link-btn task-id-copy" data-task-copy="id">复制</button></span></dd></dl></section><section class="task-section" data-task-prompts></section></aside></div>`;
   }
   function formatLogLine(line){
     let event;
@@ -53,15 +92,32 @@ const StudioTasks=(()=>{
       const log=await c.adapter.api(`/api/jobs/${c.id}/log`);if(!alive(c))return;
       const raw=String(log.text||'');c.el.querySelector('[data-log-raw]').textContent=raw;
       c.el.querySelector('[data-log-content]').textContent=raw.trim()?raw.split('\n').map(formatLogLine).join('\n'):'暂无日志';
-    });}catch(error){if(alive(c))c.el.querySelector('[data-log-content]').textContent=error.message;}finally{c.logPending=false;}
+    });}catch(error){
+      if(!alive(c))return;
+      const missing=error?.status===404||/not found|不存在/i.test(String(error?.message||''));
+      c.el.querySelector('[data-log-content]').textContent=missing?'本次任务未产生独立 CLI 文本日志（请求参数与回显请查看上方审计表格）。':error.message;
+    }finally{c.logPending=false;}
   }
   function jump(c,target){const section=c.el.querySelector('#'+target);if(section)section.scrollIntoView({block:'start',behavior:RM?'auto':'smooth'});}
+  async function copyField(c,kind){
+    const j=c.job;if(!j)return;
+    const upscale=!!j.options?.stitch;
+    const text=kind==='id'?j.id:kind==='polished'?(j.polished_prompt||''):(upscale?(j.options.upscale_requirements||j.options.upscale_injection||''):(j.prompt||''));
+    if(!text)return;
+    try{await navigator.clipboard.writeText(text);toast(kind==='id'?'任务 ID 已复制':kind==='polished'?'润色后的提示词已复制':'提示词已复制');}
+    catch(error){c.adapter.report(error);}
+  }
   function mount(c,showLog){
     const a=c.adapter;if(c.generation&&typeof StudioGeneration!=='undefined')StudioGeneration.close(c.generation);
     c.el.innerHTML=detailsHTML(c.job,a);hydrateIcons(c.el);StudioProgress.hydrate(c.el);
     c.el.querySelector('[data-task-refresh]').onclick=e=>reload(c,e.currentTarget).catch(a.report);
     c.el.querySelectorAll('[data-task-jump]').forEach(b=>b.onclick=()=>jump(c,b.dataset.taskJump));
-    if(typeof StudioGeneration!=='undefined')c.generation=StudioGeneration.mount(c.el.querySelector('[data-generation-workspace]'),c.job,a);
+    c.el.querySelectorAll('[data-task-copy]').forEach(b=>b.onclick=e=>{e.preventDefault();e.stopPropagation();copyField(c,b.dataset.taskCopy);});
+    c.el.querySelectorAll('[data-task-ref]').forEach(b=>b.onclick=()=>{
+      const ids=(c.job.references?.length?c.job.references.map(r=>r.id):c.job.refs)||[b.dataset.taskRef];
+      if(typeof openViewer==='function')openViewer(b.dataset.taskRef,null,{reference:true,ids});
+    });
+    if(typeof StudioGeneration!=='undefined')c.generation=StudioGeneration.mount(c.el.querySelector('[data-generation-workspace]'),c.job,a,{hideFinalPreview:!!(c.job.outputs?.length)});
     readLog(c);c.el.querySelector('[data-log-refresh]').onclick=e=>readLog(c,e.currentTarget);
     if(showLog)requestAnimationFrame(()=>jump(c,'task-logs'));
     if(typeof StudioUpscalePrompts!=='undefined'&&c.job.options.stitch)StudioUpscalePrompts.mountTask(c.el.querySelector('[data-task-prompts]'),c.job,a.api);
