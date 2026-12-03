@@ -433,11 +433,150 @@ const StudioService=(()=>{
     return openSheet({title:t.name,html});
   }
 
+  function imageChannelSummary(o){
+    const gen=o?.generation;
+    if(!gen)return '';
+    const apiCfg=gen.api,ib=gen.image_backend||{};
+    if(ib.source==='api'){
+      const name=apiCfg?.name||'第三方 API';
+      const mod=apiCfg?.model||ib.api_model||'';
+      return mod?`${name} · ${mod}`:name;
+    }
+    const subName=gen.subscription?.name||'ChatGPT 订阅';
+    const mod=ib.image_model||'';
+    return mod?`${subName} · ${mod}`:subName;
+  }
+  function textModelUsed(j,imageCall){
+    const o=j?.options||{};
+    if(!j)return false;
+    if(o.polish||o.stitch)return true;
+    if(!o.generation)return true;
+    if(o.generation.text_api)return true;
+    const transport=imageCall?.transport||o.generation.image_backend?.transport;
+    return transport==='cli'||transport==='responses';
+  }
+  function textModelSummary(j){
+    const textApi=j?.options?.generation?.text_api;
+    if(textApi?.name||textApi?.model)return [textApi.name,textApi.model].filter(Boolean).join(' · ');
+    return `${modelName(j.model)} · ${j.effort}`;
+  }
+  function qualityEchoHTML(call){
+    if(!call)return '';
+    const req=call.requested||{},rep=call.provider_reported||{};
+    const rq=req.quality,pq=rep.quality;
+    const mismatch=pq!==undefined&&pq!==null&&rq!==undefined&&rq!=='auto'&&String(rq)!==String(pq);
+    const modelText=rep.image_model||req.image_model||'';
+    const qText=rq||pq?`质量：请求 ${rq||'未设置'} → 回显 ${pq||'未回显'}`:'质量：未回显';
+    const cls=mismatch?' warn':(pq?' ok':'');
+    return `<div class="info-audit-card"><div class="info-audit-badges">${modelText?`<span class="info-pill">${esc(modelText)}</span>`:''}<span class="info-pill${cls}">${esc(qText)}</span></div>${typeof StudioGeneration!=='undefined'?`<details class="info-audit-details"><summary>完整请求与服务端回显</summary>${StudioGeneration.comparison(call)}</details>`:''}</div>`;
+  }
+  function folderLabelFor(asset,folder){
+    if(folder?.path?.length)return folder.path.join(' / ');
+    if(folder?.name)return folder.name;
+    const fid=asset?.folder_id||asset?.coll||'';
+    if(fid&&fid!=='untemplated'){
+      const node=globalThis.StudioFolders?.node(fid);
+      if(node?.name)return node.name;
+      const c=coll(fid);
+      if(c?.name)return c.name;
+    }
+    return asset?.kind==='reference'&&!asset?.job_id?'参考图库':'待整理';
+  }
   async function infoSheet(id){const im=assets.get(id);if(!im)return;const L=openSheet({title:'图片信息',html:'<p class="note">正在读取图片信息…</p>'});
-    const revision=L.dataset.revision,data=await api('/api/assets/'+id+'/info');if(!L.isConnected||L.style.pointerEvents==='none'||revision!==L.dataset.revision)return;const j=data.job,c=coll(im.coll),o=j?.options||{};if(j)rememberJob(j);const imageCall=j?.generation?.kind==='image'?j.generation:j?.generation_calls?.items?.find(call=>call.kind==='image');
-    swapSheet(L,'图片信息',`<div class="prompt-box">${esc(j?.prompt||im.prompt||'上传图片')}</div><div class="btn-row"><button class="secondary" data-act="copy-prompt" data-id="${id}">${icon('copy',16)}复制</button><button class="secondary" data-act="use-prompt" data-id="${id}">${icon('sparkle',16)}用此提示词创作</button></div>${j?.polished_prompt?`<div class="field-label">润色后的提示词</div><div class="prompt-box">${esc(j.polished_prompt)}</div>`:''}${imageCall?.id&&typeof StudioGeneration!=="undefined"?`<div class="field-label">最近图片调用 · ${esc(imageCall.scope||"")}</div>${StudioGeneration.comparison(imageCall)}`:""}<dl class="kv"><dt>尺寸</dt><dd>${im.w} × ${im.h} · ${bytes(im.bytes)}</dd>${j?`<dt>文本模型参数</dt><dd>${esc(labelRatio(o.ratio))} · ${labelSize(o.size)}尺寸 · ${esc(modelName(j.model))} / ${esc(j.effort)}</dd>`:''}<dt>归入</dt><dd>${esc(c?.name||'参考图库')}</dd>${im.src?`<dt>来源</dt><dd>${esc(assets.get(im.src)?.name||im.src)}</dd>`:''}<dt>生成于</dt><dd>${fmtTime(im.created)}</dd>${j?`<dt>任务</dt><dd><button class="link-btn" data-act="task-info" data-id="${j.id}">查看任务记录 ›</button></dd>`:''}</dl><div class="field-label">名称</div><input class="input" data-edit="name" data-id="${id}" value="${esc(im.name)}" maxlength="200"><div class="field-label">标签</div><input class="input" data-edit="tags" data-id="${id}" value="${esc(im.tags)}" maxlength="200" placeholder="例如：产品，材质，构图"><p class="note">修改后自动保存。</p>`);}
+    const revision=L.dataset.revision,data=await api('/api/assets/'+id+'/info');if(!L.isConnected||L.style.pointerEvents==='none'||revision!==L.dataset.revision)return;
+    const j=data.job,o=j?.options||{},folder=data.folder||null,refAssets=(data.ref_assets||[]).map(a=>rememberAsset(a));
+    if(j)rememberJob(j);
+    if(data.asset)rememberAsset(data.asset,j);
+    const current=assets.get(id)||im;
+    current._infoFolder=folder;
+    current._infoRefs=refAssets.length?refAssets.map(a=>a.id):(j?.refs||[]);
+    const isUpscale=!!(j&&o.stitch);
+    const isUploaded=!j&&(current.kind==='reference'||!current.job_id);
+    const imageCall=!isUpscale?(j?.generation?.kind==='image'?j.generation:j?.generation_calls?.items?.find(call=>call.kind==='image')):null;
+    const folderText=folderLabelFor(current,folder);
+    const refsHTML=refAssets.length?`<div class="field-label">使用的参考图（${refAssets.length} 张）</div><div class="info-refs">${refAssets.map(r=>`<button type="button" class="info-ref-thumb" data-act="info-preview-ref" data-id="${esc(r.id)}" data-owner="${esc(id)}" aria-label="预览参考图 ${esc(r.name)}"><img src="${src(r)}" alt=""></button>`).join('')}</div>`:'';
+    let topSection='',kvRows='';
+    if(isUploaded){
+      const usedCount=Number(data.usage_count||0);
+      kvRows=`<dt>尺寸</dt><dd>${current.w} × ${current.h} · ${bytes(current.bytes)}</dd>
+        <dt>归入</dt><dd>${esc(folderText)}</dd>
+        <dt>引用次数</dt><dd>${usedCount?`已作为参考图使用 ${usedCount} 次`:'暂未被任务引用'}</dd>
+        <dt>上传于</dt><dd>${fmtTime(current.created)}</dd>`;
+    }else if(isUpscale){
+      const reqText=o.upscale_requirements||o.upscale_injection||'按原图保真增强';
+      const srcId=j.source_image?.id||o.source_asset_id||current.src||'';
+      if(j.source_image?.id)rememberAsset(j.source_image);
+      const srcAsset=srcId?assets.get(srcId):null;
+      topSection=`<div class="field-label">超分统一要求</div><div class="prompt-box">${esc(reqText)}</div>
+        <div class="btn-row"><button type="button" class="secondary" data-act="copy-upscale-req" data-id="${id}">${icon('copy',16)}复制要求</button>${srcAsset?`<button type="button" class="secondary" data-act="img" data-id="${esc(srcId)}" data-list="recent">${icon('layers',16)}查看原图</button>`:''}<button type="button" class="secondary" data-act="clone-upscale" data-id="${esc(j.id)}">${icon('sparkle',16)}复用此超分</button></div>`;
+      const channelText=imageChannelSummary(o);
+      kvRows=`<dt>最终尺寸</dt><dd>${current.w} × ${current.h} · ${bytes(current.bytes)}</dd>
+        <dt>超分倍率</dt><dd>${esc(o.stitch)}× 超分</dd>
+        ${channelText?`<dt>图片渠道</dt><dd>${esc(channelText)}</dd>`:''}
+        <dt>验收模型</dt><dd>${esc(textModelSummary(j))}</dd>
+        <dt>归入</dt><dd>${esc(folderText)}</dd>
+        ${srcAsset?`<dt>原图</dt><dd>${esc(srcAsset.name)}（${srcAsset.w} × ${srcAsset.h}）</dd>`:''}
+        <dt>生成于</dt><dd>${fmtTime(current.created)}</dd>
+        <dt>任务</dt><dd><button type="button" class="link-btn" data-act="task-info" data-id="${j.id}">查看任务记录 ›</button></dd>`;
+    }else{
+      const promptText=j?.prompt||current.prompt||'';
+      topSection=`${promptText?`<div class="prompt-box">${esc(promptText)}</div><div class="btn-row"><button type="button" class="secondary" data-act="copy-prompt" data-id="${id}">${icon('copy',16)}复制提示词</button><button type="button" class="secondary" data-act="use-prompt" data-id="${id}">${icon('sparkle',16)}用此提示词创作</button></div>`:''}
+        ${j?.polished_prompt?`<details class="info-polish-box"><summary><span>润色后的提示词</span><button type="button" class="link-btn" data-act="copy-polished" data-id="${id}">复制</button></summary><div class="prompt-box">${esc(j.polished_prompt)}</div></details>`:''}
+        ${refsHTML}
+        ${imageCall?.id?qualityEchoHTML(imageCall):''}`;
+      const channelText=imageChannelSummary(o);
+      const specParts=[labelRatio(o.ratio),labelSize(o.size)+'尺寸',o.transparent&&'透明背景'].filter(Boolean).join(' · ');
+      const showText=textModelUsed(j,imageCall);
+      kvRows=`<dt>实际尺寸</dt><dd>${current.w} × ${current.h} · ${bytes(current.bytes)}</dd>
+        ${j?`<dt>生图规格</dt><dd>${esc(specParts)}</dd>`:''}
+        ${channelText?`<dt>图片渠道</dt><dd>${esc(channelText)}</dd>`:''}
+        ${showText?`<dt>文本模型</dt><dd>${esc(textModelSummary(j))}</dd>`:''}
+        <dt>归入</dt><dd>${esc(folderText)}</dd>
+        ${current.src?`<dt>来源图</dt><dd>${esc(assets.get(current.src)?.name||current.src)}</dd>`:''}
+        <dt>生成于</dt><dd>${fmtTime(current.created)}</dd>
+        ${j?`<dt>任务</dt><dd><button type="button" class="link-btn" data-act="task-info" data-id="${j.id}">查看任务记录 ›</button></dd>`:''}`;
+    }
+    swapSheet(L,'图片信息',`${topSection}<dl class="kv">${kvRows}</dl><div class="field-label">名称</div><input class="input" data-edit="name" data-id="${id}" value="${esc(current.name)}" maxlength="200"><div class="field-label">标签</div><input class="input" data-edit="tags" data-id="${id}" value="${esc(current.tags)}" maxlength="200" placeholder="例如：产品，材质，构图"><p class="note">修改后自动保存。</p>`);
+  }
+  async function applyPromptToComposer(id){
+    const im=assets.get(id);if(!im)return;
+    const j=im.job_id?jobs.get(im.job_id):null;
+    const c=coll(im.coll);
+    const cur=S.composer;
+    const shouldRestoreFolder=!cur.template||!cur.folderId||cur.folderId==='untemplated'||cur.folderName==='待整理';
+    const maxRef=typeof StudioChannels!=='undefined'&&typeof StudioChannels.maxReferences==='function'?StudioChannels.maxReferences():8;
+    const rawRefs=im._infoRefs?.length?im._infoRefs:(j?.refs||[]);
+    const nextRefs=[...new Set(rawRefs.filter(rid=>rid&&rid!==im.id))].slice(0,maxRef);
+    const next={
+      prompt:j?.prompt||im.prompt||'',
+      template:im.origin_template_id||c?.template||null,
+      ratio:labelRatio(j?.options?.ratio||'auto'),
+      ack:false,
+    };
+    if(j||im._infoRefs)next.refs=nextRefs;
+    let restoredFolderName='';
+    if(shouldRestoreFolder){
+      const folderId=im._infoFolder?.id||im.folder_id||'';
+      if(folderId&&folderId!=='untemplated'){
+        const fname=im._infoFolder?.name||globalThis.StudioFolders?.node(folderId)?.name||coll(folderId)?.name||'';
+        next.folderId=folderId;
+        next.folderName=fname||null;
+        restoredFolderName=fname;
+      }
+    }
+    Object.assign(S.composer,next);
+    S.mode='gen';
+    await closeOverlays();
+    if(S.tab==='create')renderPage();else await go('create');
+    saveDraft();
+    flashChip();
+    const parts=['已载入提示词'];
+    if(next.refs?.length)parts.push(`带回 ${next.refs.length} 张参考图`);
+    if(restoredFolderName)parts.push(`保存到「${restoredFolderName}」`);
+    toast(parts.join(' · '));
+  }
   function modelName(id){return models.find(m=>m.id===id)?.name||id||'模型';}
-  function taskAdapter(){return {api,modelName,task,planHTML,budget,bytes,report,openFailure,asset:id=>assets.get(id),latest:id=>details.get(id)||jobs.get(id),accept:j=>{if(j.upscale_plan)details.set(j.id,j);rememberJob(j);projectBatches();}};}
+  function taskAdapter(){return {api,modelName,labelRatio,labelSize,folderName:fid=>folderLabelFor({folder_id:fid},null),imageChannelSummary,textModelUsed,textModelSummary,task,planHTML,budget,bytes,report,openFailure,asset:id=>assets.get(id),latest:id=>details.get(id)||jobs.get(id),accept:j=>{if(j.upscale_plan)details.set(j.id,j);rememberJob(j);projectBatches();}};}
   function taskInfo(id,showLog=false){return StudioTasks.open(id,taskAdapter(),{showLog});}
   function planKey(im,f){return `${im.id}:${factor(f)}:${config.max_attempts}`;}
   function getPlan(im,f){const k=planKey(im,f);if(plans.has(k))return plans.get(k);if(!planPending.has(k)){const promise=api(`/api/assets/${im.id}/upscale-plan?factor=${factor(f)}`).then(p=>{plans.set(k,p);refresh();for(const L of $$('#layers .sheet-layer[data-up-source]'))if(L.dataset.upSource===im.id)paintSheetPlan(L);}).catch(error=>{plans.set(k,{error:error.message});refresh();}).finally(()=>planPending.delete(k));planPending.set(k,promise);}return null;}
@@ -771,6 +910,11 @@ ${group("set-more","其他",sLink("最近删除","","trash")+sLink("安装应用
       case 'works-more':await loadWorks(S.worksTab,workState(S.worksTab).ready&&!workState(S.worksTab).error);break;
       case 'im-fav':{const layer=a.closest('.sheet-layer'),revision=layer?.dataset.revision;rememberAsset(await api('/api/assets/'+id,{method:'PATCH',body:{favorite:!assets.get(id).fav}}));projectImages();await closeOwnedSheet(layer,revision);if(S.worksTab==='favorites')await loadWorks('favorites');if(!V.open)refresh();toast(assets.get(id).fav?'已收藏':'已取消收藏');break;}
       case 'copy-prompt':await navigator.clipboard.writeText(assets.get(id)?.prompt||'');toast('提示词已复制');break;
+      case 'copy-polished':{e?.preventDefault();e?.stopPropagation();const im=assets.get(id),j=im?.job_id?jobs.get(im.job_id):null;await navigator.clipboard.writeText(j?.polished_prompt||'');toast('润色后的提示词已复制');break;}
+      case 'copy-upscale-req':{const im=assets.get(id),j=im?.job_id?jobs.get(im.job_id):null,o=j?.options||{};await navigator.clipboard.writeText(o.upscale_requirements||o.upscale_injection||'按原图保真增强');toast('超分要求已复制');break;}
+      case 'clone-upscale':await cloneUpscale(id);break;
+      case 'info-preview-ref':{const owner=assets.get(a.dataset.owner);const ids=owner?._infoRefs?.length?owner._infoRefs:[id];openViewer(id,null,{reference:true,ids});break;}
+      case 'use-prompt':await applyPromptToComposer(id);break;
       case 'rd-submit':await redraw();break;
       case 'tile-plan':await StudioTilePlans.edit({asset:id=>assets.get(id),api,refresh:()=>{refresh();for(const layer of $$('#layers .sheet-layer[data-up-source]'))paintSheetPlan(layer);}},a);break;
       case 'tile-repair':await StudioTilePlans.repair({api,post,asset:id=>assets.get(id),job:id=>details.get(id)||jobs.get(id),refreshData},a);break;
@@ -809,7 +953,7 @@ ${group("set-more","其他",sLink("最近删除","","trash")+sLink("安装应用
   const safe=fn=>(...args)=>Promise.resolve().then(()=>fn(...args)).catch(report);
   return {boot,api,report,action,reloadPreferences,ensureTemplates,fetchTemplate,useFolderRecipe,refreshTasks:refreshData,asset:id=>assets.get(id),ingestLibrary:list=>{list.forEach(a=>rememberAsset(a));},
     pageConnection:ok=>network?.visibleData(ok),confirmTaskDeletion,makeUp,planHTML,settingsHTML,openSettings,connection:safe(connection),avatar,setComposerRefs,saveDraft,sessionScope:()=>authState?.cache_scope||'',saveQuickSettings:items=>api('/api/settings',{method:'PATCH',body:{quick_settings:items}}),taskInfo,cloneUpscale,username:()=>account.username||"",requestedRatio:id=>labelRatio(jobs.get(assets.get(id)?.job_id)?.options.ratio||"auto"),settingChanged,refreshSettings,modelName,backendLabel:()=>{if(StudioQuickSettings.source()==='api')return (StudioChannels.selected()?.name||'第三方 API')+' · '+(StudioChannels.selectedModel()||StudioImageProvider.label());const sub=typeof StudioChannels!=='undefined'?StudioChannels.selectedSubscription():null;const subName=sub&&((S.settings.codexAccounts||[]).length>1)?sub.name+' · ':'';return `${subName}${StudioQuickSettings.backend().image_model} · ${StudioQuickSettings.quality()}`;},models:()=>models,config:()=>config,loadCollection,batchMore:()=>batchOffset<batchTotal,
-    generate:safe(generate),reroll:safe(reroll),deleteImage:safe(deleteImage),loadTemplate:safe(loadTemplate),infoSheet:safe(infoSheet),upscaleSheet,pickerSheet:safe(pickerSheet),meSheet,tplSheet,tplSaveForm,openFailure:safe(openFailure),fxView,fxSubmit:safe(fxSubmit),sendQuick,editImage,
+    generate:safe(generate),reroll:safe(reroll),deleteImage:safe(deleteImage),loadTemplate:safe(loadTemplate),infoSheet:safe(infoSheet),applyPromptToComposer:safe(applyPromptToComposer),upscaleSheet,pickerSheet:safe(pickerSheet),meSheet,tplSheet,tplSaveForm,openFailure:safe(openFailure),fxView,fxSubmit:safe(fxSubmit),sendQuick,editImage,
     workItems,workState,loadWorks,bulkAssets,stop(){network?.stop();stopped=true;sessionEpoch++;bootVersion++;clearTimeout(polling);cancelReads();for(const request of [...requests])request.cancel();}};
 })();
 const studioReady=StudioService.boot();

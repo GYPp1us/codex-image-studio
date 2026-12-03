@@ -832,7 +832,10 @@ elif 'exec' in sys.argv:
             created=self.post('/api/jobs',{'prompt':'Snapshot quick model','image_backend':backend})
             self.assertEqual(created.status_code,200,created.text)
             job_id=created.json()['ids'][0]
-            self.assertEqual(self.client.get('/api/jobs/'+job_id).json()['options']['generation']['image_backend'],backend)
+            self.assertEqual(
+                self.client.get('/api/jobs/'+job_id).json()['options']['generation']['image_backend'],
+                {**backend, 'subscription_id': backend.get('subscription_id') or 'default'},
+            )
             self.assertEqual(self.client.get('/api/settings').json()['image_backend'],before['image_backend'])
         finally:
             if job_id:self.post('/api/jobs/'+job_id+'/cancel')

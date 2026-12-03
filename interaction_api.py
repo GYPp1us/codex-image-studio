@@ -135,7 +135,42 @@ def register(app, studio):
         if not asset:
             raise HTTPException(404, '图片不存在或已删除')
         job = studio.get_job(asset['job_id'], session) if asset['job_id'] else None
-        return {'asset': studio.serialize_asset(asset), 'job': job}
+        folder = None
+        folder_id = asset.get('folder_id') or ''
+        if folder_id:
+            try:
+                with studio.db() as connection:
+                    trail = studio.library_tree.path_to(connection, folder_id)
+                if trail:
+                    folder = {
+                        'id': trail[-1]['id'],
+                        'name': trail[-1]['name'],
+                        'path': [item['name'] for item in trail],
+                    }
+            except HTTPException:
+                folder = None
+        ref_assets = []
+        if job and job.get('refs'):
+            for ref_id in job['refs']:
+                ref_row = studio.query('SELECT * FROM assets WHERE id=? AND deleted=0', (ref_id,), True)
+                if ref_row:
+                    ref_assets.append(studio.serialize_asset(ref_row))
+        usage_row = studio.query(
+            """SELECT (
+                (SELECT COUNT(*) FROM jobs j, json_each(j.refs) r WHERE j.refs != '[]' AND j.collection_id != 'system-probe' AND r.value = ?) +
+                (SELECT COUNT(*) FROM templates t, json_each(t.refs) r WHERE t.refs != '[]' AND r.value = ?)
+            ) AS n""",
+            (aid, aid),
+            True,
+        )
+        usage_count = int(usage_row['n']) if usage_row else 0
+        return {
+            'asset': studio.serialize_asset(asset),
+            'job': job,
+            'folder': folder,
+            'ref_assets': ref_assets,
+            'usage_count': usage_count,
+        }
 
     @app.get('/api/batches')
     def batches(status: str = '', limit: int = 30, offset: int = 0, overview: bool = False, session=Depends(studio.require_user)):

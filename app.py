@@ -947,6 +947,42 @@ def list_assets(kind: str = "reference", search: str = "", favorite: bool = Fals
     return {"items": [serialize_asset(a) for a in rows], "total": total}
 
 
+@app.get("/api/assets/frequent-references")
+def frequent_references(limit: int = 12, session=Depends(require_user)):
+    cap = max(1, min(limit, 20))
+    # Aggregate reference usage across both submitted jobs and saved templates.
+    rows = query(
+        """WITH ref_uses AS (
+            SELECT r.value AS asset_id, j.created AS used_at
+            FROM jobs j, json_each(j.refs) r
+            WHERE j.refs != '[]' AND j.collection_id != 'system-probe'
+            UNION ALL
+            SELECT r.value AS asset_id, t.updated AS used_at
+            FROM templates t, json_each(t.refs) r
+            WHERE t.refs != '[]'
+        ),
+        stats AS (
+            SELECT asset_id, COUNT(*) AS usage_count, MAX(used_at) AS last_used
+            FROM ref_uses
+            GROUP BY asset_id
+        )
+        SELECT a.*, s.usage_count, s.last_used
+        FROM stats s
+        JOIN assets a ON a.id = s.asset_id
+        WHERE a.deleted = 0
+        ORDER BY s.usage_count DESC, a.favorite DESC, s.last_used DESC
+        LIMIT ?""",
+        (cap,),
+    )
+    items = []
+    for row in rows:
+        item = serialize_asset(row)
+        item["usage_count"] = int(row["usage_count"])
+        item["last_used"] = float(row["last_used"] or 0.0)
+        items.append(item)
+    return {"items": items}
+
+
 @app.patch("/api/assets/{aid}")
 def edit_asset(aid: str, body: dict, session=Depends(require_user)):
     a = query("SELECT * FROM assets WHERE id=?", (aid,), True)
@@ -1522,6 +1558,10 @@ def get_job(jid: str, session=Depends(require_user)):
         with contextlib.suppress(OSError, ValueError):
             instruction = json.loads(request_file.read_text(encoding="utf-8")).get("worker_instruction", "")
     value=serialize_job(j,full=True);options=value['options'];source=None
+    fid=options.get('folder_id') or (value['outputs'][0].get('folder_id') if value['outputs'] else '') or value.get('collection_id') or ''
+    if fid:
+        frow=query('SELECT name FROM folders WHERE id=? AND deleted=0',(fid,),True)
+        if frow:value['folder_name']=frow['name']
     if aid:=options.get('source_asset_id'):
         source=serialize_asset(query('SELECT * FROM assets WHERE id=?',(aid,),True))
     elif options.get('stitch'):

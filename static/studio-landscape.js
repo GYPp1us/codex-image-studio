@@ -20,11 +20,41 @@ const StudioLandscape=(()=>{
     if(box.dataset.html!==html&&!box.contains(document.activeElement)){box.innerHTML=html;box.dataset.html=html;hydrateIcons(box);}
     StudioQuickSettings.paintParameters(box);
   }
+  function overviewHTML(inline=false){
+    const allTasks=S.batches.flatMap(b=>b.tasks.map(t=>({b,t})));
+    const active=allTasks.filter(x=>['running','queued'].includes(x.t.status));
+    const running=active.filter(x=>x.t.status==='running');
+    const failed=allTasks.filter(x=>x.t.status==='failed');
+    const done=allTasks.filter(x=>x.t.status==='done')
+      .sort((a,b)=>((b.t.raw?.finished||b.t.raw?.created||b.b.created||0)-(a.t.raw?.finished||a.t.raw?.created||a.b.created||0)))
+      .slice(0,10);
+    const activeCards=active.map(({b,t})=>`<article class="overview-task"><button type="button" data-act="task-info" data-id="${t.id}"><span class="kind ${b.kind}">${KIND[b.kind]}</span><b>${esc(b.prompt.slice(0,90))}</b><span>${esc(taskLabel(t))}</span>${taskBar(t)}</button>${t.up?StudioProgress.html(t,{key:inline?'overview-m':'overview'}):''}</article>`).join('');
+    const doneCards=done.map(({b,t})=>{
+      const im=t.img&&img(t.img);
+      const stamp=t.raw?.finished?fmtTime(t.raw.finished*1000):fmtTime(b.created);
+      return `<article class="overview-done-row">${im?`<button type="button" class="ov-thumb" data-act="img" data-id="${im.id}" data-list="batch:${b.id}" aria-label="查看结果图片"><img src="${src(im)}" alt="" loading="lazy" decoding="async"></button>`:`<span class="ov-thumb">${icon('check',15)}</span>`}<button type="button" class="ov-done-info" data-act="task-info" data-id="${t.id}"><b><span class="kind ${b.kind}">${KIND[b.kind]}</span>${esc(b.prompt.slice(0,80))}</b><small>${im?`${im.w} × ${im.h} · `:''}${esc(stamp)}</small></button></article>`;
+    }).join('');
+    const metrics=`<div class="queue-metrics"><div><b>${running.length}</b><span>进行中</span></div><div><b>${active.length-running.length}</b><span>等待调度</span></div><div><b>${failed.length}</b><span>待处理</span></div></div>`;
+    const body=`${metrics}
+      <div class="ov-block"><div class="ov-block-head"><h3>进行中任务</h3><span>${active.length} 项</span></div>${activeCards||'<p class="ov-empty">当前没有进行中的任务</p>'}</div>
+      <div class="ov-block"><div class="ov-block-head"><h3>最近完成</h3><span>近 ${done.length} 条</span></div>${doneCards||'<p class="ov-empty">还没有已完成的任务</p>'}</div>`;
+    if(inline){
+      return `<details class="ov-mobile-disclosure" open><summary class="ov-mobile-summary"><b>工作概览</b><span>进行中 ${active.length} · 近完成 ${done.length}</span>${icon('chevd',16)}</summary><div class="ov-mobile-body">${body}</div></details>`;
+    }
+    return `<div class="landscape-panel-heading"><b>工作概览</b><span>全部进行中 · 近 10 条已完成</span></div>${body}`;
+  }
   function overview(){
-    const slot=$('#queue-overview');if(!slot||!wide())return;
-    const active=S.batches.flatMap(b=>b.tasks.map(t=>({b,t}))).filter(x=>['running','queued'].includes(x.t.status)),running=active.filter(x=>x.t.status==='running'),failed=S.batches.flatMap(b=>b.tasks).filter(t=>t.status==='failed');
-    const html=`<div class="landscape-panel-heading"><b>工作概览</b><span>点任务查看详情与日志</span></div><div class="queue-metrics"><div><b>${running.length}</b><span>进行中</span></div><div><b>${active.length-running.length}</b><span>等待调度</span></div><div><b>${failed.length}</b><span>待处理</span></div></div>${active.slice(0,8).map(({b,t})=>`<article class="overview-task"><button data-act="task-info" data-id="${t.id}"><span class="kind ${b.kind}">${KIND[b.kind]}</span><b>${esc(b.prompt.slice(0,90))}</b><span>${esc(taskLabel(t))}</span>${taskBar(t)}</button>${t.up?StudioProgress.html(t,{key:'overview'}):''}</article>`).join('')||'<div class="landscape-empty">当前没有进行中的任务<br><small>左侧保留最近的任务与结果</small></div>'}`;
-    if(slot.dataset.html!==html){slot.innerHTML=html;slot.dataset.html=html;hydrateIcons(slot);}StudioProgress.hydrate(slot);
+    const isWide=wide();
+    const slot=isWide?$('#queue-overview'):$('#queue-overview-inline');
+    if(!slot)return;
+    const html=overviewHTML(!isWide);
+    if(slot.dataset.html!==html){
+      const wasOpen=slot.querySelector('.ov-mobile-disclosure')?.open;
+      slot.innerHTML=html;slot.dataset.html=html;
+      if(!isWide&&wasOpen===false){const d=slot.querySelector('.ov-mobile-disclosure');if(d)d.open=false;}
+      hydrateIcons(slot);
+    }
+    StudioProgress.hydrate(slot);
   }
   function settingsNavigation(screen){
     if(!wide()||!screen.classList.contains('settings')||screen.querySelector('.settings-navigation'))return;
@@ -42,8 +72,9 @@ const StudioLandscape=(()=>{
   function refresh(){
     app.classList.toggle('landscape-workspace',wide());app.dataset.page=S.tab;app.dataset.mode=S.mode;
     app.style.setProperty('--inspector-size',Math.round(clamp(app.offsetWidth*.28,220,320))+'px');
+    overview();
     if(!wide())return;
-    parameters();overview();for(const screen of $$('#screens .screen'))settingsNavigation(screen);
+    parameters();for(const screen of $$('#screens .screen'))settingsNavigation(screen);
   }
   function schedule(){if(frame)return;frame=requestAnimationFrame(()=>{frame=0;refresh();});}
   media.addEventListener?.('change',()=>{StudioReferences.cancel();lpCancel();cancelViewerDrag(true);selCancel();syncSurfaces();syncViewerControls();schedule();});
