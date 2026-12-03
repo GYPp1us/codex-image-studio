@@ -709,8 +709,10 @@ def register(app,studio):
                 if item.name != 'progressive.json':
                     studio.STORAGE.remove(item)
         # Match only threads recorded for this task, and keep returns shared with a live job.
+        homes = studio.codex_accounts.all_homes(studio) if hasattr(studio, 'codex_accounts') else [studio.CODEX_HOME]
         for thread in job_threads(job) - protected:
-            studio.STORAGE.remove(studio.CODEX_HOME/'generated_images'/thread)
+            for home in homes:
+                studio.STORAGE.remove(home / 'generated_images' / thread)
 
     def clear_cache(jid):
         with studio.STORAGE.lock:

@@ -33,10 +33,22 @@ async function run(){
         await page.goto(base);
         const openSettings=async()=>{await page.locator('#page [data-act=me]').click();await page.locator('.sheet [data-act=settings]').click();};
         await openSettings();
-        // Verify cluttered settings-jumps nav is gone and native s-row channel list is present
+        // Verify cluttered settings-jumps nav and separate set-sub section are both gone
         assert.equal(await page.locator('.settings-jumps').count(),0);
+        assert.equal(await page.locator('#set-sub').count(),0);
+        // Create page must not show channel-card clutter on home
         await page.locator('.settings [data-act=channels-image]').click();
         const manager=page.locator('.channel-manager:visible');
+        // Verify multi-account subscription creation is integrated inside the unified channel manager
+        await manager.locator('[data-add="subscription"]').click();
+        const subForm=page.locator('.channel-form').last();
+        await subForm.locator('[name=name]').fill('备用订阅 '+width);
+        await subForm.locator('[type=submit]').click();
+        const connectSheet=page.locator('.sheet[aria-label="连接 ChatGPT 订阅"]');
+        await connectSheet.waitFor();
+        await connectSheet.locator('[data-act=sheet-close]').click();
+        await connectSheet.waitFor({state:'detached'});
+        await manager.getByText('备用订阅 '+width,{exact:true}).waitFor();
         const create=async(preset,name,{multiModel=false,inheritFrom=''}={})=>{
           await manager.locator(`[data-add="${preset}"]`).click();
           const form=page.locator('.channel-form').last();
@@ -88,36 +100,41 @@ async function run(){
         await page.waitForTimeout(350);
         await snap(page,`${tag}-settings`);
         await page.reload();
+        // Home page must stay clean with no #channel-slot / .channel-card clutter
+        assert.equal(await page.locator('#channel-slot').count(),0);
+        assert.equal(await page.locator('.channel-card').count(),0);
+        // Switch default channel from Settings -> multi-model channel, verify compact summary in Params, then switch back
+        await openSettings();
+        await page.locator('.settings [data-channel-default="'+secondId+'"]').click();
+        await page.locator('.settings [data-channel-default="'+secondId+'"]:disabled').waitFor();
+        await page.locator('.settings [data-act=scr-back]').click();
+        await page.waitForTimeout(300);
         if(width>=600){
-          // Desktop landscape: left composer stays clean (#channel-slot hidden), right inspector hosts channel + model switches
           const inspector=page.locator('#landscape-parameters [data-image-params]');
           await inspector.waitFor();
           assert.equal(await inspector.locator('select').count(),0);
-          await inspector.locator(`[data-channel-choice="${secondId}"]`).click();
+          assert.ok(await inspector.locator('.channel-summary-row').count()===1);
           await inspector.locator('[data-k="api_model"][data-v="saved-model"]').waitFor();
-          assert.ok(await inspector.locator('[data-k="quality"]').count()>0,'switching to OpenAI Images channel must reveal quality options in landscape panel');
+          assert.ok(await inspector.locator('[data-k="quality"]').count()>0);
           await inspector.locator('[data-k="api_model"][data-v="saved-model"]').click();
           await snap(page,`${tag}-create-multimodel`);
-          await inspector.locator(`[data-channel-choice="${ident}"]`).click();
-          assert.equal(await inspector.locator(`[data-channel-choice="${ident}"]`).getAttribute('aria-pressed'),'true');
         }else{
-          // Mobile portrait: cohesive .channel-card pill bar on Create page + unified Params sheet
-          const slot=page.locator('#channel-slot .channel-card');
-          await slot.waitFor();
-          assert.equal(await slot.locator('select').count(),0);
-          await slot.locator(`[data-channel-choice="${secondId}"]`).click();
-          await slot.locator('[data-channel-model="saved-model"]').waitFor();
-          await slot.locator('[data-channel-model="saved-model"]').click();
-          await snap(page,`${tag}-create-multimodel`);
           await page.locator('.gen-bar .sum').click();
-          await page.locator('.sheet [data-image-params]').waitFor();
-          await page.waitForTimeout(350);
+          const sheet=page.locator('.sheet [data-image-params]');
+          await sheet.waitFor();
+          assert.ok(await sheet.locator('.channel-summary-row').count()===1);
+          await sheet.locator('[data-k="api_model"][data-v="saved-model"]').click();
+          await page.waitForTimeout(300);
           await snap(page,`${tag}-params-sheet`);
           await page.locator('.sheet:visible [data-act=sheet-close]').last().click();
-          await page.waitForTimeout(350);
-          await slot.locator(`[data-channel-choice="${ident}"]`).click();
-          assert.equal(await slot.locator(`[data-channel-choice="${ident}"]`).getAttribute('aria-pressed'),'true');
+          await page.waitForTimeout(300);
         }
+        // Switch back to first channel via Settings and submit a real job
+        await openSettings();
+        await page.locator('.settings [data-channel-default="'+ident+'"]').click();
+        await page.locator('.settings [data-channel-default="'+ident+'"]:disabled').waitFor();
+        await page.locator('.settings [data-act=scr-back]').click();
+        await page.waitForTimeout(300);
         await page.locator('#prompt').fill('蓝色瓷杯与柠檬');
         const response=page.waitForResponse(r=>r.request().method()==='POST' && new URL(r.url()).pathname==='/api/jobs');
         await page.locator('#gen').click();
@@ -152,6 +169,12 @@ async function run(){
           await manager.locator('[data-confirm]').click();
           await manager.locator('.channel-item').filter({hasText:name}).waitFor({state:'detached'});
         }
+        // Clean up the created secondary subscription account
+        await manager.locator('.channel-item').filter({hasText:'备用订阅 '+width}).locator('[data-sub-edit]').click();
+        const delSub=page.locator('.channel-form [data-sub-act="delete"]').last();
+        await delSub.click();
+        await delSub.click();
+        await manager.locator('.channel-item').filter({hasText:'备用订阅 '+width}).waitFor({state:'detached'});
         assert.equal((await job()).options.generation.api.name,first);
         assert.deepEqual(errors,[]);
         console.log(JSON.stringify({viewport:[width,height],created:3,failedProbes:2,passedProbes:2,verifiedImages:6,job:jobId,publishedPixels:delivered.outputs[0].width,roundTripPreferences:true,frozenAfterDeletion:true,pageErrors:errors}));

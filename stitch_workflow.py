@@ -95,9 +95,10 @@ def ensure_active(studio,jid):
     if studio.job_cancelled(jid): raise asyncio.CancelledError()
 
 
-def find_image(studio,thread_id,directory):
+def find_image(studio,thread_id,directory,codex_home=None):
+    home = Path(codex_home) if codex_home else Path(studio.CODEX_HOME)
     if re.fullmatch(r"[A-Za-z0-9_-]{10,100}",thread_id):
-        base=(studio.CODEX_HOME/"generated_images").resolve();folder=(base/thread_id).resolve()
+        base=(home/"generated_images").resolve();folder=(base/thread_id).resolve()
         if folder.is_relative_to(base) and folder.is_dir():
             files=[p for p in folder.rglob('*') if p.is_file() and p.suffix.lower() in ('.png','.jpg','.jpeg','.webp') and p.resolve().is_relative_to(folder)]
             if files:return max(files,key=lambda p:p.stat().st_mtime_ns)
@@ -150,9 +151,13 @@ async def legacy_cli_call(studio,jid,folder,name,instruction,references,model,ef
         else:progress(studio,jid,phase,done,units,detail=name,waiting=True,substage=label,source=source)
     notify('等待并发名额',False)
     try:
+        job_row = studio.query('SELECT options FROM jobs WHERE id=?', (jid,), True)
+        job_opts = json.loads(job_row['options']) if job_row else {}
+        codex_home = studio.codex_accounts.home_for_options(studio, job_opts) if hasattr(studio, 'codex_accounts') else studio.CODEX_HOME
         async with studio.cli_slot(jid,name) as process_key:
             ensure_active(studio,jid)
-            process=await asyncio.create_subprocess_exec(*args,stdin=asyncio.subprocess.PIPE,stdout=asyncio.subprocess.PIPE,stderr=asyncio.subprocess.STDOUT,env=studio.codex_env(),start_new_session=sys.platform!="win32",limit=16*1024*1024)
+            env = studio.codex_env(codex_home) if hasattr(studio, 'codex_accounts') else studio.codex_env()
+            process=await asyncio.create_subprocess_exec(*args,stdin=asyncio.subprocess.PIPE,stdout=asyncio.subprocess.PIPE,stderr=asyncio.subprocess.STDOUT,env=env,start_new_session=sys.platform!="win32",limit=16*1024*1024)
             studio.PROCESSES[process_key]=process;notify('正在传递')
             if recorder:=getattr(studio,'record_cli_call',None):recorder(image)
             process.stdin.write(instruction.encode());await process.stdin.drain();process.stdin.close()
@@ -177,7 +182,7 @@ async def legacy_cli_call(studio,jid,folder,name,instruction,references,model,ef
         ensure_active(studio,jid)
         if process.returncode or errors:raise WorkflowError((errors[-1] if errors else "Codex 执行失败："+" ".join(messages)[-1200:])[:2000])
         if not image:return "\n".join(messages)
-        generated=find_image(studio,thread_id,directory)
+        generated=find_image(studio,thread_id,directory,codex_home=codex_home)
         if not generated:raise WorkflowError("当前补绘会话没有返回真实图片，已保留之前完成的块")
         with Image.open(generated) as check:check.verify()
         save_json(directory/'result.json',{'thread_id':thread_id,'file':str(generated)})

@@ -329,7 +329,8 @@ async def run_level(studio,jid,job,options,folder,stage,manifest,manifest_file):
                 destination=output if measured.decision=='accept' else folder/'redraw'/f'rejected-{index}.png'
                 shutil.copyfile(result,destination)
                 if modern and destination==output:save_json(provenance,{'identity':identity,'call':f'tile-{index}-{token}-{attempt+1}','snapshot_revision':compiled['snapshot_revision'],'scope':compiled['scope']})
-                if Path(result).resolve().is_relative_to(studio.CODEX_HOME.resolve()/'generated_images'):
+                homes = studio.codex_accounts.all_homes(studio) if hasattr(studio, 'codex_accounts') else [studio.CODEX_HOME]
+                if any(Path(result).resolve().is_relative_to(h.resolve() / 'generated_images') for h in homes):
                     Path(result).unlink(missing_ok=True)
                 if measured.decision=='split':
                     if plan.get('custom_layout'):raise WorkflowError(f'第 {index+1} 块返回尺寸不足，请在诊断画布拆块或改切')

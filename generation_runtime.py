@@ -17,6 +17,7 @@ from PIL import Image
 from pydantic import BaseModel, Field
 
 from image_backend import Backend, BackendError, ImageRequest
+import codex_accounts
 import image_provider
 import outbound_proxy
 import text_provider
@@ -36,6 +37,7 @@ Original brief:
 
 class ImageSettings(BaseModel):
     source: Literal['subscription', 'api'] = 'subscription'
+    subscription_id: str | None = Field(default=None, pattern=r'^(?:default|sub-[a-f0-9]{12})$')
     profile_id: str | None = Field(default=None, pattern=r'^(?:legacy-image|[a-f0-9]{32})$')
     api_model: str | None = Field(default=None, pattern=r'^[a-zA-Z0-9][a-zA-Z0-9._:/+@-]{0,127}$')
     transport: Literal['images', 'responses', 'cli'] = 'images'
@@ -95,6 +97,7 @@ def settings_payload(studio):
         'image_api': image_provider.public_settings(image_provider.configured(studio)),
         'text_api': text_provider.public_settings(text_provider.configured(studio)),
         'provider_profiles': provider_profiles.catalog(studio),
+        'codex_accounts': codex_accounts.catalog(studio) if hasattr(studio, 'codex_accounts') else [],
         'outbound_proxy': outbound_proxy.current().public_view(),
     }
 
@@ -107,8 +110,18 @@ def snapshot(studio, overrides=None, reroll_from=None):
     if result['image_backend']['source'] == 'subscription':
         result['image_backend'].pop('profile_id', None)
         result['image_backend'].pop('api_model', None)
-    elif not result['image_backend'].get('profile_id'):
-        result['image_backend'].pop('profile_id', None)
+        if hasattr(studio, 'codex_accounts'):
+            sub_id = result['image_backend'].get('subscription_id')
+            account = codex_accounts.get_account(studio, sub_id) if sub_id else codex_accounts.active_account(studio)
+            if sub_id and not account:
+                raise HTTPException(409, '所选订阅账号已移除，请重新选择')
+            if account:
+                result['image_backend']['subscription_id'] = account['id']
+                result['subscription'] = {'id': account['id'], 'name': account['name']}
+    else:
+        result['image_backend'].pop('subscription_id', None)
+        if not result['image_backend'].get('profile_id'):
+            result['image_backend'].pop('profile_id', None)
     text = text_provider.configured(studio)
     if text and text.enabled:
         result['text_api'] = text.frozen()
@@ -380,7 +393,8 @@ async def generate(studio, jid, directory, scope, instruction, references, model
                     resolution=options.get('size','auto') if not expected_size else 'auto',
                     background='transparent' if options.get('transparent') else 'auto', reference_paths=tuple(references),
                     transport=transport, response_model=(image_model if external else model), effort='low', partial_images=partial_images)
-                backend = Backend(studio.CODEX_HOME, provider=provider) if external else Backend(studio.CODEX_HOME)
+                codex_home = codex_accounts.home_for_options(studio, options) if hasattr(studio, 'codex_accounts') else studio.CODEX_HOME
+                backend = Backend(codex_home, provider=provider) if external else Backend(codex_home)
                 result = await backend.generate(request, Path(directory) / 'output.png',
                     lambda event: call.event(event, changed))
             active(studio, jid)
@@ -453,7 +467,8 @@ async def polish(studio, jid, directory, prompt, references, model, effort, lega
             else:
                 if config.transport == 'cli': raise BackendError('cli_selected', safe_fallback=True)
                 async with studio.cli_slot(jid, 'polish'):
-                    result = await Backend(studio.CODEX_HOME, deadline=180).polish(prompt, instruction,
+                    codex_home = codex_accounts.home_for_options(studio, json.loads(job['options'])) if hasattr(studio, 'codex_accounts') else studio.CODEX_HOME
+                    result = await Backend(codex_home, deadline=180).polish(prompt, instruction,
                         refs=tuple(references), model=model, effort=effort, on_event=call.event)
             active(studio, jid)
             text = result.text.strip(); call.result(result)
@@ -508,7 +523,8 @@ async def text_call(studio, jid, directory, scope, instruction, references, mode
                     raise BackendError('cli_selected', safe_fallback=True)
                 async with studio.cli_slot(jid, scope):
                     active(studio, jid)
-                    result = await Backend(studio.CODEX_HOME, deadline=180).polish(
+                    codex_home = codex_accounts.home_for_options(studio, json.loads(job['options'])) if hasattr(studio, 'codex_accounts') else studio.CODEX_HOME
+                    result = await Backend(codex_home, deadline=180).polish(
                         instruction, instructions, refs=tuple(references), model=model, effort=effort, on_event=event)
             active(studio, jid)
             text = result.text.strip()
