@@ -180,6 +180,113 @@ class PipelineWorkflowTests(unittest.TestCase):
 
         self._with_client(run)
 
+    def test_auto_folder_hierarchy_archive_and_multi_pipeline_provenance(self):
+        def run(studio, client, headers):
+            ref = client.post(
+                "/api/assets",
+                files={"file": ("ref-char.png", make_png_bytes((200, 140, 120)), "image/png")},
+                headers=headers,
+            )
+            self.assertEqual(ref.status_code, 200)
+            ref_id = ref.json()["asset"]["id"]
+
+            created = client.post(
+                "/api/pipelines",
+                json={
+                    "name": "古罗马长廊",
+                    "steps": [
+                        {
+                            "id": "A", "manual_order": 1, "kind": "image", "active_spec": 1, "active_art": 0,
+                            "specs": [{"v": 1, "prompt": "背景长廊", "deps": [], "static_refs": [ref_id], "params": {"ratio": "16:9", "count": 1}, "artifacts": []}],
+                        },
+                        {
+                            "id": "B", "manual_order": 2, "kind": "image", "active_spec": 1, "active_art": 0,
+                            "specs": [{"v": 1, "prompt": "放入角色", "deps": ["A"], "static_refs": [], "params": {"ratio": "16:9", "count": 1}, "artifacts": []}],
+                        },
+                    ],
+                    "next_step_seq": 3,
+                },
+                headers=headers,
+            ).json()
+            pid = created["id"]
+
+            async def fake_command(*args, **kwargs):
+                return 0, "Logged in using ChatGPT"
+
+            with patch.object(studio, "command", side_effect=fake_command):
+                run_a = client.post(f"/api/pipelines/{pid}/steps/A/run", json={}, headers=headers)
+                self.assertEqual(run_a.status_code, 200)
+                jid_a = run_a.json()["job_ids"][0]
+                out_a = studio.DATA / "tmp" / "auto_folder_a.png"
+                out_a.write_bytes(make_png_bytes((30, 90, 130), (160, 90)))
+                studio.record_generated_image(jid_a, out_a)
+
+                pipe_a = client.get(f"/api/pipelines/{pid}", headers=headers).json()
+                aid_a = pipe_a["steps"][0]["specs"][0]["artifacts"][0]["asset_id"]
+                self.assertEqual(pipe_a["folder_id"], f"pipe-{pid}")
+
+                # Verify 3-level folder path: 编排 / 古罗马长廊 / A
+                info_a = client.get(f"/api/assets/{aid_a}/info", headers=headers).json()
+                self.assertEqual(info_a["folder"]["path"], ["编排", "古罗马长廊", "A"])
+                self.assertEqual(info_a["pipeline"]["origin"]["pipeline_id"], pid)
+                self.assertEqual(info_a["pipeline"]["origin"]["step_id"], "A")
+                self.assertEqual(info_a["pipeline"]["origin"]["spec_v"], 1)
+                self.assertEqual(info_a["pipeline"]["origin"]["art_m"], 1)
+                self.assertFalse(info_a["pipeline"]["origin"]["archived"])
+
+                # Run step B -> 编排 / 古罗马长廊 / B
+                run_b = client.post(f"/api/pipelines/{pid}/steps/B/run", json={}, headers=headers)
+                self.assertEqual(run_b.status_code, 200)
+                jid_b = run_b.json()["job_ids"][0]
+                out_b = studio.DATA / "tmp" / "auto_folder_b.png"
+                out_b.write_bytes(make_png_bytes((140, 80, 100), (160, 90)))
+                studio.record_generated_image(jid_b, out_b)
+                pipe_b = client.get(f"/api/pipelines/{pid}", headers=headers).json()
+                aid_b = pipe_b["steps"][1]["specs"][0]["artifacts"][0]["asset_id"]
+                info_b = client.get(f"/api/assets/{aid_b}/info", headers=headers).json()
+                self.assertEqual(info_b["folder"]["path"], ["编排", "古罗马长廊", "B"])
+
+                # Job detail also exposes pipeline provenance
+                job_detail = client.get(f"/api/jobs/{jid_a}", headers=headers).json()
+                self.assertEqual(job_detail["pipeline"]["pipeline_id"], pid)
+                self.assertEqual(job_detail["pipeline"]["step_id"], "A")
+
+                # Renaming pipeline syncs its folder name
+                renamed = client.put(f"/api/pipelines/{pid}", json={"name": "古罗马大殿"}, headers=headers).json()
+                self.assertEqual(renamed["name"], "古罗马大殿")
+                info_a_renamed = client.get(f"/api/assets/{aid_a}/info", headers=headers).json()
+                self.assertEqual(info_a_renamed["folder"]["path"], ["编排", "古罗马大殿", "A"])
+
+                # Archive original pipeline & filter list
+                arch = client.post(f"/api/pipelines/{pid}/archive", json={"archived": True}, headers=headers).json()
+                self.assertTrue(arch["archived"])
+                self.assertGreater(arch["archived_at"], 0)
+                self.assertEqual(len(client.get("/api/pipelines?archived=active", headers=headers).json()["items"]), 0)
+                self.assertEqual(len(client.get("/api/pipelines?archived=archived", headers=headers).json()["items"]), 1)
+
+                # Fork archived pipeline -> active branch, bound to inherited assets
+                forked = client.post(f"/api/pipelines/{pid}/fork", json={"name": "古罗马大殿 · 夜景分支"}, headers=headers).json()
+                self.assertFalse(forked["archived"])
+                self.assertEqual(forked["parent_pipeline_id"], pid)
+
+                # Asset A now reports origin (archived) + forked binding (active)
+                info_multi = client.get(f"/api/assets/{aid_a}/info", headers=headers).json()
+                self.assertTrue(info_multi["pipeline"]["origin"]["archived"])
+                bound_ids = {b["pipeline_id"] for b in info_multi["pipeline"]["bindings"]}
+                self.assertEqual(bound_ids, {pid, forked["id"]})
+
+                # Reference image also shows reference bindings across pipelines
+                ref_info = client.get(f"/api/assets/{ref_id}/info", headers=headers).json()
+                self.assertIsNotNone(ref_info["pipeline"])
+                self.assertTrue(any(b["role"] == "reference" and b["pipeline_id"] == pid for b in ref_info["pipeline"]["bindings"]))
+
+                # Unarchive works cleanly
+                unarch = client.post(f"/api/pipelines/{pid}/archive", json={"archived": False}, headers=headers).json()
+                self.assertFalse(unarch["archived"])
+                self.assertEqual(unarch["archived_at"], 0.0)
+
+        self._with_client(run)
+
 
 if __name__ == "__main__":
     unittest.main()

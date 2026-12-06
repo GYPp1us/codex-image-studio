@@ -538,6 +538,9 @@ async def run(studio,jid):
         refresh_totals(manifest);save_json(manifest_file,manifest)
         studio.write("UPDATE jobs SET status='succeeded',outputs=?,finished=?,error='' WHERE id=? AND status='running'",(json.dumps([result['id']]),time.time(),jid))
         studio.write("UPDATE attempts SET status='succeeded',finished=? WHERE job_id=? AND status='running'",(time.time(),jid))
+        if hasattr(studio, 'pipeline_workflow'):
+            with studio.db() as conn:
+                studio.pipeline_workflow.on_job_succeeded(studio, conn, jid, result)
     except asyncio.CancelledError:
         pending=options.pop('review_approval',None)
         if pending:

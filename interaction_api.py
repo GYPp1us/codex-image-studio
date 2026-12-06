@@ -164,12 +164,16 @@ def register(app, studio):
             True,
         )
         usage_count = int(usage_row['n']) if usage_row else 0
+        pipeline_info = None
+        if hasattr(studio, 'pipeline_workflow'):
+            pipeline_info = studio.pipeline_workflow.asset_provenance(studio, aid)
         return {
             'asset': studio.serialize_asset(asset),
             'job': job,
             'folder': folder,
             'ref_assets': ref_assets,
             'usage_count': usage_count,
+            'pipeline': pipeline_info,
         }
 
     @app.get('/api/batches')
