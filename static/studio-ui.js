@@ -60,7 +60,7 @@ const P={
   pausecircle:'<circle cx="12" cy="12" r="8.8"/><path d="M9.8 9v6M14.2 9v6"/>',
   history:'<path d="M3.5 12a8.5 8.5 0 1 0 2.6-6.1L3.5 8.5"/><path d="M3.5 4v4.5H8"/><path d="M12 7.5V12l3 2"/>',
   foldercheck:'<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M9 13.2 11.2 15.4 15.5 11"/>',
-  chevl:'<path d="M15 6l-6 6 6 6"/>',
+  chevl:'<path d="M15 6l-6 6 6 6"/>',chevu:'<path d="M6 15l6-6 6 6"/>',
 };
 const icon=(n,s=22)=>`<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${P[n]||""}</svg>`;
 function hydrateIcons(root=document){StudioLayout.hydrate(root);$$("[data-ic]",root).forEach(e=>{if(e.firstChild)return;const m=e.dataset.ic.match(/^([a-z]+)(\d*)$/);e.innerHTML=icon(m[1],m[2]?+m[2]:e.classList.contains("qe-send")?18:22);});}
@@ -255,17 +255,24 @@ function updateUpCreate(){
   const seg=$("#mode-seg");if(seg&&!seg.dataset.ready){placeInd(seg,true);seg.dataset.ready=1;}
   updBp();
 }
+function autoSizePrompt(ta){
+  if(!ta||!ta.isConnected)return;
+  const cs=typeof getComputedStyle==='function'?getComputedStyle(ta):null;
+  const minH=parseFloat(cs?.minHeight)||0,maxH=parseFloat(cs?.maxHeight)||0;
+  ta.style.height='auto';
+  const sh=ta.scrollHeight||0;
+  if(!sh){ta.style.height='';return;}
+  const next=Math.max(minH,maxH?Math.min(sh,maxH):sh);
+  ta.style.height=next+'px';
+}
 function genHTML(){const c=S.composer;return `${topBar("创作",modeSeg())}
 <div class="scroll" id="scroll">
   <section class="card" id="prompt-card">
-    <div class="card-head prompt-head"><label class="label" for="prompt">提示词</label><button class="icon-btn prompt-expand" data-act="prompt-full" aria-label="全屏编辑提示词">${icon("expand",17)}</button><span class="grow"></span><button class="clear-btn off" id="clear-btn" data-act="clear-all" aria-label="清空提示词与参考图">${icon("x",14)}清空</button><div id="into"></div></div>
+    <div class="card-head prompt-head"><label class="label" for="prompt">提示词</label><button class="icon-btn prompt-expand" data-act="prompt-full" aria-label="全屏编辑提示词">${icon("expand",17)}</button><span class="muted small composer-ref-count" id="ref-count"></span><span class="grow"></span><button class="clear-btn off" id="clear-btn" data-act="clear-all" aria-label="清空提示词与参考图">${icon("x",14)}清空</button><div id="into"></div></div>
     <div id="template-warning"></div>
     <textarea id="prompt" placeholder="描述你想要的画面…" maxlength="24000">${esc(c.prompt)}</textarea>
+    <div class="ref-strip composer-ref-strip" id="refs"></div>
     ${globalThis.StudioFolders?`<button type="button" class="composer-destination" data-dir="save-target">${icon('folder',18)}<span>保存到</span><strong></strong>${icon('chevr',15)}</button>`:''}
-  </section>
-  <section class="card">
-    <div class="card-head"><span class="label">参考图</span><span class="muted small" id="ref-count"></span></div>
-    <div class="ref-strip" id="refs"></div>
   </section>
   ${typeof StudioQuickSettings!=='undefined'?StudioQuickSettings.html():''}
 </div>
@@ -293,14 +300,18 @@ function updateInto(){
 }
 
 function openComposerPrompt(trigger){
-  const screen=openScreen(`<header class="top scr-top"><button class="icon-btn" data-act="scr-back" aria-label="返回">${icon("back")}</button><h1>编辑提示词</h1><span class="grow"></span><button class="pill-btn strong" data-act="scr-back">完成</button></header><div class="prompt-editor-body"><textarea aria-label="提示词" maxlength="24000" placeholder="描述你想要的画面…">${esc(S.composer.prompt)}</textarea></div>`,{
-    cls:"composer-prompt-editor",onClose:()=>{trigger?.focus({preventScroll:true});StudioService.saveDraft();}
+  app.classList.add("prompt-focus");
+  const screen=openScreen(`<header class="top scr-top"><button class="icon-btn" data-act="scr-back" aria-label="返回">${icon("back")}</button><h1>编辑提示词</h1><span class="grow"></span><button class="pill-btn strong" data-act="scr-back">完成</button></header><div class="prompt-editor-body prompt-focus-panel"><div class="prompt-focus-card"><textarea aria-label="提示词" maxlength="24000" placeholder="描述你想要的画面…">${esc(S.composer.prompt)}</textarea><div class="ref-strip composer-ref-strip" data-focus-refs></div></div></div>`,{
+    cls:"composer-prompt-editor",motion:"focus",onClose:()=>{app.classList.remove("prompt-focus");trigger?.focus({preventScroll:true});StudioService.saveDraft();autoSizePrompt($("#prompt"));}
   });
-  const editor=$("textarea",screen),draft=$("#prompt");
+  const editor=$("textarea",screen),draft=$("#prompt"),focusRefs=$("[data-focus-refs]",screen);
   if(draft){editor.selectionStart=draft.selectionStart;editor.selectionEnd=draft.selectionEnd;}
+  if(focusRefs&&typeof StudioReferences!=='undefined'){
+    StudioReferences.render(focusRefs,{read:()=>S.composer.refs,write:refs=>StudioService.setComposerRefs(refs),add:()=>pickerSheet()});
+  }
   editor.addEventListener("input",()=>{
     S.composer.prompt=editor.value;
-    if(draft?.isConnected)draft.value=editor.value;
+    if(draft?.isConnected){draft.value=editor.value;autoSizePrompt(draft);}
     updateInto();
     $("#clear-btn")?.classList.toggle("off",!(editor.value.trim()||S.composer.refs.length||S.composer.template));
     StudioService.saveDraft();
@@ -315,8 +326,13 @@ function updateCreate(){
   syncChannelSlot();
   $("#clear-btn")?.classList.toggle("off",!(c.prompt.trim()||c.refs.length||c.template));
   const maxRef=typeof StudioChannels!=='undefined'?StudioChannels.maxReferences():8;
-  $("#ref-count").textContent=`${c.refs.length} / ${maxRef}`;
-  StudioReferences.render($("#refs"),{read:()=>S.composer.refs,write:refs=>StudioService.setComposerRefs(refs),add:()=>pickerSheet()});
+  const rc=$("#ref-count");
+  if(rc){rc.textContent=c.refs.length?`${c.refs.length} / ${maxRef}`:'';rc.hidden=!c.refs.length;}
+  const refOpts={read:()=>S.composer.refs,write:refs=>StudioService.setComposerRefs(refs),add:()=>pickerSheet()};
+  StudioReferences.render($("#refs"),refOpts);
+  const focusRefs=$(".composer-prompt-editor [data-focus-refs]");
+  if(focusRefs)StudioReferences.render(focusRefs,refOpts);
+  autoSizePrompt($("#prompt"));
   $("#sum1").textContent=`${c.ratio} · ${c.count} 张`;
   const label=StudioService.backendLabel?.()||StudioService.modelName(c.model);
   const apiSource=typeof StudioQuickSettings!=='undefined'&&StudioQuickSettings.source()==='api';
@@ -1222,7 +1238,7 @@ app.addEventListener("click",async e=>{
   }catch(error){StudioService.report(error);}
 });
 app.addEventListener("input",e=>{
-  if(e.target.id==="prompt"){S.composer.prompt=e.target.value;updateInto();}
+  if(e.target.id==="prompt"){S.composer.prompt=e.target.value;autoSizePrompt(e.target);updateInto();}
   if(e.target.id==="cu-inj")S.upc.inj=e.target.value;
   if(e.target.id==="rd-text")rdInput();
 });
@@ -1266,33 +1282,43 @@ $("#qe-input").addEventListener("focus",()=>{vw.classList.add("qe-on");placeToas
 $("#qe-input").addEventListener("blur",()=>setTimeout(()=>{if(document.activeElement?.id!=="qe-input"){vw.classList.remove("qe-on");placeToast();}},120));
 
 /* ================= full-screen screens ================= */
-function openScreen(html,{cls="",onMount,onClose}={}){
+function openScreen(html,{cls="",motion="slide",onMount,onClose}={}){
   const el=document.createElement("section");el.className="screen "+cls;el.innerHTML=html;$("#screens").append(el);hydrateIcons(el);
   el.classList.toggle("over-viewer",layers.some(layer=>layer.type==="viewer"));
-  el.animate([{transform:"translateX(100%)"},{transform:"none"}],{duration:D(380),easing:E.emph});
-  let drag=null;
-  el.addEventListener("pointerdown",e=>{
-    const edge=e.clientX-el.getBoundingClientRect().left;
-    if(drag||e.button!==0||edge<0||edge>=22||e.target.closest("button,input,textarea,select,a"))return;
-    drag={id:e.pointerId,x:e.clientX,dx:0};
-    el.setPointerCapture(e.pointerId);
-  });
-  el.addEventListener("pointermove",e=>{
-    if(!drag||drag.id!==e.pointerId)return;
-    drag.dx=Math.max(0,(e.clientX-drag.x)/sc());el.style.transform=`translateX(${drag.dx}px)`;
-  });
-  function endDrag(e){
-    if(!drag||drag.id!==e.pointerId)return;
-    const {dx}=drag;drag=null;
-    if(e.type==="pointerup"&&dx>110){el.dataset.x=dx;back();return;}
-    el.style.transform="";
-    if(dx)el.animate([{transform:`translateX(${dx}px)`},{transform:"none"}],{duration:D(240),easing:E.emph});
+  if(motion==="focus"){
+    el.animate([{opacity:0,transform:"scale(.96) translateY(10px)"},{opacity:1,transform:"none"}],{duration:D(320),easing:E.emph});
+  }else{
+    el.animate([{transform:"translateX(100%)"},{transform:"none"}],{duration:D(380),easing:E.emph});
   }
-  for(const type of ["pointerup","pointercancel","lostpointercapture"])el.addEventListener(type,endDrag);
+  let drag=null;
+  if(motion!=="focus"){
+    el.addEventListener("pointerdown",e=>{
+      const edge=e.clientX-el.getBoundingClientRect().left;
+      if(drag||e.button!==0||edge<0||edge>=22||e.target.closest("button,input,textarea,select,a"))return;
+      drag={id:e.pointerId,x:e.clientX,dx:0};
+      el.setPointerCapture(e.pointerId);
+    });
+    el.addEventListener("pointermove",e=>{
+      if(!drag||drag.id!==e.pointerId)return;
+      drag.dx=Math.max(0,(e.clientX-drag.x)/sc());el.style.transform=`translateX(${drag.dx}px)`;
+    });
+    function endDrag(e){
+      if(!drag||drag.id!==e.pointerId)return;
+      const {dx}=drag;drag=null;
+      if(e.type==="pointerup"&&dx>110){el.dataset.x=dx;back();return;}
+      el.style.transform="";
+      if(dx)el.animate([{transform:`translateX(${dx}px)`},{transform:"none"}],{duration:D(240),easing:E.emph});
+    }
+    for(const type of ["pointerup","pointercancel","lostpointercapture"])el.addEventListener(type,endDrag);
+  }
   pushLayer("screen",()=>{
     el.style.pointerEvents="none";onClose?.();
-    const x=+(el.dataset.x||0);
-    el.animate([{transform:`translateX(${x}px)`},{transform:"translateX(100%)"}],{duration:D(260),easing:E.exit,fill:"forwards"}).finished.then(()=>{el.remove();placeToast();});
+    if(motion==="focus"){
+      el.animate([{opacity:1,transform:"none"},{opacity:0,transform:"scale(.965) translateY(8px)"}],{duration:D(240),easing:E.exit,fill:"forwards"}).finished.then(()=>{el.remove();placeToast();});
+    }else{
+      const x=+(el.dataset.x||0);
+      el.animate([{transform:`translateX(${x}px)`},{transform:"translateX(100%)"}],{duration:D(260),easing:E.exit,fill:"forwards"}).finished.then(()=>{el.remove();placeToast();});
+    }
   },el);
   onMount&&onMount(el);placeToast();return el;
 }

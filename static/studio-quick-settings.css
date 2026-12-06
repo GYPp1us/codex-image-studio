@@ -1,6 +1,7 @@
-/* Compact, panel-free quick settings: thin outer outline connects groups, compressed inline numeric controls */
-.quick-settings{margin:0 0 10px;padding:0;background:transparent;border:0;border-radius:0}
-.quick-strip{display:flex;align-items:center;flex-wrap:wrap;gap:6px;padding:2px 0}
+/* Compact, panel-free quick settings: single-row horizontal scroll, thin outer outline connects groups, compressed inline numeric controls */
+.quick-settings{margin:0 0 10px;padding:0;background:transparent;border:0;border-radius:0;min-width:0}
+.quick-strip{display:flex;align-items:center;flex-wrap:nowrap;gap:6px;padding:2px 0;overflow-x:auto;overscroll-behavior-x:contain;scrollbar-width:none;-webkit-overflow-scrolling:touch}
+.quick-strip::-webkit-scrollbar{display:none}
 .quick-chip{display:inline-flex;align-items:center;flex:0 0 auto;min-height:32px;border:1px solid var(--line);border-radius:10px;background:transparent;color:var(--ink-2);text-align:left;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;transition:background var(--d2),border-color var(--d2),box-shadow var(--d1),transform var(--d1)}
 .quick-unit[data-quick-kind=single]{padding:0;border-color:var(--line);background:var(--surface)}
 .quick-single{display:inline-flex;align-items:center;gap:5px;height:30px;padding:0 11px;border-radius:9px;text-align:left;transition:background var(--d1),color var(--d1),transform var(--d1)}
@@ -10,8 +11,8 @@
 .quick-single:active{transform:scale(.96)}
 
 /* Grouped choices: no title, no inner panel fill — connected solely by a clean 1px outer border */
-.quick-unit[data-quick-kind=group]{padding:2px;gap:0;max-width:100%;background:transparent;border:1px solid var(--line);border-radius:10px}
-.quick-choices{display:inline-flex;align-items:center;flex-wrap:wrap;gap:2px}
+.quick-unit[data-quick-kind=group]{padding:2px;gap:0;flex:0 0 auto;background:transparent;border:1px solid var(--line);border-radius:10px}
+.quick-choices{display:inline-flex;align-items:center;flex-wrap:nowrap;gap:2px}
 .quick-choices button{height:28px;min-width:34px;padding:0 9px;border:1px solid transparent;border-radius:7.5px;background:transparent;color:var(--ink-2);font-size:11.5px;font-weight:560;white-space:nowrap;transition:background var(--d1),color var(--d1),border-color var(--d1),transform var(--d1)}
 .quick-choices button:hover:not(:disabled){background:var(--surface-2);color:var(--ink)}
 .quick-choices button:active:not(:disabled){transform:scale(.96)}

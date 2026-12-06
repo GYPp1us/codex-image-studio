@@ -4,6 +4,11 @@ const StudioChrome=(()=>{
   const root=document.documentElement;
   let wanted=false,requested=false,pending=null,savedTheme=null,savedStatus=null,createdStatus=false,epoch=0;
   const nativeAndroid=parseFloat(navigator.userAgent?.match(/ImageStudioAndroid\/([\d.]+)/)?.[1]||'0')>=1.1;
+  const mediaMatches=q=>Boolean(typeof matchMedia==='function'&&matchMedia(q)?.matches);
+  const isStandalone=()=>Boolean(navigator.standalone||mediaMatches('(display-mode: standalone)')||mediaMatches('(display-mode: fullscreen)'));
+  const isLandscape=()=>Boolean(mediaMatches('(min-width:600px) and (min-aspect-ratio:4/3)')||mediaMatches('(orientation: landscape)'));
+  const isBrowserAccess=()=>!nativeAndroid&&!isStandalone();
+  const canHideStatusBar=()=>!isBrowserAccess()&&!isLandscape();
   let port=null,lastState='',frame=0,until=0;
   const fullscreen=()=>document.fullscreenElement||document.webkitFullscreenElement;
   const theme=()=>document.querySelector('meta[name="theme-color"]');
@@ -34,8 +39,9 @@ const StudioChrome=(()=>{
   }
   function syncNative(){
     if(!port)return;
-    const hidden=root.classList.contains('viewer-present');
-    const state=JSON.stringify({viewer:hidden,topColor:hidden?'#0c0c0a':surfaceColor(false),bottomColor:hidden?'#0c0c0a':surfaceColor(true)});
+    const viewerPresent=root.classList.contains('viewer-present');
+    const hideStatusBar=viewerPresent&&!isLandscape();
+    const state=JSON.stringify({viewer:hideStatusBar,topColor:viewerPresent?'#0c0c0a':surfaceColor(false),bottomColor:viewerPresent?'#0c0c0a':surfaceColor(true)});
     if(state===lastState)return;
     try{port.postMessage(state);lastState=state;}catch{port=null;}
   }
@@ -57,11 +63,14 @@ const StudioChrome=(()=>{
     document.addEventListener('studio-theme-change',()=>{syncNative();followChrome();});
     document.addEventListener('visibilitychange',()=>{if(!document.hidden){syncNative();followChrome();}});
   }
+  function restoreStatusMeta(){
+    const meta=status();if(createdStatus)meta?.remove();else if(savedStatus!==null)meta?.setAttribute('content',savedStatus);
+    savedStatus=null;createdStatus=false;
+  }
   function restore(ticket){
     if(wanted||ticket!==epoch)return;root.classList.remove('viewer-present');
     if(savedTheme!==null){theme()?.setAttribute('content',savedTheme);savedTheme=null;}
-    const meta=status();if(createdStatus)meta?.remove();else if(savedStatus!==null)meta?.setAttribute('content',savedStatus);
-    savedStatus=null;createdStatus=false;
+    restoreStatusMeta();
     if(typeof StudioTheme!=='undefined')StudioTheme.refreshChrome();
     syncNative();followChrome();
   }
@@ -75,19 +84,22 @@ const StudioChrome=(()=>{
     wanted=true;epoch++;
     if(savedTheme===null)savedTheme=theme()?.getAttribute('content')||'#f5f4ef';
     root.classList.add('viewer-present');theme()?.setAttribute('content','#0c0c0a');
-    let meta=status();if(!meta){meta=document.createElement('meta');meta.name='apple-mobile-web-app-status-bar-style';document.head.append(meta);createdStatus=true;}
-    else if(savedStatus===null&&!createdStatus)savedStatus=meta.getAttribute('content')||'default';
-    meta.setAttribute('content','black-translucent');
+    const allowImmersive=canHideStatusBar();
+    if(allowImmersive){
+      let meta=status();if(!meta){meta=document.createElement('meta');meta.name='apple-mobile-web-app-status-bar-style';document.head.append(meta);createdStatus=true;}
+      else if(savedStatus===null&&!createdStatus)savedStatus=meta.getAttribute('content')||'default';
+      meta.setAttribute('content','black-translucent');
+    }
     syncNative();
-    if(nativeAndroid)return;
-    const touch=(navigator.maxTouchPoints||0)>0||matchMedia('(pointer: coarse)').matches;
+    if(nativeAndroid||!allowImmersive)return;
+    const touch=(navigator.maxTouchPoints||0)>0||mediaMatches('(pointer: coarse)');
     const request=app.requestFullscreen||app.webkitRequestFullscreen;
     if(!touch||!request||fullscreen()||pending)return;
     // This call stays synchronous so a tile click retains user activation.
     requested=true;
     try{
       const result=app.requestFullscreen?request.call(app,{navigationUI:'hide'}):request.call(app);
-      pending=Promise.resolve(result).then(()=>{pending=null;if(!wanted)return exitOwned();},()=>{pending=null;if(fullscreen()!==app)requested=false;});
+      pending=Promise.resolve(result).then(()=>{pending=null;if(!wanted||!canHideStatusBar())return exitOwned();},()=>{pending=null;if(fullscreen()!==app)requested=false;});
     }catch{requested=false;pending=null;}
   }
   function leaveViewer(){
@@ -95,8 +107,14 @@ const StudioChrome=(()=>{
     return Promise.resolve(pending).then(()=>{if(!wanted&&ticket===epoch)return exitOwned();}).then(()=>{if(fullscreen()!==app)requested=false;restore(ticket);});
   }
   function changed(){
-    if(requested&&fullscreen()===app&&!wanted){const ticket=epoch;exitOwned().then(()=>{requested=false;restore(ticket);});}
+    if(requested&&fullscreen()===app&&(!wanted||!canHideStatusBar())){const ticket=epoch;exitOwned().then(()=>{requested=false;if(!wanted)restore(ticket);});}
     else if(!fullscreen())requested=false;
+  }
+  if(typeof window!=='undefined'&&window.addEventListener){
+    window.addEventListener('resize',()=>{
+      if(wanted&&!canHideStatusBar()){restoreStatusMeta();exitOwned().then(()=>{if(!fullscreen())requested=false;});}
+      syncNative();
+    });
   }
   document.addEventListener('fullscreenchange',changed);document.addEventListener('webkitfullscreenchange',changed);
   return {enterViewer,leaveViewer};

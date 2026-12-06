@@ -45,12 +45,39 @@ def _canonical_params(params: dict[str, Any] | None) -> dict[str, Any]:
     return clean
 
 
-def canonical_spec_hash(kind: str, prompt: str, deps: list[str], static_refs: list[str], params: dict[str, Any] | None) -> str:
+def normalize_ref_order(deps: list[str], static_refs: list[str], raw_order: list[str] | None = None) -> list[str]:
+    valid_deps = list(dict.fromkeys(str(d) for d in (deps or []) if d))
+    valid_static = list(dict.fromkeys(str(r) for r in (static_refs or []) if r))
+    valid_set = {f"dep:{d}" for d in valid_deps} | {f"static:{r}" for r in valid_static}
+    out: list[str] = []
+    seen: set[str] = set()
+    for tok in raw_order or []:
+        t = str(tok or "").strip()
+        if t in valid_set and t not in seen:
+            out.append(t)
+            seen.add(t)
+    for d in valid_deps:
+        t = f"dep:{d}"
+        if t not in seen:
+            out.append(t)
+            seen.add(t)
+    for r in valid_static:
+        t = f"static:{r}"
+        if t not in seen:
+            out.append(t)
+            seen.add(t)
+    return out
+
+
+def canonical_spec_hash(kind: str, prompt: str, deps: list[str], static_refs: list[str], params: dict[str, Any] | None, ref_order: list[str] | None = None) -> str:
+    d_list = list(dict.fromkeys(str(d) for d in (deps or []) if d))
+    s_list = list(dict.fromkeys(str(r) for r in (static_refs or []) if r))
     payload = {
         "kind": kind if kind in VALID_KINDS else "image",
         "prompt": str(prompt or "").strip(),
-        "deps": sorted(dict.fromkeys(str(d) for d in (deps or []) if d)),
-        "static_refs": list(dict.fromkeys(str(r) for r in (static_refs or []) if r)),
+        "deps": d_list,
+        "static_refs": s_list,
+        "ref_order": normalize_ref_order(d_list, s_list, ref_order),
         "params": _canonical_params(params),
     }
     raw = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
@@ -209,8 +236,9 @@ def normalize_pipeline_data(raw: dict[str, Any] | None) -> dict[str, Any]:
             prompt = str(sp.get("prompt") or "")[:24000]
             deps = list(dict.fromkeys(str(d).strip().upper() for d in (sp.get("deps") or []) if d and str(d).strip().upper() != sid))
             static_refs = list(dict.fromkeys(str(r).strip() for r in (sp.get("static_refs") or []) if r))[:8]
+            ref_order = normalize_ref_order(deps, static_refs, sp.get("ref_order"))
             params = sp.get("params") if isinstance(sp.get("params"), dict) else {}
-            sh = canonical_spec_hash(kind, prompt, deps, static_refs, params)
+            sh = canonical_spec_hash(kind, prompt, deps, static_refs, params, ref_order)
             arts: list[dict[str, Any]] = []
             used_m: set[int] = set()
             for a_idx, a in enumerate(sp.get("artifacts") or [], start=1):
@@ -236,6 +264,7 @@ def normalize_pipeline_data(raw: dict[str, Any] | None) -> dict[str, Any]:
                 "prompt": prompt,
                 "deps": deps,
                 "static_refs": static_refs,
+                "ref_order": ref_order,
                 "params": params,
                 "spec_hash": sh,
                 "artifacts": arts,
@@ -268,7 +297,8 @@ def normalize_pipeline_data(raw: dict[str, Any] | None) -> dict[str, Any]:
             cleaned = [d for d in sp["deps"] if d in valid_ids and d != s["id"]]
             if cleaned != sp["deps"]:
                 sp["deps"] = cleaned
-                sp["spec_hash"] = canonical_spec_hash(s["kind"], sp["prompt"], sp["deps"], sp["static_refs"], sp["params"])
+                sp["ref_order"] = normalize_ref_order(sp["deps"], sp["static_refs"], sp.get("ref_order"))
+                sp["spec_hash"] = canonical_spec_hash(s["kind"], sp["prompt"], sp["deps"], sp["static_refs"], sp["params"], sp["ref_order"])
 
     steps = auto_sort_steps(steps)
     while step_code(max_seq) in valid_ids or max_seq <= len(steps):
@@ -538,7 +568,7 @@ async def _dispatch_step(mod, session, pid: str, step_id: str, run_body: StepRun
         raise HTTPException(400, f"步骤 {step_id} 的提示词不能为空")
 
     based_on: dict[str, str] = {}
-    dynamic_refs: list[str] = []
+    dep_assets: dict[str, str] = {}
     for dep_id in sp.get("deps") or []:
         up = by_id.get(dep_id)
         if not up:
@@ -547,9 +577,18 @@ async def _dispatch_step(mod, session, pid: str, step_id: str, run_body: StepRun
         if not up_art or not up_art.get("asset_id"):
             raise HTTPException(409, f"上游步骤 {dep_id} 尚未生成结果，请先运行 {dep_id}")
         based_on[dep_id] = head_key(up)
-        dynamic_refs.append(up_art["asset_id"])
+        dep_assets[dep_id] = up_art["asset_id"]
 
-    refs = list(dict.fromkeys([*dynamic_refs, *(sp.get("static_refs") or [])]))
+    ordered_tokens = normalize_ref_order(sp.get("deps") or [], sp.get("static_refs") or [], sp.get("ref_order"))
+    ordered_refs: list[str] = []
+    for tok in ordered_tokens:
+        if tok.startswith("dep:"):
+            aid = dep_assets.get(tok[4:])
+            if aid:
+                ordered_refs.append(aid)
+        elif tok.startswith("static:"):
+            ordered_refs.append(tok[7:])
+    refs = list(dict.fromkeys(ordered_refs))
     params = dict(sp.get("params") or {})
     ratio = str(params.get("ratio") or "auto")
     if ratio == "自动":

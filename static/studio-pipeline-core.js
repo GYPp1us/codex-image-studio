@@ -65,12 +65,30 @@
     return [...new Set((list || []).filter(Boolean).map(String))];
   }
 
-  function canonicalSpecKey(kind, prompt, deps, staticRefs, params) {
+  function normalizeRefOrder(deps, staticRefs, rawOrder) {
+    const dList = uniqueList(deps);
+    const sList = uniqueList(staticRefs);
+    const valid = new Set([...dList.map(d => `dep:${d}`), ...sList.map(r => `static:${r}`)]);
+    const out = [];
+    const seen = new Set();
+    for (const tok of (rawOrder || [])) {
+      const t = String(tok || "");
+      if (valid.has(t) && !seen.has(t)) { out.push(t); seen.add(t); }
+    }
+    for (const d of dList) { const t = `dep:${d}`; if (!seen.has(t)) { out.push(t); seen.add(t); } }
+    for (const r of sList) { const t = `static:${r}`; if (!seen.has(t)) { out.push(t); seen.add(t); } }
+    return out;
+  }
+
+  function canonicalSpecKey(kind, prompt, deps, staticRefs, params, refOrder) {
+    const dList = uniqueList(deps);
+    const sList = uniqueList(staticRefs);
     return JSON.stringify({
       kind: VALID_KINDS.includes(kind) ? kind : "image",
       prompt: String(prompt || "").trim(),
-      deps: uniqueList(deps).sort(),
-      static_refs: uniqueList(staticRefs),
+      deps: dList,
+      static_refs: sList,
+      ref_order: normalizeRefOrder(dList, sList, refOrder),
       params: canonicalParams(params),
     });
   }
@@ -95,7 +113,7 @@
     return (h1 >>> 0).toString(16).padStart(8, "0") + (h2 >>> 0).toString(16).padStart(8, "0");
   }
 
-  const specHash = (kind, prompt, deps, staticRefs, params) => fnv64Hex(canonicalSpecKey(kind, prompt, deps, staticRefs, params));
+  const specHash = (kind, prompt, deps, staticRefs, params, refOrder) => fnv64Hex(canonicalSpecKey(kind, prompt, deps, staticRefs, params, refOrder));
   const stateHash = (basedOn) => fnv64Hex(canonicalStateKey(basedOn));
 
   function activeSpecOf(step) {
@@ -285,10 +303,11 @@
     const rawDeps = patch.deps !== undefined ? patch.deps : (curSpec.deps || []);
     const nextDeps = uniqueList(rawDeps).filter(d => !blocked.has(d) && steps.some(x => x.id === d));
     const nextStaticRefs = patch.static_refs !== undefined ? uniqueList(patch.static_refs).slice(0, 8) : [...(curSpec.static_refs || [])];
+    const nextRefOrder = normalizeRefOrder(nextDeps, nextStaticRefs, patch.ref_order !== undefined ? patch.ref_order : curSpec.ref_order);
     const nextParams = patch.params !== undefined ? { ...patch.params } : { ...(curSpec.params || {}) };
 
-    const nextKey = canonicalSpecKey(nextKind, nextPrompt, nextDeps, nextStaticRefs, nextParams);
-    const curKey = canonicalSpecKey(step.kind, curSpec.prompt, curSpec.deps, curSpec.static_refs, curSpec.params);
+    const nextKey = canonicalSpecKey(nextKind, nextPrompt, nextDeps, nextStaticRefs, nextParams, nextRefOrder);
+    const curKey = canonicalSpecKey(step.kind, curSpec.prompt, curSpec.deps, curSpec.static_refs, curSpec.params, curSpec.ref_order);
     if (nextKey === curKey && nextKind === step.kind) {
       return { changed: false, reusedSpec: false, v: curSpec.v };
     }
@@ -296,7 +315,7 @@
     step.kind = nextKind;
     // Check if ANY existing spec matches this canonical hash -> reuse that branch!
     const existing = (step.specs || []).find(sp =>
-      canonicalSpecKey(nextKind, sp.prompt, sp.deps, sp.static_refs, sp.params) === nextKey
+      canonicalSpecKey(nextKind, sp.prompt, sp.deps, sp.static_refs, sp.params, sp.ref_order) === nextKey
     );
     if (existing) {
       step.active_spec = existing.v;
@@ -311,8 +330,9 @@
       curSpec.prompt = nextPrompt;
       curSpec.deps = nextDeps;
       curSpec.static_refs = nextStaticRefs;
+      curSpec.ref_order = nextRefOrder;
       curSpec.params = nextParams;
-      curSpec.spec_hash = specHash(nextKind, nextPrompt, nextDeps, nextStaticRefs, nextParams);
+      curSpec.spec_hash = specHash(nextKind, nextPrompt, nextDeps, nextStaticRefs, nextParams, nextRefOrder);
       pipeline.steps = autoSort(steps);
       const autoMatched = autoMatchDownstream(pipeline);
       return { changed: true, reusedSpec: false, inPlace: true, v: curSpec.v, autoMatched };
@@ -325,8 +345,9 @@
       prompt: nextPrompt,
       deps: nextDeps,
       static_refs: nextStaticRefs,
+      ref_order: nextRefOrder,
       params: nextParams,
-      spec_hash: specHash(nextKind, nextPrompt, nextDeps, nextStaticRefs, nextParams),
+      spec_hash: specHash(nextKind, nextPrompt, nextDeps, nextStaticRefs, nextParams, nextRefOrder),
       artifacts: [],
     });
     step.active_spec = nextV;
@@ -462,6 +483,7 @@
     LANE_GLYPHS,
     stepCode,
     canonicalParams,
+    normalizeRefOrder,
     canonicalSpecKey,
     canonicalStateKey,
     specHash,

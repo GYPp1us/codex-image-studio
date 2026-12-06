@@ -158,3 +158,35 @@ test("bespoke geometric micro-icons use custom SVG paths with zero Unicode geome
   assert.equal(/[●◆■▲]/.test(src), false, "studio-pipeline.js must never use Unicode geometric characters");
   assert.equal(/\sstyle=/.test(src), false, "studio-pipeline.js must not emit inline style attributes under strict CSP");
 });
+
+test("reordering interleaved dynamic and static references persists exact order and reuses spec hash on revert", () => {
+  const p = samplePipeline();
+  const r1 = core.applyStepEdit(p, "E", {
+    deps: ["B", "C"],
+    static_refs: ["ref_x"],
+    ref_order: ["dep:B", "static:ref_x", "dep:C"],
+  });
+  assert.equal(r1.changed, true);
+  assert.deepEqual(core.activeSpecOf(p.steps.find(s => s.id === "E")).ref_order, ["dep:B", "static:ref_x", "dep:C"]);
+
+  const vAfterAdd = p.steps.find(s => s.id === "E").active_spec;
+  // Simulate execution so subsequent reorder mints a new version
+  core.activeSpecOf(p.steps.find(s => s.id === "E")).artifacts.push({ m: 1, asset_id: "img_reord", based_on: { B: "v2/1", C: "v1/1" } });
+
+  const r2 = core.applyStepEdit(p, "E", {
+    deps: ["C", "B"],
+    static_refs: ["ref_x"],
+    ref_order: ["static:ref_x", "dep:C", "dep:B"],
+  });
+  assert.equal(r2.minted, true);
+  assert.deepEqual(core.activeSpecOf(p.steps.find(s => s.id === "E")).ref_order, ["static:ref_x", "dep:C", "dep:B"]);
+
+  // Revert back to original interleaved order -> reuses prior spec vAfterAdd!
+  const r3 = core.applyStepEdit(p, "E", {
+    deps: ["B", "C"],
+    static_refs: ["ref_x"],
+    ref_order: ["dep:B", "static:ref_x", "dep:C"],
+  });
+  assert.equal(r3.reusedSpec, true);
+  assert.equal(p.steps.find(s => s.id === "E").active_spec, vAfterAdd);
+});

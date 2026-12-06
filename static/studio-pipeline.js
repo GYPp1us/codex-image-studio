@@ -11,11 +11,21 @@ const StudioPipeline = (() => {
   let selectedId = null;
   let inspTab = "edit"; // 'edit' | 'versions'
   let refMenuOpen = false;
+  let refPopoverEl = null;
+  let refPopoverAnchor = null;
   let loaded = false;
   let loadingPromise = null;
   let saveTimer = null;
   let mobileSheet = null;
+  let focusEditor = null;
   let resizeObs = null;
+  let cardPress = null;
+  let suppressCardClickUntil = 0;
+  let refDrag = null;
+  let suppressRefClickUntil = 0;
+  const expandedSpecs = new Set();
+  const expandedSpecArts = new Set();
+  let verMatchOnly = false;
 
   const current = () => list.find(p => p.id === activeId) || list[0] || null;
   const assetOf = (p, aid) => p?.assets?.[aid] || (typeof img === "function" ? img(aid) : null);
@@ -245,7 +255,7 @@ const StudioPipeline = (() => {
       stateEl = `<button type="button" class="pipe-state stale" data-pipe="run-step" data-id="${esc(s.id)}">${icon("stale", 12)}重跑</button>`;
     } else if (art?.asset_id) {
       metaEl = `<div class="pipe-out-meta"><b>${esc(art.dims || "已生成")}</b><span>${esc(metaSub)}</span></div>`;
-      stateEl = `<span class="pipe-state ok">${icon("fresh", 13)}最新</span>`;
+      stateEl = `<div class="pipe-foot-acts"><span class="pipe-state ok">${icon("fresh", 13)}最新</span><button type="button" class="pipe-state reroll" data-pipe="run-step" data-id="${esc(s.id)}" aria-label="重抽本步">${icon("refresh", 11.5)}重抽</button></div>`;
     } else if (s.last_error) {
       metaEl = `<div class="pipe-out-meta err"><b>${esc(s.last_error)}</b><span>${esc(metaSub)}</span></div>`;
       stateEl = `<button type="button" class="pipe-state stale" data-pipe="run-step" data-id="${esc(s.id)}">${icon("play", 11)}重试</button>`;
@@ -260,7 +270,7 @@ const StudioPipeline = (() => {
       <div class="pipe-card-in">
         <div class="pipe-card-head">
           <span class="pipe-step-id" ${badgeAttr}>${laneIcon(lane, 9.5)}${esc(s.id)}${kindSuffix}</span>
-          <p class="pipe-prompt${promptTxt ? "" : " empty"}">${esc(promptTxt || "点击编写本步提示词…")}</p>
+          <p class="pipe-prompt${promptTxt ? "" : " is-empty"}">${esc(promptTxt || "点击编写本步提示词…")}</p>
           ${verControl}
         </div>
         ${depsHTML}
@@ -269,71 +279,97 @@ const StudioPipeline = (() => {
     </article>`;
   }
 
-  function inspectorBodyHTML(p, s, laneOf) {
+  function refStripInnerHTML(p, s, laneOf) {
     const core = C();
     const sp = core.activeSpecOf(s);
     const staleDeps = core.staleDepsOf(p.steps, s);
-    const isPending = (s.pending_jobs || []).length > 0;
-
-    if (inspTab === "versions") {
-      return [...(s.specs || [])].reverse().map(spec => {
-        const isSpecActive = spec.v === s.active_spec;
-        const depTags = (spec.deps || []).length
-          ? spec.deps.map(d => `<span class="pipe-vg-tag" data-lane="${(laneOf.get(d) ?? 0) % 4}">${laneIcon(laneOf.get(d) ?? 0, 8.5)}${esc(d)}</span>`).join("")
-          : '<span class="pipe-vg-tag">起始</span>';
-        const arts = spec.artifacts || [];
-        const artGrid = arts.length
-          ? `<div class="pipe-art-grid">${arts.map(a => {
-              const on = isSpecActive && a.m === s.active_art;
-              const u = a.asset_id ? thumbOf(p, a.asset_id) : "";
-              const entries = Object.entries(a.based_on || {});
-              const prov = entries.length
-                ? entries.map(([k, v]) => {
-                    const [sv, sm] = String(v).replace(/^v/, "").split("/");
-                    return `<span class="pipe-inline-tag" data-lane="${(laneOf.get(k) ?? 0) % 4}">${laneIcon(laneOf.get(k) ?? 0, 7.5)}${esc(k)} ${verHTML(sv || 1, sm || 0)}</span>`;
-                  }).join("·")
-                : "无上游";
-              return `<button type="button" class="pipe-art-cell${on ? " on" : ""}" data-pipe="pick-ver" data-id="${esc(s.id)}" data-v="${spec.v}" data-m="${a.m}">
-                <span class="art-img">${u ? `<img src="${esc(u)}" alt="" loading="lazy" decoding="async">` : icon("sparkle", 16)}</span>
-                <b>${verHTML(spec.v, a.m)}${on ? icon("fresh", 12) : ""}</b>
-                <small>${prov}</small>
-              </button>`;
-            }).join("")}</div>`
-          : `<div class="pipe-art-empty">此配方尚未运行</div>`;
-        return `<div class="pipe-ver-group${isSpecActive ? " active-spec" : ""}">
-          <div class="pipe-vg-head"><b>v${spec.v} ${depTags}</b><span class="pipe-vg-count">${arts.length} 张</span></div>
-          <p class="pipe-vg-prompt">${esc(spec.prompt || "未填提示词")}</p>
-          ${artGrid}
+    const ordered = core.normalizeRefOrder(sp.deps || [], sp.static_refs || [], sp.ref_order);
+    const itemsHTML = ordered.map((tok, idx) => {
+      if (tok.startsWith("dep:")) {
+        const did = tok.slice(4);
+        const srcStep = p.steps.find(x => x.id === did);
+        if (!srcStep) return "";
+        const l = laneOf.get(did) ?? 0;
+        const srcArt = core.activeArtOf(srcStep);
+        const u = srcArt?.asset_id ? thumbOf(p, srcArt.asset_id) : "";
+        const changed = staleDeps.includes(did);
+        return `<div class="pipe-ref-item dyn${changed ? " dyn-stale" : ""}" data-pipe-ref="${esc(tok)}" data-step-id="${esc(s.id)}" ${srcArt?.asset_id ? `data-asset-id="${esc(srcArt.asset_id)}"` : ""} tabindex="0" aria-label="前置参考 ${esc(srcStep.id)} 第 ${idx + 1} 位，长按或 Alt 加左右键排序">
+          ${u ? `<img src="${esc(u)}" alt="" draggable="false" loading="lazy" decoding="async">` : laneIcon(l, 20)}
+          <span class="pipe-ref-idx">${idx + 1}</span>
+          <span class="tag">${laneIcon(l, 8)}${esc(srcStep.id)} ${verHTML(srcStep.active_spec, srcStep.active_art || 0)}</span>
+          <button type="button" class="rm" data-pipe="rm-dep" data-id="${esc(s.id)}" data-dep="${esc(did)}" aria-label="移除前置 ${esc(did)}">${icon("x", 10)}</button>
         </div>`;
-      }).join("");
+      }
+      if (tok.startsWith("static:")) {
+        const aid = tok.slice(7);
+        const u = thumbOf(p, aid);
+        return `<div class="pipe-ref-item" data-pipe-ref="${esc(tok)}" data-step-id="${esc(s.id)}" data-asset-id="${esc(aid)}" tabindex="0" aria-label="参考图第 ${idx + 1} 位，长按或 Alt 加左右键排序">
+          ${u ? `<img src="${esc(u)}" alt="" draggable="false" loading="lazy" decoding="async">` : icon("assets", 20)}
+          <span class="pipe-ref-idx">${idx + 1}</span>
+          <button type="button" class="rm" data-pipe="rm-static" data-id="${esc(s.id)}" data-asset="${esc(aid)}" aria-label="移除参考图">${icon("x", 10)}</button>
+        </div>`;
+      }
+      return "";
+    }).join("");
+    return `${itemsHTML}<button type="button" class="pipe-ref-add${refMenuOpen ? " open" : ""}" data-pipe="toggle-ref-menu" data-id="${esc(s.id)}" aria-expanded="${refMenuOpen}">${icon("plus", 18)}<span>添加</span></button>`;
+  }
+
+  function closeRefPopover(repaintBtn = true) {
+    refMenuOpen = false;
+    refPopoverAnchor = null;
+    if (refPopoverEl) {
+      refPopoverEl.remove();
+      refPopoverEl = null;
     }
+    if (repaintBtn) {
+      $$('[data-pipe="toggle-ref-menu"]').forEach(b => {
+        b.classList.remove("open");
+        b.setAttribute("aria-expanded", "false");
+      });
+    }
+  }
 
-    const dynThumbs = (sp.deps || []).map(did => {
-      const srcStep = p.steps.find(x => x.id === did);
-      if (!srcStep) return "";
-      const l = laneOf.get(did) ?? 0;
-      const srcArt = core.activeArtOf(srcStep);
-      const u = srcArt?.asset_id ? thumbOf(p, srcArt.asset_id) : "";
-      const changed = staleDeps.includes(did);
-      return `<div class="pipe-ref-item dyn${changed ? " dyn-stale" : ""}">
-        ${u ? `<img src="${esc(u)}" alt="" loading="lazy" decoding="async">` : laneIcon(l, 16)}
-        <span class="tag">${laneIcon(l, 7.5)}${esc(srcStep.id)} ${verHTML(srcStep.active_spec, srcStep.active_art || 0)}</span>
-        <button type="button" class="rm" data-pipe="rm-dep" data-id="${esc(s.id)}" data-dep="${esc(did)}" aria-label="移除前置 ${esc(did)}">${icon("x", 9)}</button>
-      </div>`;
-    }).join("");
+  function positionRefPopover(pop, anchor) {
+    if (!pop || !anchor || !anchor.isConnected) return;
+    const ar = anchor.getBoundingClientRect();
+    const vw = window.innerWidth || 390;
+    const vh = window.innerHeight || 800;
+    const pad = 12;
+    const w = Math.min(312, Math.max(236, vw - pad * 2));
+    pop.style.width = w + "px";
+    const ph = Math.min(280, pop.offsetHeight || 220);
+    let left = ar.left;
+    if (left + w > vw - pad) left = vw - pad - w;
+    if (left < pad) left = pad;
+    let top = ar.bottom + 8;
+    if (top + ph > vh - pad && ar.top - ph - 8 >= pad) {
+      top = ar.top - ph - 8;
+    } else if (top + ph > vh - pad) {
+      top = Math.max(pad, vh - pad - ph);
+    }
+    pop.style.left = Math.round(left) + "px";
+    pop.style.top = Math.round(top) + "px";
+  }
 
-    const staticThumbs = (sp.static_refs || []).map(aid => {
-      const u = thumbOf(p, aid);
-      return `<div class="pipe-ref-item">
-        ${u ? `<img src="${esc(u)}" alt="" loading="lazy" decoding="async">` : icon("assets", 16)}
-        <button type="button" class="rm" data-pipe="rm-static" data-id="${esc(s.id)}" data-asset="${esc(aid)}" aria-label="移除参考图">${icon("x", 9)}</button>
-      </div>`;
-    }).join("");
-
+  function syncRefPopover() {
+    if (!refMenuOpen) {
+      if (refPopoverEl) { refPopoverEl.remove(); refPopoverEl = null; }
+      return;
+    }
+    const p = current();
+    const s = p?.steps.find(x => x.id === selectedId);
+    if (!p || !s) { closeRefPopover(false); return; }
+    const core = C();
+    const sp = core.activeSpecOf(s);
+    const { laneOf } = core.assignLanes(p.steps);
     const blocked = core.descendantsOf(p.steps, s.id);
-    const candidates = p.steps.filter(x => x.id !== s.id);
-    const submenuHTML = refMenuOpen ? `<div class="pipe-ref-submenu" id="pipe-ref-submenu">
-      <div class="pipe-sub-head"><span>前置步骤输出（动态引用）</span><button type="button" data-pipe="toggle-ref-menu" aria-label="收起">${icon("x", 13)}</button></div>
+    const depsSet = new Set(sp.deps || []);
+    const candidates = p.steps.filter(x => x.id !== s.id).sort((a, b) => {
+      const ra = depsSet.has(a.id) ? 0 : (blocked.has(a.id) ? 2 : 1);
+      const rb = depsSet.has(b.id) ? 0 : (blocked.has(b.id) ? 2 : 1);
+      return ra - rb || (a.manual_order || 0) - (b.manual_order || 0);
+    });
+    const inner = `<div class="pipe-sub-head"><span>前置步骤输出（动态引用）</span><button type="button" data-pipe="close-ref-menu" aria-label="收起">${icon("x", 13)}</button></div>
       <div class="pipe-sub-list">${candidates.length ? candidates.map(c => {
         const on = (sp.deps || []).includes(c.id);
         const isDesc = blocked.has(c.id);
@@ -346,27 +382,109 @@ const StudioPipeline = (() => {
           ${on ? icon("check", 13) : ""}
         </button>`;
       }).join("") : '<span class="pipe-sub-empty">暂无其他前置步骤</span>'}</div>
-      <button type="button" class="pipe-sub-static" data-pipe="pick-static" data-id="${esc(s.id)}">${icon("imgplus", 14)}从资产 / 参考图库选择或上传</button>
-    </div>` : "";
+      <button type="button" class="pipe-sub-static" data-pipe="pick-static" data-id="${esc(s.id)}">${icon("imgplus", 14)}从资产 / 参考图库选择或上传</button>`;
 
-    const curRatio = sp.params?.ratio === "auto" || !sp.params?.ratio ? "自动" : sp.params.ratio;
-    const curCount = Math.max(1, Math.min(20, Number(sp.params?.count) || 1));
-    const curFactor = Number(sp.params?.factor) || 4;
-    const curSize = sp.params?.size && sp.params.size !== "auto" ? sp.params.size : "自动";
+    if (!refPopoverEl || !refPopoverEl.isConnected) {
+      refPopoverEl = document.createElement("div");
+      refPopoverEl.className = "pipe-ref-submenu pipe-ref-popover";
+      refPopoverEl.id = "pipe-ref-submenu";
+      refPopoverEl.setAttribute("role", "dialog");
+      refPopoverEl.setAttribute("aria-label", "添加参考图或前置步骤");
+      app.append(refPopoverEl);
+    }
+    refPopoverEl.innerHTML = inner;
+    hydrateIcons(refPopoverEl);
+    const anchor = refPopoverAnchor?.isConnected
+      ? refPopoverAnchor
+      : $(`[data-pipe="toggle-ref-menu"][data-id="${s.id}"]`);
+    if (anchor) {
+      refPopoverAnchor = anchor;
+      positionRefPopover(refPopoverEl, anchor);
+    }
+  }
 
-    const qsHTML = s.kind === "upscale"
-      ? `<div class="pipe-qs-bar">
-          <div class="pipe-qs-group" role="group" aria-label="超分倍率">${FACTORS.map(f => `<button type="button" class="${curFactor === f ? "on" : ""}" data-pipe="set-param" data-id="${esc(s.id)}" data-k="factor" data-v="${f}">${f}×</button>`).join("")}</div>
-        </div>`
-      : `<div class="pipe-qs-bar">
-          <div class="pipe-qs-group" role="group" aria-label="画幅">${RATIOS.map(r => `<button type="button" class="${curRatio === r ? "on" : ""}" data-pipe="set-param" data-id="${esc(s.id)}" data-k="ratio" data-v="${esc(r)}">${esc(r)}</button>`).join("")}</div>
-          ${s.kind === "image" ? `<div class="pipe-qs-num" role="group" aria-label="数量"><span>数量</span><div class="pipe-mini-stepper"><button type="button" data-pipe="step-count" data-id="${esc(s.id)}" data-d="-1" ${curCount <= 1 ? "disabled" : ""} aria-label="减少">${icon("minus", 12)}</button><output>${curCount}张</output><button type="button" data-pipe="step-count" data-id="${esc(s.id)}" data-d="1" ${curCount >= 20 ? "disabled" : ""} aria-label="增加">${icon("plus", 12)}</button></div></div>` : ""}
-          <div class="pipe-qs-group" role="group" aria-label="增强开关">
-            <button type="button" class="${sp.params?.polish ? "on" : ""}" data-pipe="toggle-param" data-id="${esc(s.id)}" data-k="polish">润色</button>
-            <button type="button" class="${sp.params?.transparent ? "on" : ""}" data-pipe="toggle-param" data-id="${esc(s.id)}" data-k="transparent">透明</button>
-          </div>
+  function inspectorBodyHTML(p, s, laneOf) {
+    const core = C();
+    const sp = core.activeSpecOf(s);
+    const staleDeps = core.staleDepsOf(p.steps, s);
+    const isPending = (s.pending_jobs || []).length > 0;
+
+    if (inspTab === "versions") {
+      const allSpecs = [...(s.specs || [])].reverse();
+      const totalArts = allSpecs.reduce((n, spec) => n + (spec.artifacts || []).length, 0);
+      const byId = new Map(p.steps.map(x => [x.id, x]));
+      const curUpHeads = {};
+      for (const d of (sp.deps || [])) {
+        const up = byId.get(d);
+        const hk = up ? core.headKey(up) : "";
+        if (hk) curUpHeads[d] = hk;
+      }
+      const hasUpFilter = Object.keys(curUpHeads).length > 0 && totalArts > 4;
+      const matchesCurrentUp = (a) => {
+        const bo = a.based_on || {};
+        return Object.entries(curUpHeads).every(([k, v]) => bo[k] === v);
+      };
+      const matchedCount = hasUpFilter
+        ? allSpecs.reduce((n, spec) => n + (spec.artifacts || []).filter(matchesCurrentUp).length, 0)
+        : totalArts;
+
+      const filterBar = hasUpFilter ? `<div class="pipe-ver-toolbar">
+        <button type="button" class="pipe-ver-filter${!verMatchOnly ? " on" : ""}" data-pipe="ver-filter" data-v="all">全部 (${totalArts})</button>
+        <button type="button" class="pipe-ver-filter${verMatchOnly ? " on" : ""}" data-pipe="ver-filter" data-v="match">匹配当前上游 (${matchedCount})</button>
+      </div>` : "";
+
+      const groupsHTML = allSpecs.map(spec => {
+        const isSpecActive = spec.v === s.active_spec;
+        const specKey = `${s.id}:${spec.v}`;
+        const isExpanded = isSpecActive || expandedSpecs.has(specKey);
+        const depTags = (spec.deps || []).length
+          ? spec.deps.map(d => `<span class="pipe-vg-tag" data-lane="${(laneOf.get(d) ?? 0) % 4}">${laneIcon(laneOf.get(d) ?? 0, 8.5)}${esc(d)}</span>`).join("")
+          : '<span class="pipe-vg-tag">起始</span>';
+        const rawArts = [...(spec.artifacts || [])].reverse(); // Newest draws first!
+        const arts = (hasUpFilter && verMatchOnly) ? rawArts.filter(matchesCurrentUp) : rawArts;
+        const PREVIEW_LIMIT = 6;
+        const showAllArts = expandedSpecArts.has(specKey) || arts.length <= PREVIEW_LIMIT;
+        let visibleArts = showAllArts ? arts : arts.slice(0, PREVIEW_LIMIT);
+        if (!showAllArts && isSpecActive && s.active_art) {
+          const activeItem = arts.find(a => a.m === s.active_art);
+          if (activeItem && !visibleArts.some(a => a.m === s.active_art)) {
+            visibleArts = [activeItem, ...visibleArts.slice(0, PREVIEW_LIMIT - 1)];
+          }
+        }
+        const hiddenCount = arts.length - visibleArts.length;
+        const artGrid = arts.length
+          ? `<div class="pipe-art-grid">${visibleArts.map(a => {
+              const on = isSpecActive && a.m === s.active_art;
+              const u = a.asset_id ? thumbOf(p, a.asset_id) : "";
+              const entries = Object.entries(a.based_on || {});
+              const prov = entries.length
+                ? entries.map(([k, v]) => {
+                    const [sv, sm] = String(v).replace(/^v/, "").split("/");
+                    return `<span class="pipe-inline-tag" data-lane="${(laneOf.get(k) ?? 0) % 4}">${laneIcon(laneOf.get(k) ?? 0, 7.5)}${esc(k)} ${verHTML(sv || 1, sm || 0)}</span>`;
+                  }).join("·")
+                : "无上游";
+              return `<button type="button" class="pipe-art-cell${on ? " on" : ""}" data-pipe="pick-ver" data-id="${esc(s.id)}" data-v="${spec.v}" data-m="${a.m}">
+                <span class="art-img">${u ? `<img src="${esc(u)}" alt="" loading="lazy" decoding="async">` : icon("sparkle", 18)}</span>
+                <b>${verHTML(spec.v, a.m)}${on ? icon("fresh", 12) : ""}</b>
+                <small>${prov}</small>
+              </button>`;
+            }).join("")}</div>${arts.length > PREVIEW_LIMIT ? `<button type="button" class="pipe-ver-more" data-pipe="toggle-spec-arts" data-key="${esc(specKey)}">${showAllArts ? "收起历史抽卡" : `展开其余 ${hiddenCount} 张（共 ${arts.length} 张）`}${icon(showAllArts ? "chevu" : "chevd", 12)}</button>` : ""}`
+          : `<div class="pipe-art-empty">${(hasUpFilter && verMatchOnly && rawArts.length) ? "此配方下暂无匹配当前上游的抽卡" : "此配方尚未运行"}</div>`;
+
+        return `<div class="pipe-ver-group${isSpecActive ? " active-spec" : ""}${isExpanded ? " open" : " collapsed"}">
+          <button type="button" class="pipe-vg-head-btn" data-pipe="toggle-spec-group" data-key="${esc(specKey)}" aria-expanded="${isExpanded}">
+            <b>v${spec.v} ${depTags}</b>
+            <span class="pipe-vg-right"><span class="pipe-vg-count">${arts.length} 张</span>${isSpecActive ? "" : icon(isExpanded ? "chevu" : "chevd", 12)}</span>
+          </button>
+          <p class="pipe-vg-prompt">${esc(spec.prompt || "未填提示词")}</p>
+          ${isExpanded ? artGrid : ""}
         </div>`;
+      }).join("");
+      return `${filterBar}${groupsHTML}`;
+    }
 
+    const curSize = sp.params?.size && sp.params.size !== "auto" ? sp.params.size : "自动";
+    const promptLen = (sp.prompt || "").length;
     const staleBanner = staleDeps.length ? `<div class="pipe-stale-banner">
       <b>${staleDeps.map(d => `<span class="pipe-inline-tag">${laneIcon(laneOf.get(d) ?? 0, 9.5)}${esc(d)}</span>`).join("、")} 已更新</b>
       <button type="button" class="pipe-run-btn amber sm" data-pipe="run-step" data-id="${esc(s.id)}" ${isPending ? "disabled" : ""}>${icon("play", 11)}生成 ${verHTML(s.active_spec, (sp.artifacts || []).length + 1)}</button>
@@ -377,31 +495,23 @@ const StudioPipeline = (() => {
       <div class="pipe-composer">
         <div class="pipe-composer-top">
           <span class="lbl">提示词</span>
+          <button type="button" class="icon-btn pipe-prompt-expand" data-pipe="prompt-full" data-id="${esc(s.id)}" aria-label="全屏编辑提示词">${icon("expand", 16)}</button>
+          <span class="pipe-prompt-len" data-pipe-len="${esc(s.id)}"${promptLen ? "" : " hidden"}>${promptLen ? `${promptLen} 字` : ""}</span>
           <div class="pipe-kind-seg" role="group" aria-label="步骤类型">
             ${["image", "quick", "upscale"].map(k => `<button type="button" class="${s.kind === k ? "on" : ""}" data-pipe="set-kind" data-id="${esc(s.id)}" data-v="${k}">${KIND_LABEL[k]}</button>`).join("")}
           </div>
           <button type="button" class="pipe-tpl-btn" data-pipe="load-tpl" data-id="${esc(s.id)}">${icon("book", 13)}加载模板 ${icon("chevd", 11)}</button>
         </div>
         <textarea class="pipe-ta" data-pipe-prompt="${esc(s.id)}" rows="4" maxlength="24000" placeholder="描述这一步的画面、局部参考或修改要求…">${esc(sp.prompt || "")}</textarea>
-        <div class="pipe-ref-strip">
-          ${dynThumbs}${staticThumbs}
-          <button type="button" class="pipe-ref-add${refMenuOpen ? " open" : ""}" data-pipe="toggle-ref-menu" aria-expanded="${refMenuOpen}">${icon("plus", 15)}<span>添加</span></button>
+        <div class="pipe-ref-strip" data-pipe-ref-strip="${esc(s.id)}">
+          ${refStripInnerHTML(p, s, laneOf)}
         </div>
-        ${submenuHTML}
       </div>
-      ${qsHTML}
+      <div class="quick-strip pipe-quick-strip" data-quick-scope="pipeline" data-pipe-qs="${esc(s.id)}" role="group" aria-label="步骤快捷设置"></div>
       <button type="button" class="pipe-param-row" data-pipe="step-params" data-id="${esc(s.id)}">
         <span><b>参数覆写</b><small>${esc(curSize === "自动" ? "自动尺寸" : curSize + " 长边")} · ${esc(sp.params?.image_backend?.image_model || "默认渠道与模型")}</small></span>
         <span class="pipe-chev-muted">${icon("chevr", 14)}</span>
       </button>
-      <div class="pipe-derive-row">
-        <button type="button" class="pipe-derive-btn" data-pipe="insert-up" data-id="${esc(s.id)}">${icon("branchup", 14)}前插参考</button>
-        <button type="button" class="pipe-derive-btn" data-pipe="derive-down" data-id="${esc(s.id)}">${icon("branchdown", 14)}派生下游</button>
-      </div>
-      <div class="pipe-step-actions">
-        <button type="button" class="pipe-run-btn grow${staleDeps.length ? " amber" : ""}" data-pipe="run-step" data-id="${esc(s.id)}" ${isPending ? "disabled" : ""}>${isPending ? '<span class="spin"></span>运行中…' : `${icon("play", 13)}运行本步 ${verHTML(s.active_spec, (sp.artifacts || []).length + 1)}`}</button>
-        ${p.steps.length > 1 ? `<button type="button" class="link-btn danger" data-pipe="del-step" data-id="${esc(s.id)}">删除</button>` : ""}
-      </div>
     </div>`;
   }
 
@@ -409,8 +519,10 @@ const StudioPipeline = (() => {
     const wrap = $("#pipe-dag"), svg = $("#pipe-svg");
     if (!wrap || !svg || wrap.offsetParent === null) return;
     const isMobile = !(typeof StudioLandscape !== "undefined" && StudioLandscape.wide());
-    const stepPx = isMobile ? 11.5 : 13.5, padL = isMobile ? 11.5 : 14.5;
-    const trackW = Math.min(isMobile ? 58 : 74, Math.max(isMobile ? 44 : 54, padL * 2 + (laneCount - 1) * stepPx));
+    const baseStep = isMobile ? 11.5 : 13.5, padL = isMobile ? 11.5 : 14.5;
+    const maxTrackW = isMobile ? 60 : 78;
+    const stepPx = laneCount > 1 ? Math.min(baseStep, (maxTrackW - padL * 2) / (laneCount - 1)) : baseStep;
+    const trackW = Math.min(maxTrackW, Math.max(isMobile ? 44 : 54, padL * 2 + Math.max(0, laneCount - 1) * stepPx));
     wrap.style.setProperty("--track-w", trackW + "px");
 
     const box = wrap.getBoundingClientRect();
@@ -491,6 +603,61 @@ const StudioPipeline = (() => {
     svg.innerHTML = basePaths + hiPaths + dots;
   }
 
+  function hydrateStepEditors(root, p, curStep) {
+    if (!root || !curStep) return;
+    const core = C();
+    const sp = core.activeSpecOf(curStep);
+    const qsBox = $(`[data-pipe-qs="${curStep.id}"]`, root);
+    if (qsBox && typeof StudioQuickSettings !== "undefined" && StudioQuickSettings.renderStepBar) {
+      StudioQuickSettings.renderStepBar(qsBox, {
+        kind: curStep.kind,
+        params: sp.params || {},
+        onChange: (nextParams) => {
+          const res = core.applyStepEdit(p, curStep.id, { params: nextParams });
+          if (res.reusedSpec) toast(`配方哈希匹配，已复用 v${res.v}`);
+          paint();
+          scheduleSave();
+        },
+      });
+    }
+    const ta = $(`[data-pipe-prompt="${curStep.id}"]`, root);
+    if (ta && !ta.closest(".composer-prompt-editor") && typeof autoSizePrompt === "function") {
+      autoSizePrompt(ta);
+    }
+  }
+
+  function stepControlBarHTML(p, curStep, staleList, unrunList) {
+    const core = C();
+    const needRunCount = new Set([...staleList.map(x => x.id), ...unrunList.map(x => x.id)]).size;
+    let selBtn = "";
+    if (curStep) {
+      const curPending = (curStep.pending_jobs || []).length > 0;
+      const curStale = core.staleDepsOf(p.steps, curStep).length > 0;
+      const curArt = core.activeArtOf(curStep);
+      if (curPending) {
+        selBtn = `<button type="button" class="pipe-ctl-btn cta" disabled><span class="spin"></span>${esc(curStep.id)} 运行中</button>`;
+      } else if (curStale) {
+        selBtn = `<button type="button" class="pipe-ctl-btn amber" data-pipe="run-step" data-id="${esc(curStep.id)}">${icon("stale", 13)}重跑选中 ${esc(curStep.id)}</button>`;
+      } else if (curArt?.asset_id) {
+        selBtn = `<button type="button" class="pipe-ctl-btn tone-sec" data-pipe="run-step" data-id="${esc(curStep.id)}">${icon("refresh", 13)}重抽选中 ${esc(curStep.id)}</button>`;
+      } else {
+        selBtn = `<button type="button" class="pipe-ctl-btn cta" data-pipe="run-step" data-id="${esc(curStep.id)}">${icon("play", 13)}运行选中 ${esc(curStep.id)}</button>`;
+      }
+    }
+    let batchBtn = "";
+    if (staleList.length) {
+      batchBtn = `<button type="button" class="pipe-ctl-btn amber" data-pipe="run-stale">${icon("play", 13)}重跑待更新 (${staleList.length})</button>`;
+    } else if (needRunCount) {
+      batchBtn = `<button type="button" class="pipe-ctl-btn cta" data-pipe="run-stale">${icon("play", 13)}继续全部 (${needRunCount})</button>`;
+    } else {
+      batchBtn = `<button type="button" class="pipe-ctl-btn done" data-pipe="run-stale" disabled>${icon("fresh", 13)}全部最新</button>`;
+    }
+    const deriveBtn = curStep
+      ? `<button type="button" class="pipe-ctl-btn subtle" data-pipe="derive-down" data-id="${esc(curStep.id)}">${icon("branchdown", 13)}派生下游</button>`
+      : "";
+    return `${selBtn}${batchBtn}${deriveBtn}`;
+  }
+
   function paint() {
     if (S.tab !== "pipeline") return;
     const p = current();
@@ -522,7 +689,7 @@ const StudioPipeline = (() => {
       const rHtml = p.steps.map(s => {
         const isStale = core.staleDepsOf(p.steps, s).length > 0;
         const l = laneOf.get(s.id) ?? 0;
-        return `<button type="button" class="pipe-mini-node${selectedId === s.id ? " on" : ""}${isStale ? " stale" : ""}" data-lane="${l % 4}" data-pipe="select" data-id="${esc(s.id)}">${laneIcon(l, 8.5)}${esc(s.id)} ${verHTML(s.active_spec, s.active_art || 0)}</button>`;
+        return `<button type="button" class="pipe-mini-node${selectedId === s.id ? " on" : ""}${isStale ? " stale" : ""}" data-lane="${l % 4}" data-pipe="select-only" data-id="${esc(s.id)}">${laneIcon(l, 8.5)}${esc(s.id)} ${verHTML(s.active_spec, s.active_art || 0)}</button>`;
       }).join("");
       if (ribbon.dataset.h !== rHtml) { ribbon.innerHTML = rHtml; ribbon.dataset.h = rHtml; }
     }
@@ -530,7 +697,6 @@ const StudioPipeline = (() => {
     const curStep = p.steps.find(s => s.id === selectedId) || p.steps[0];
     const staleList = p.steps.filter(s => core.staleDepsOf(p.steps, s).length > 0);
     const unrunList = p.steps.filter(s => !core.activeArtOf(s));
-    const needRunCount = new Set([...staleList.map(x => x.id), ...unrunList.map(x => x.id)]).size;
 
     if (curStep) {
       const curLane = laneOf.get(curStep.id) ?? 0;
@@ -546,6 +712,8 @@ const StudioPipeline = (() => {
         const bodyHTML = inspectorBodyHTML(p, curStep, laneOf);
         if (inspBody.dataset.h !== bodyHTML) { inspBody.innerHTML = bodyHTML; inspBody.dataset.h = bodyHTML; }
       }
+      hydrateStepEditors(inspBody, p, curStep);
+
       if (mobileSheet?.isConnected) {
         const mBody = $(".pipe-mobile-sheet-body", mobileSheet);
         const mVer = $(".pipe-sheet-ver-tab", mobileSheet);
@@ -555,28 +723,31 @@ const StudioPipeline = (() => {
           const bHtml = inspectorBodyHTML(p, curStep, laneOf);
           if (mBody.dataset.h !== bHtml) { mBody.innerHTML = bHtml; mBody.dataset.h = bHtml; }
         }
+        hydrateStepEditors(mBody, p, curStep);
+      }
+
+      if (focusEditor?.isConnected) {
+        const fStrip = $("[data-focus-pipe-refs]", focusEditor);
+        if (fStrip && !refDrag) {
+          const sHtml = refStripInnerHTML(p, curStep, laneOf);
+          if (fStrip.dataset.h !== sHtml) { fStrip.innerHTML = sHtml; fStrip.dataset.h = sHtml; hydrateIcons(fStrip); }
+        }
       }
     }
 
-    const summaryTitle = staleList.length
-      ? `${staleList.length} 步待更新`
-      : unrunList.length ? `${unrunList.length} 步待运行` : "全部最新";
-    const summarySub = staleList.length
-      ? staleList.map(x => x.id).join("、")
-      : `共 ${p.steps.length} 步`;
-    const runBtnLabel = staleList.length ? `重跑 (${staleList.length})` : needRunCount ? `运行 (${needRunCount})` : "全部最新";
-
+    const ctlHTML = stepControlBarHTML(p, curStep, staleList, unrunList);
     const dFoot = $("#pipe-insp-footer");
-    if (dFoot) {
-      dFoot.innerHTML = `<div class="pipe-budget"><b>${esc(summaryTitle)}</b><span>${esc(summarySub)}</span></div>
-        <button type="button" class="pipe-run-btn${staleList.length ? " amber" : ""}" data-pipe="run-stale" ${needRunCount ? "" : "disabled"}>${icon(needRunCount ? "play" : "fresh", 13)}${esc(runBtnLabel)}</button>`;
+    if (dFoot && dFoot.dataset.h !== ctlHTML) {
+      dFoot.innerHTML = ctlHTML;
+      dFoot.dataset.h = ctlHTML;
     }
     const mBar = $("#pipe-mobile-bar");
-    if (mBar) {
-      mBar.innerHTML = `<button type="button" class="pipe-mobile-sum" data-pipe="open-mobile-sheet"><b>${esc(summaryTitle)}</b><span>编辑步骤 ${esc(curStep?.id || "")} · 共 ${p.steps.length} 步</span></button>
-        <button type="button" class="pipe-run-btn${staleList.length ? " amber" : ""}" data-pipe="run-stale" ${needRunCount ? "" : "disabled"}>${icon(needRunCount ? "play" : "fresh", 12)}${esc(runBtnLabel)}</button>`;
+    if (mBar && mBar.dataset.h !== ctlHTML) {
+      mBar.innerHTML = ctlHTML;
+      mBar.dataset.h = ctlHTML;
     }
 
+    syncRefPopover();
     requestAnimationFrame(() => drawFloatingTrack(p, laneOf, laneCount, lin));
     if (typeof updateChrome === "function") updateChrome();
   }
@@ -587,6 +758,7 @@ const StudioPipeline = (() => {
     const s = p.steps.find(x => x.id === selectedId) || p.steps[0];
     if (!s) return;
     inspTab = tab;
+    closeRefPopover(false);
     const { laneOf } = C().assignLanes(p.steps);
     const l = laneOf.get(s.id) ?? 0;
     const html = `<div class="pipe-sheet-subhead">
@@ -598,7 +770,85 @@ const StudioPipeline = (() => {
       </div>
       <div class="pipe-mobile-sheet-body">${inspectorBodyHTML(p, s, laneOf)}</div>`;
     mobileSheet = openSheet({ title: `步骤 ${s.id}`, cls: "pipe-step-sheet", html });
-    mobileSheet.cleanup = () => { mobileSheet = null; refMenuOpen = false; };
+    hydrateStepEditors(mobileSheet, p, s);
+    mobileSheet.cleanup = () => { mobileSheet = null; closeRefPopover(false); };
+  }
+
+  function openCardActionMenu(stepId) {
+    const p = current();
+    const s = p?.steps.find(x => x.id === stepId);
+    if (!p || !s) return;
+    const core = C();
+    const sp = core.activeSpecOf(s);
+    const isPending = (s.pending_jobs || []).length > 0;
+    const isStale = core.staleDepsOf(p.steps, s).length > 0;
+    const hasArt = !!core.activeArtOf(s)?.asset_id;
+    const runLabel = isPending ? "正在运行…" : isStale ? `重跑本步 v${s.active_spec}/${(sp.artifacts || []).length + 1}` : hasArt ? `重抽本步 v${s.active_spec}/${(sp.artifacts || []).length + 1}` : `运行本步 v${s.active_spec}/1`;
+    const runIcon = isStale ? "stale" : hasArt ? "refresh" : "play";
+    const L = openSheet({
+      title: `步骤 ${s.id} · ${KIND_LABEL[s.kind] || "生图"}`,
+      cls: "pipe-card-menu",
+      html: `<div class="pipe-sheet-stack">
+        <button type="button" class="menu-row" data-card-act="run-step" ${isPending ? "disabled" : ""}>${icon(runIcon, 20)}<span>${esc(runLabel)}</span></button>
+        <button type="button" class="menu-row" data-card-act="insert-up">${icon("branchup", 20)}<span>前插参考</span><span class="rt">前置步骤</span></button>
+        <button type="button" class="menu-row" data-card-act="derive-down">${icon("branchdown", 20)}<span>派生下游</span><span class="rt">后续步骤</span></button>
+        <button type="button" class="menu-row" data-card-act="open-versions">${icon("layers", 20)}<span>查看版本栈</span><span class="rt">v${s.active_spec}/${s.active_art || 0}</span></button>
+        ${p.steps.length > 1 ? `<div class="menu-sep"></div><button type="button" class="menu-row danger" data-card-act="del-step">${icon("trash", 20)}<span>删除步骤 ${esc(s.id)}</span></button>` : ""}
+      </div>`,
+    });
+    L.addEventListener("click", async (ev) => {
+      const btn = ev.target.closest("[data-card-act]");
+      if (!btn || btn.disabled) return;
+      const act = btn.dataset.cardAct;
+      await back();
+      handleAction({ dataset: { pipe: act, id: stepId } }).catch(StudioService.report);
+    });
+  }
+
+  function openPipelinePromptFull(stepId, trigger) {
+    const p = current();
+    const s = p?.steps.find(x => x.id === stepId);
+    if (!p || !s) return;
+    closeRefPopover(false);
+    const core = C();
+    const sp = core.activeSpecOf(s);
+    const { laneOf } = core.assignLanes(p.steps);
+    const l = laneOf.get(s.id) ?? 0;
+    app.classList.add("prompt-focus");
+    const screen = openScreen(`<header class="top scr-top">
+      <button class="icon-btn" data-act="scr-back" aria-label="返回">${icon("back")}</button>
+      <h1>编辑提示词</h1>
+      <span class="pipe-step-id" data-lane="${l % 4}" data-tone="sage">${laneIcon(l, 9.5)}${esc(s.id)}</span>
+      <span class="pipe-prompt-len" data-pipe-len="${esc(s.id)}"${(sp.prompt || "").length ? "" : " hidden"}>${(sp.prompt || "").length ? `${(sp.prompt || "").length} 字` : ""}</span>
+      <span class="grow"></span>
+      <button class="pill-btn strong" data-act="scr-back">完成</button>
+    </header>
+    <div class="prompt-editor-body prompt-focus-panel">
+      <div class="prompt-focus-card">
+        <textarea aria-label="步骤 ${esc(s.id)} 提示词" data-pipe-prompt="${esc(s.id)}" maxlength="24000" placeholder="描述这一步的画面、局部参考或修改要求…">${esc(sp.prompt || "")}</textarea>
+        <div class="pipe-ref-strip" data-pipe-ref-strip="${esc(s.id)}" data-focus-pipe-refs="1">${refStripInnerHTML(p, s, laneOf)}</div>
+      </div>
+    </div>`, {
+      cls: "composer-prompt-editor pipe-prompt-editor",
+      motion: "focus",
+      onClose: () => {
+        focusEditor = null;
+        closeRefPopover(false);
+        app.classList.remove("prompt-focus");
+        trigger?.focus({ preventScroll: true });
+        paint();
+        scheduleSave();
+      },
+    });
+    focusEditor = screen;
+    const editor = $("textarea", screen);
+    const inlineTa = $(`#pipe-insp-body [data-pipe-prompt="${s.id}"]`) || $(`.pipe-step-sheet [data-pipe-prompt="${s.id}"]`);
+    if (inlineTa) {
+      editor.selectionStart = inlineTa.selectionStart;
+      editor.selectionEnd = inlineTa.selectionEnd;
+    }
+    editor.focus({ preventScroll: true });
+    return screen;
   }
 
   function openProjectsSheet() {
@@ -734,26 +984,58 @@ const StudioPipeline = (() => {
     switch (act) {
       case "select": {
         if (!p || !id) return;
-        const wasSel = selectedId === id;
         selectedId = id;
-        refMenuOpen = false;
+        closeRefPopover(false);
         paint();
         const isWide = typeof StudioLandscape !== "undefined" && StudioLandscape.wide();
-        if (!isWide && wasSel) openMobileStepSheet("edit");
+        if (!isWide) openMobileStepSheet("edit");
         break;
       }
+      case "select-only": {
+        if (!p || !id) return;
+        selectedId = id;
+        closeRefPopover(false);
+        paint();
+        $(`.pipe-card[data-id="${id}"]`)?.scrollIntoView({ block: "nearest", behavior: RM ? "auto" : "smooth" });
+        break;
+      }
+      case "ver-filter":
+        verMatchOnly = el.dataset.v === "match";
+        paint();
+        break;
+      case "toggle-spec-group": {
+        const k = el.dataset.key;
+        if (k) {
+          if (expandedSpecs.has(k)) expandedSpecs.delete(k);
+          else expandedSpecs.add(k);
+          paint();
+        }
+        break;
+      }
+      case "toggle-spec-arts": {
+        const k = el.dataset.key;
+        if (k) {
+          if (expandedSpecArts.has(k)) expandedSpecArts.delete(k);
+          else expandedSpecArts.add(k);
+          paint();
+        }
+        break;
+      }
+      case "prompt-full":
+        openPipelinePromptFull(id || selectedId, el);
+        break;
       case "open-mobile-sheet":
         openMobileStepSheet(inspTab);
         break;
       case "insp-tab":
         inspTab = el.dataset.v || "edit";
-        refMenuOpen = false;
+        closeRefPopover(false);
         paint();
         break;
       case "open-versions":
         selectedId = id;
         inspTab = "versions";
-        refMenuOpen = false;
+        closeRefPopover(false);
         paint();
         if (!(typeof StudioLandscape !== "undefined" && StudioLandscape.wide())) openMobileStepSheet("versions");
         break;
@@ -784,9 +1066,24 @@ const StudioPipeline = (() => {
         }
         break;
       }
-      case "toggle-ref-menu":
-        refMenuOpen = !refMenuOpen;
-        paint();
+      case "toggle-ref-menu": {
+        if (refMenuOpen && refPopoverAnchor === el) {
+          closeRefPopover();
+        } else {
+          if (id) selectedId = id;
+          refMenuOpen = true;
+          refPopoverAnchor = el;
+          $$('[data-pipe="toggle-ref-menu"]').forEach(b => {
+            const on = b === el;
+            b.classList.toggle("open", on);
+            b.setAttribute("aria-expanded", String(on));
+          });
+          syncRefPopover();
+        }
+        break;
+      }
+      case "close-ref-menu":
+        closeRefPopover();
         break;
       case "toggle-dep": {
         if (!p) return;
@@ -829,7 +1126,7 @@ const StudioPipeline = (() => {
         if (!p) return;
         const s = p.steps.find(x => x.id === id);
         if (!s) return;
-        refMenuOpen = false;
+        closeRefPopover();
         const sp = core.activeSpecOf(s);
         pickerSheet({
           refs: [...(sp.static_refs || [])],
@@ -931,7 +1228,7 @@ const StudioPipeline = (() => {
         const nid = core.appendStep(p, el.dataset.mode || "tail", selectedId);
         selectedId = nid;
         inspTab = "edit";
-        refMenuOpen = false;
+        closeRefPopover(false);
         paint();
         scheduleSave(true);
         break;
@@ -939,13 +1236,13 @@ const StudioPipeline = (() => {
       case "insert-up": {
         if (!p) return;
         const nid = core.insertUpstreamStep(p, id);
-        if (nid) { selectedId = nid; inspTab = "edit"; refMenuOpen = false; paint(); scheduleSave(true); toast(`已前插前置步骤 ${nid}`); }
+        if (nid) { selectedId = nid; inspTab = "edit"; closeRefPopover(false); paint(); scheduleSave(true); toast(`已前插前置步骤 ${nid}`); }
         break;
       }
       case "derive-down": {
         if (!p) return;
         const nid = core.deriveDownstreamStep(p, id);
-        if (nid) { selectedId = nid; inspTab = "edit"; refMenuOpen = false; paint(); scheduleSave(true); toast(`已派生下游步骤 ${nid}`); }
+        if (nid) { selectedId = nid; inspTab = "edit"; closeRefPopover(false); paint(); scheduleSave(true); toast(`已派生下游步骤 ${nid}`); }
         break;
       }
       case "del-step": {
@@ -989,7 +1286,7 @@ const StudioPipeline = (() => {
       case "choose-proj":
         activeId = id;
         selectedId = current()?.steps?.[0]?.id || null;
-        refMenuOpen = false;
+        closeRefPopover(false);
         await back();
         paint();
         break;
@@ -1077,14 +1374,247 @@ const StudioPipeline = (() => {
     }
   }
 
+  function commitPipeRefOrder(stepId, orderedTokens) {
+    const p = current();
+    if (!p) return;
+    const nextDeps = orderedTokens.filter(t => t.startsWith("dep:")).map(t => t.slice(4));
+    const nextStatic = orderedTokens.filter(t => t.startsWith("static:")).map(t => t.slice(7));
+    const res = C().applyStepEdit(p, stepId, { deps: nextDeps, static_refs: nextStatic, ref_order: orderedTokens });
+    if (res.reusedSpec) toast(`配方哈希匹配，已复用 v${res.v}`);
+    paint();
+    scheduleSave();
+  }
+
   function bindGlobalEvents() {
     if (bindGlobalEvents.done) return;
     bindGlobalEvents.done = true;
 
+    const cancelCardPress = () => {
+      if (!cardPress) return;
+      clearTimeout(cardPress.timer);
+      cardPress.el.classList.remove("pipe-card-holding");
+      cardPress = null;
+    };
+
+    const finishRefDrag = (discard = false) => {
+      const d = refDrag;
+      if (!d) return;
+      refDrag = null;
+      clearTimeout(d.timer);
+      cancelAnimationFrame(d.frame);
+      d.el.classList.remove("reference-pressing", "reference-dragging");
+      d.box.classList.remove("reference-ordering");
+      if (d.active) {
+        suppressRefClickUntil = performance.now() + 550;
+        if (d.box.hasPointerCapture?.(d.pointer)) d.box.releasePointerCapture(d.pointer);
+        const target = d.el.getBoundingClientRect();
+        const ghost = d.ghost;
+        if (!discard && ghost?.isConnected && !RM) {
+          ghost.animate(
+            [{ transform: ghost.style.transform }, { transform: `translate3d(${target.left - d.left}px,${target.top - d.top}px,0) scale(1)` }],
+            { duration: D(180), easing: E.emph, fill: "forwards" }
+          ).finished.catch(() => {}).finally(() => ghost.remove());
+        } else {
+          ghost?.remove();
+        }
+        if (!discard && d.order.join("|") !== d.initialOrder.join("|")) {
+          commitPipeRefOrder(d.stepId, d.order);
+        }
+      }
+    };
+
+    const paintRefDrag = () => {
+      const d = refDrag;
+      if (!d?.active) return;
+      d.frame = 0;
+      if (!d.box.isConnected || !d.el.isConnected) { finishRefDrag(true); return; }
+      const r = d.box.getBoundingClientRect();
+      const edge = 36;
+      const speed = d.clientX < r.left + edge ? -1 : d.clientX > r.right - edge ? 1 : 0;
+      if (speed) d.box.scrollLeft += speed * 6;
+      d.dx = clamp(d.clientX - d.startX, r.left - d.left - d.width * 0.25, r.right - d.left - d.width * 0.75);
+      d.ghost.style.transform = `translate3d(${d.dx}px,0,0) scale(1.04)`;
+      const others = [...d.box.querySelectorAll("[data-pipe-ref]")].filter(el => el !== d.el);
+      const center = d.left + d.width / 2 + d.dx;
+      const next = others.find(el => {
+        const rect = el.getBoundingClientRect();
+        return center < rect.left + rect.width / 2;
+      });
+      const order = others.map(el => el.dataset.pipeRef);
+      const insertAt = next ? order.indexOf(next.dataset.pipeRef) : order.length;
+      order.splice(insertAt, 0, d.tok);
+      if (order.join("|") !== d.order.join("|")) {
+        const before = new Map(others.map(el => [el, el.getBoundingClientRect().left]));
+        d.box.insertBefore(d.el, next || d.box.querySelector(".pipe-ref-add"));
+        d.order = order;
+        order.forEach((tok, idx) => {
+          const item = d.box.querySelector(`[data-pipe-ref="${CSS.escape ? CSS.escape(tok) : tok}"]`);
+          const badge = item?.querySelector(".pipe-ref-idx");
+          if (badge) badge.textContent = String(idx + 1);
+        });
+        for (const el of others) {
+          const off = before.get(el) - el.getBoundingClientRect().left;
+          if (off && !RM) el.animate([{ transform: `translateX(${off}px)` }, { transform: "none" }], { duration: D(180), easing: E.emph });
+        }
+      }
+      if (speed) d.frame = requestAnimationFrame(paintRefDrag);
+    };
+
+    app.addEventListener("pointerdown", (e) => {
+      if (e.button > 0) return;
+
+      // 1. Pipeline reference strip drag-to-reorder
+      const refItem = e.target.closest(".pipe-ref-item[data-pipe-ref]");
+      if (refItem && !e.target.closest(".rm")) {
+        const box = refItem.closest(".pipe-ref-strip");
+        if (box) {
+          finishRefDrag(true);
+          refItem.classList.add("reference-pressing");
+          const initialOrder = [...box.querySelectorAll("[data-pipe-ref]")].map(el => el.dataset.pipeRef);
+          const holdMs = e.pointerType === "mouse" ? 180 : 380;
+          const d = {
+            box,
+            el: refItem,
+            tok: refItem.dataset.pipeRef,
+            stepId: refItem.dataset.stepId,
+            pointer: e.pointerId,
+            startX: e.clientX,
+            startY: e.clientY,
+            clientX: e.clientX,
+            initialOrder,
+            order: [...initialOrder],
+            active: false,
+            frame: 0,
+            timer: null,
+          };
+          refDrag = d;
+          d.timer = setTimeout(() => {
+            if (refDrag !== d || !d.box.isConnected || !d.el.isConnected) return finishRefDrag(true);
+            const rect = d.el.getBoundingClientRect();
+            Object.assign(d, { left: rect.left, top: rect.top, width: rect.width, dx: 0, active: true });
+            const ghost = d.el.cloneNode(true);
+            ghost.classList.add("reference-drag-ghost", "pipe-ref-ghost");
+            ghost.classList.remove("reference-pressing");
+            ghost.setAttribute("aria-hidden", "true");
+            Object.assign(ghost.style, { left: rect.left + "px", top: rect.top + "px", width: rect.width + "px", height: rect.height + "px", transform: "translate3d(0,0,0) scale(1.04)" });
+            document.body.append(ghost);
+            d.ghost = ghost;
+            d.el.classList.remove("reference-pressing");
+            d.el.classList.add("reference-dragging");
+            d.box.classList.add("reference-ordering");
+            d.box.setPointerCapture?.(d.pointer);
+            navigator.vibrate?.(8);
+            paintRefDrag();
+          }, holdMs);
+          return;
+        }
+      }
+
+      // 2. Pipeline card long-press action menu
+      const card = e.target.closest(".pipe-card[data-id]");
+      if (card && !e.target.closest("button")) {
+        cancelCardPress();
+        card.classList.add("pipe-card-holding");
+        const cp = {
+          el: card,
+          id: card.dataset.id,
+          pointer: e.pointerId,
+          startX: e.clientX,
+          startY: e.clientY,
+          timer: setTimeout(() => {
+            if (cardPress !== cp || !card.isConnected) return cancelCardPress();
+            cancelCardPress();
+            suppressCardClickUntil = performance.now() + 650;
+            navigator.vibrate?.(10);
+            openCardActionMenu(cp.id);
+          }, 420),
+        };
+        cardPress = cp;
+      }
+    });
+
+    document.addEventListener("pointermove", (e) => {
+      if (cardPress && cardPress.pointer === e.pointerId) {
+        if (Math.hypot(e.clientX - cardPress.startX, e.clientY - cardPress.startY) > 8) cancelCardPress();
+      }
+      if (refDrag && refDrag.pointer === e.pointerId) {
+        if (!refDrag.active) {
+          if (Math.hypot(e.clientX - refDrag.startX, e.clientY - refDrag.startY) > 8) finishRefDrag(true);
+          return;
+        }
+        e.preventDefault();
+        refDrag.clientX = e.clientX;
+        if (!refDrag.frame) refDrag.frame = requestAnimationFrame(paintRefDrag);
+      }
+    }, { passive: false });
+
+    document.addEventListener("touchmove", (e) => {
+      if (refDrag?.active) e.preventDefault();
+    }, { passive: false });
+
+    document.addEventListener("pointerup", (e) => {
+      if (cardPress && cardPress.pointer === e.pointerId) cancelCardPress();
+      if (refDrag && refDrag.pointer === e.pointerId) {
+        if (Number.isFinite(e.clientX)) refDrag.clientX = e.clientX;
+        finishRefDrag(false);
+      }
+    });
+    document.addEventListener("pointercancel", () => { cancelCardPress(); finishRefDrag(true); });
+
+    app.addEventListener("contextmenu", (e) => {
+      const card = e.target.closest(".pipe-card[data-id]");
+      if (card && !e.target.closest("button")) {
+        e.preventDefault();
+        cancelCardPress();
+        openCardActionMenu(card.dataset.id);
+        return;
+      }
+      if (e.target.closest(".pipe-ref-item[data-pipe-ref]")) {
+        e.preventDefault();
+      }
+    });
+
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        if (refDrag) { e.preventDefault(); finishRefDrag(true); return; }
+        if (refMenuOpen) { e.preventDefault(); closeRefPopover(); return; }
+      }
+      const refItem = e.target.closest?.(".pipe-ref-item[data-pipe-ref]");
+      if (refItem && e.altKey && ["ArrowLeft", "ArrowRight"].includes(e.key)) {
+        const box = refItem.closest(".pipe-ref-strip");
+        if (!box) return;
+        e.preventDefault();
+        const order = [...box.querySelectorAll("[data-pipe-ref]")].map(el => el.dataset.pipeRef);
+        const i = order.indexOf(refItem.dataset.pipeRef);
+        const j = clamp(i + (e.key === "ArrowLeft" ? -1 : 1), 0, order.length - 1);
+        if (i >= 0 && i !== j) {
+          [order[i], order[j]] = [order[j], order[i]];
+          commitPipeRefOrder(refItem.dataset.stepId, order);
+          toast(`已移到第 ${j + 1} 位`);
+        }
+      }
+    });
+
     app.addEventListener("click", (e) => {
+      if (refMenuOpen && refPopoverEl && !e.target.closest("#pipe-ref-submenu") && !e.target.closest('[data-pipe="toggle-ref-menu"]')) {
+        closeRefPopover();
+      }
+      const refItem = e.target.closest(".pipe-ref-item[data-pipe-ref]");
+      if (refItem && !e.target.closest(".rm")) {
+        if (performance.now() < suppressRefClickUntil) { e.preventDefault(); e.stopPropagation(); return; }
+        const aid = refItem.dataset.assetId;
+        if (aid && typeof openViewer === "function") {
+          e.stopPropagation();
+          openViewer(aid, "single", { trigger: refItem });
+        }
+        return;
+      }
       const btn = e.target.closest("[data-pipe]");
       if (!btn) return;
-      if (btn.classList.contains("pipe-card") && e.target.closest("button[data-pipe]")) return;
+      if (btn.classList.contains("pipe-card")) {
+        if (performance.now() < suppressCardClickUntil) { e.preventDefault(); e.stopPropagation(); return; }
+        if (e.target.closest("button[data-pipe]")) return;
+      }
       e.stopPropagation();
       handleAction(btn).catch(StudioService.report);
     });
@@ -1096,11 +1626,25 @@ const StudioPipeline = (() => {
       if (!p) return;
       const sid = ta.dataset.pipePrompt;
       const res = C().applyStepEdit(p, sid, { prompt: ta.value });
+      if (!ta.closest(".composer-prompt-editor") && typeof autoSizePrompt === "function") {
+        autoSizePrompt(ta);
+      }
+      $$(`[data-pipe-prompt="${sid}"]`).forEach(other => {
+        if (other !== ta && other.value !== ta.value) {
+          other.value = ta.value;
+          if (!other.closest(".composer-prompt-editor") && typeof autoSizePrompt === "function") autoSizePrompt(other);
+        }
+      });
+      $$(`[data-pipe-len="${sid}"]`).forEach(badge => {
+        const n = ta.value.length;
+        badge.textContent = n ? `${n} 字` : "";
+        badge.hidden = !n;
+      });
       const cardPrompt = $(`.pipe-card[data-id="${sid}"] .pipe-prompt`);
       if (cardPrompt) {
         const txt = ta.value.trim();
         cardPrompt.textContent = txt || "点击编写本步提示词…";
-        cardPrompt.classList.toggle("empty", !txt);
+        cardPrompt.classList.toggle("is-empty", !txt);
       }
       const verPill = $(`.pipe-card[data-id="${sid}"] .open-v`);
       const s = p.steps.find(x => x.id === sid);
@@ -1110,6 +1654,11 @@ const StudioPipeline = (() => {
     });
 
     addEventListener("resize", () => {
+      cancelCardPress();
+      finishRefDrag(true);
+      if (refMenuOpen && refPopoverEl && refPopoverAnchor?.isConnected) {
+        positionRefPopover(refPopoverEl, refPopoverAnchor);
+      }
       if (S.tab === "pipeline") {
         const p = current();
         if (!p) return;
