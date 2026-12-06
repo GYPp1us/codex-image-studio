@@ -15,7 +15,7 @@ function paint(image){
   if(track){if(total||state.done)track.setAttribute('aria-valuenow',percent);else track.removeAttribute('aria-valuenow');track.setAttribute('aria-valuetext',label?.textContent||'');}
 }
 // The slide or tile owns the object URL until it leaves the viewport.
-function frameSource(url, receive, fail, priority='high'){
+function frameSource(url, receive, fail, priority='low'){
   const network=new AbortController(),worker=navigator.serviceWorker?.controller;
   const token=globalThis.crypto?.randomUUID?.()||Date.now()+'-'+Math.random().toString(36).slice(2);
   let objectURL=null,finished=false;
@@ -27,7 +27,9 @@ function frameSource(url, receive, fail, priority='high'){
   };
   (async()=>{
     const headers=worker?{'X-Studio-Frame':token}:{};
-    const blob=await StudioImages.original(url,{signal:network.signal,priority,headers});
+    const isThumb=/[?&]thumbnail=/.test(url);
+    const effPriority=isThumb?'low':(priority==='high'?'auto':'low');
+    const blob=await StudioImages.original(url,{signal:network.signal,priority:effPriority,headers});
     if(network.signal.aborted)return;
     finished=true;objectURL=URL.createObjectURL(blob);receive(objectURL);
   })().catch(error=>{if(!network.signal.aborted)fail(error);});
@@ -35,7 +37,7 @@ function frameSource(url, receive, fail, priority='high'){
 }
 globalThis.StudioImages={
   frameSource,
-  async original(url,{signal,onProgress=()=>{},headers,priority}={}){
+  async original(url,{signal,onProgress=()=>{},headers,priority='low'}={}){
     const key=canonical(url);if(new URL(key).origin!==new URL(location.href).origin)throw new Error('原图地址无效');
     const controller=new AbortController(),cancelError=()=>{const error=new Error('已取消');error.name='AbortError';return error;};
     const cancel=()=>controller.abort();if(signal?.aborted)throw cancelError();signal?.addEventListener('abort',cancel,{once:true});

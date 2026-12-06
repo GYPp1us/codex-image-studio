@@ -102,15 +102,16 @@ const StudioService=(()=>{
     const cancel=()=>entry.cancel();external?.addEventListener('abort',cancel,{once:true});requests.add(entry);
     const duration=timeout??(method!=='GET'?45000:/^\/api\/(setup\/status|storage)(?:\?|$)/.test(path)?30000:15000);
     const armDeadline=()=>{clearTimeout(timer);timer=setTimeout(()=>{const error=new Error(method==='GET'?'网络长时间无响应，请重试':'请求长时间无进展，提交状态待确认；请刷新列表核对后再操作');error.name='TimeoutError';error.uncertain=method!=='GET';rejectDeadline(error);controller.abort();},duration);};armDeadline();
+    const fetchPriority=method!=='GET'?'high':(background?'auto':'high');
     let response,data;
-    try{({response,data}=await Promise.race([interrupt,body instanceof FormData&&typeof XMLHttpRequest==='function'?uploadRequest(path,{method,body,headers,signal:controller.signal},armDeadline):(async()=>{const response=await fetch(path,{...requestOptions,signal:controller.signal,body,headers,credentials:'same-origin',cache:'no-store'});let data;try{data=await response.json();}catch(error){if(controller.signal.aborted)throw error;throw new Error(`服务器返回异常（${response.status}）`);}return {response,data};})()]));}
+    try{({response,data}=await Promise.race([interrupt,body instanceof FormData&&typeof XMLHttpRequest==='function'?uploadRequest(path,{method,body,headers,signal:controller.signal},armDeadline):(async()=>{const response=await fetch(path,{...requestOptions,priority:fetchPriority,signal:controller.signal,body,headers,credentials:'same-origin',cache:'no-store'});let data;try{data=await response.json();}catch(error){if(controller.signal.aborted)throw error;throw new Error(`服务器返回异常（${response.status}）`);}return {response,data};})()]));}
     finally{clearTimeout(timer);requests.delete(entry);external?.removeEventListener('abort',cancel);}
     if(epoch!==sessionEpoch){const error=new Error("会话已变化");error.name="AbortError";throw error;}
     if(!response.ok){if(response.status===401&&authenticated){authenticated=false;clearTimeout(polling);login();}
       const message=Array.isArray(data.detail)?data.detail.map(x=>x.msg).join('；'):data.detail;
       const error=new Error(message||`请求失败（${response.status}）`);error.status=response.status;throw error;}
     if(data.csrf)csrf=data.csrf;
-    if(method==='GET'&&/^\/api\/(state\?|batches\?|library\?)/.test(path))network?.good();
+    if(path.startsWith('/api/'))network?.good();
     return data;
   }
   const read=(path,options={})=>api(path,{...options,background:true});
@@ -255,7 +256,7 @@ const StudioService=(()=>{
   const knownStates=new Map();
   function notifyChanges(){for(const j of jobs.values()){const old=knownStates.get(j.id);knownStates.set(j.id,j.status);if(old&&active({status:old})&&!active(j)&&S.settings.notify&&(!j.options.quick_edit||S.settings.quick.notify)){
       const output=j.outputs?.[0],text=j.status==='succeeded'?'任务已完成':j.status==='failed'?'任务失败':'任务已取消';toast(text,{action:output?'查看':'查看任务',run:()=>output?closeOverlays().then(()=>openViewer(output.id,'recent')):goBatch(j.batch_id)});}}}
-  async function refreshData(){const epoch=sessionEpoch,previous=syncFlight;if(previous)await previous.catch(()=>{});if(epoch!==sessionEpoch||!authenticated)return;await sync();saveDraft();}
+  async function refreshData(){const epoch=sessionEpoch,previous=syncFlight;if(previous)await previous.catch(()=>{});if(epoch!==sessionEpoch||!authenticated)return;await sync();schedule();saveDraft();}
   function confirmTaskDeletion(id,batch=false){
     const title=batch?'删除此批任务记录':'删除任务记录';
     return confirmSheet(title,'记录将从任务列表移除，仍可从图库查看作品及来源。','删除记录',async()=>{
@@ -277,17 +278,30 @@ const StudioService=(()=>{
       refreshData().catch(error=>{if(error.name!=='AbortError')report(error);});
     });
   }
-  function schedule(){clearTimeout(polling);if(!authenticated||stopped||document.hidden)return;polling=setTimeout(async()=>{if(!document.hidden&&!StudioZoom.isInteracting()){try{await sync();}catch(error){if(authenticated&&error.name!=='AbortError')syncFailed();}}schedule();},2500);}
-  function wake(){if(document.hidden||stopped||wakeQueued)return;
+  let suspendTimer=null;
+  const SUSPEND_GRACE_MS=10000;
+  function hasActiveWork(){
+    if(lastActive.size>0)return true;
+    for(const b of batchMap.values())if(b.jobs.some(active))return true;
+    if(globalThis.StudioPipeline?.hasPending?.())return true;
+    return false;
+  }
+  function pollInterval(){return hasActiveWork()?2500:15000;}
+  function schedule(){clearTimeout(polling);if(!authenticated||stopped||document.hidden)return;polling=setTimeout(async()=>{if(!document.hidden&&!StudioZoom.isInteracting()){try{await sync();}catch(error){if(authenticated&&error.name!=='AbortError')syncFailed();}}schedule();},pollInterval());}
+  function wake(){
+    if(suspendTimer){clearTimeout(suspendTimer);suspendTimer=null;if(authenticated&&hasPainted&&!slept){schedule();return;}}
+    if(document.hidden||stopped||wakeQueued)return;
+    const wasSlept=slept;
     if(slept){slept=false;for(const animation of document.getAnimations?.()||[]){const timing=animation.effect?.getComputedTiming?.();if(timing&&Number.isFinite(timing.endTime)){try{animation.finish();}catch{}}}}
     if(!authenticated||!hasPainted){if($('#login-form'))return;bootVersion++;bootFlight=null;cancelReads();boot().catch(report);return;}
-    if(network){if(typeof resumeViewerImages==='function')resumeViewerImages();StudioZoom.resume?.();network.start(true);return;}
+    if(network){if(typeof resumeViewerImages==='function')resumeViewerImages();StudioZoom.resume?.();network.start(true,{silent:wasSlept&&network.status.phase==='online'});return;}
     wakeQueued=true;const version=++wakeVersion;cancelReads();auxReady.delete('account');auxReady.delete('setup');loadAuxiliary();
     if(typeof resumeViewerImages==='function')resumeViewerImages();StudioZoom.resume?.();
     if(!V.open&&!topScreen()){if(!$('#page .top'))renderPage();else refresh();}
     sync().catch(error=>{if(version===wakeVersion&&authenticated&&!document.hidden&&error.name!=='AbortError'){S.offline=true;updateChrome();}}).finally(()=>{if(version===wakeVersion){wakeQueued=false;schedule();}});
   }
-  function suspendPage(){network?.stop();slept=true;flushDraft();wakeVersion++;wakeQueued=false;clearTimeout(polling);cancelReads();if(!hasPainted){bootVersion++;bootFlight=null;globalThis.StudioStartup?.cancel();}if(typeof suspendViewerImages==='function')suspendViewerImages();StudioZoom.suspend?.();}
+  function suspendPage(){clearTimeout(suspendTimer);suspendTimer=null;network?.stop();slept=true;flushDraft();wakeVersion++;wakeQueued=false;clearTimeout(polling);cancelReads();if(!hasPainted){bootVersion++;bootFlight=null;globalThis.StudioStartup?.cancel();}if(typeof suspendViewerImages==='function')suspendViewerImages();StudioZoom.suspend?.();}
+  function deferSuspend(){flushDraft();clearTimeout(polling);cancelReads();if(suspendTimer||slept)return;suspendTimer=setTimeout(()=>{suspendTimer=null;if(document.hidden)suspendPage();},SUSPEND_GRACE_MS);}
   function verifyShell(startup,version,{legacy=false}={}){
     if(!/^[a-f0-9]{24}$/.test(version||''))throw new Error('界面版本暂时无法验证，请重试');
     const url=new URL(location.href);
@@ -340,11 +354,11 @@ const StudioService=(()=>{
       if(!models.length)models=[{id:st.model,name:st.model,efforts:[st.effort],default_effort:st.effort}];
       mapSettings(settingsData);restoreDraft();renderPage();hasPainted=true;$('#tabbar').hidden=false;network?.start();schedule();
       if(!startup)warmShell();
-      await Promise.allSettled([loadAuxiliary(),sync({initial:true,stateData:st}).catch(error=>{if(valid()&&error.name!=='AbortError')syncFailed();})]);await hydrateDraft();if(!valid())return;notifyChanges();repaint();
+      await Promise.allSettled([loadAuxiliary(),sync({initial:true,stateData:st}).catch(error=>{if(valid()&&error.name!=='AbortError')syncFailed();})]);await hydrateDraft();if(!valid())return;schedule();notifyChanges();repaint();
     }catch(error){if(version!==bootVersion||stopped||error.name==='AbortError')return;if(!authenticated&&authState?.authenticated===false)return login();$('#page').innerHTML=`<div class="boot-state"><p>${esc(error.message)}</p><button class="secondary" data-act="boot-retry">重新连接</button></div>`;}
     finally{if(bootFlight===task)bootFlight=null;}})();bootFlight=task;return task;
   }
-  function login(){lastDraftScope='';lastDraftValue='';network?.stop();S.network=null;templateFlight=null;templateLoaded=false;pendingGeneration=null;globalThis.StudioFolders?.reset();globalThis.StudioFolderActions?.reset();globalThis.StudioStartup?.remember(false);stopViewerMotion();StudioSelection.reset();StudioChrome.leaveViewer();StudioDownloads.cancel();StudioZoom.reset();clearViewerImages();workPages.clear();batchOffset=0;batchTotal=0;historyRevision=null;auxReady.clear();assetsAttempted=false;account={};setup={};sessionEpoch++;bootVersion++;authenticated=false;hasPainted=false;cancelReads();csrf="";clearTimeout(polling);assets.clear();jobs.clear();batchMap.clear();details.clear();plans.clear();planPending.clear();collectionPages.clear();knownStates.clear();lastActive=new Set();firstSync=true;catalogReady=false;models=[];S.images=[];S.library=[];S.batches=[];S.collections=[];S.templates=[];$('#tabbar').hidden=true;$('#screens').innerHTML='';$('#layers').innerHTML='';vw.classList.remove('open');V.open=false;V.gen++;layers.splice(0);syncSurfaces();history.replaceState({depth:0},'');
+  function login(){clearTimeout(suspendTimer);suspendTimer=null;lastDraftScope='';lastDraftValue='';network?.stop();S.network=null;templateFlight=null;templateLoaded=false;pendingGeneration=null;globalThis.StudioFolders?.reset();globalThis.StudioFolderActions?.reset();globalThis.StudioStartup?.remember(false);stopViewerMotion();StudioSelection.reset();StudioChrome.leaveViewer();StudioDownloads.cancel();StudioZoom.reset();clearViewerImages();workPages.clear();batchOffset=0;batchTotal=0;historyRevision=null;auxReady.clear();assetsAttempted=false;account={};setup={};sessionEpoch++;bootVersion++;authenticated=false;hasPainted=false;cancelReads();csrf="";clearTimeout(polling);assets.clear();jobs.clear();batchMap.clear();details.clear();plans.clear();planPending.clear();collectionPages.clear();knownStates.clear();lastActive=new Set();firstSync=true;catalogReady=false;models=[];S.images=[];S.library=[];S.batches=[];S.collections=[];S.templates=[];$('#tabbar').hidden=true;$('#screens').innerHTML='';$('#layers').innerHTML='';vw.classList.remove('open');V.open=false;V.gen++;layers.splice(0);syncSurfaces();history.replaceState({depth:0},'');
     $('#page').innerHTML=`<div class="auth-wrap"><div class="auth-brand">${icon('sparkle',28)}<h1>Image Studio</h1><p>${authState?.initialized?'登录私人图片工作台':'设置私人图片工作台'}</p></div><form id="login-form" class="card"><div class="field-label">用户名</div><input class="input" name="username" autocomplete="username" minlength="2" maxlength="64" required><div class="field-label">密码</div><input class="input" name="password" type="password" autocomplete="${authState?.initialized?'current-password':'new-password'}" minlength="10" maxlength="256" required>${authState?.initialized?'':'<div class="field-label">初始化密钥</div><input class="input" name="setup_token" type="password" required>'}<p class="form-err" role="alert"></p><button class="primary" type="submit">${authState?.initialized?'登录':'创建工作台'}</button></form></div>`;
     bindPendingForm($('#login-form'),'form:login',async values=>{await post('/api/auth/'+(authState.initialized?'login':'setup'),values);authState=null;$('#page').innerHTML='<div class="boot-state"><span class="spin"></span>正在打开工作台</div>';firstSync=true;await boot();});
   }
@@ -949,11 +963,11 @@ ${group("set-more","其他",sLink("最近删除","","trash")+sLink("安装应用
   app.addEventListener('input',saveDraft);app.addEventListener('click',()=>setTimeout(saveDraft,0));
   addEventListener('pagehide',suspendPage);
   document.addEventListener('freeze',suspendPage);document.addEventListener('resume',wake);
-  document.addEventListener('visibilitychange',()=>{if(document.hidden)suspendPage();else wake();});
+  document.addEventListener('visibilitychange',()=>{if(document.hidden)deferSuspend();else wake();});
   const safe=fn=>(...args)=>Promise.resolve().then(()=>fn(...args)).catch(report);
   return {boot,api,report,action,reloadPreferences,ensureTemplates,fetchTemplate,useFolderRecipe,refreshTasks:refreshData,asset:id=>assets.get(id),ingestLibrary:list=>{list.forEach(a=>rememberAsset(a));},
     pageConnection:ok=>network?.visibleData(ok),confirmTaskDeletion,makeUp,planHTML,settingsHTML,openSettings,connection:safe(connection),avatar,setComposerRefs,saveDraft,sessionScope:()=>authState?.cache_scope||'',saveQuickSettings:items=>api('/api/settings',{method:'PATCH',body:{quick_settings:items}}),taskInfo,cloneUpscale,username:()=>account.username||"",requestedRatio:id=>labelRatio(jobs.get(assets.get(id)?.job_id)?.options.ratio||"auto"),settingChanged,refreshSettings,modelName,backendLabel:()=>{if(StudioQuickSettings.source()==='api')return (StudioChannels.selected()?.name||'第三方 API')+' · '+(StudioChannels.selectedModel()||StudioImageProvider.label());const sub=typeof StudioChannels!=='undefined'?StudioChannels.selectedSubscription():null;const subName=sub&&((S.settings.codexAccounts||[]).length>1)?sub.name+' · ':'';return `${subName}${StudioQuickSettings.backend().image_model} · ${StudioQuickSettings.quality()}`;},models:()=>models,config:()=>config,loadCollection,batchMore:()=>batchOffset<batchTotal,
     generate:safe(generate),reroll:safe(reroll),deleteImage:safe(deleteImage),loadTemplate:safe(loadTemplate),infoSheet:safe(infoSheet),applyPromptToComposer:safe(applyPromptToComposer),upscaleSheet,pickerSheet:safe(pickerSheet),meSheet,tplSheet,tplSaveForm,openFailure:safe(openFailure),fxView,fxSubmit:safe(fxSubmit),sendQuick,editImage,
-    workItems,workState,loadWorks,bulkAssets,stop(){network?.stop();stopped=true;sessionEpoch++;bootVersion++;clearTimeout(polling);cancelReads();for(const request of [...requests])request.cancel();}};
+    workItems,workState,loadWorks,bulkAssets,stop(){clearTimeout(suspendTimer);suspendTimer=null;network?.stop();stopped=true;sessionEpoch++;bootVersion++;clearTimeout(polling);cancelReads();for(const request of [...requests])request.cancel();}};
 })();
 const studioReady=StudioService.boot();

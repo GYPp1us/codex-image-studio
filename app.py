@@ -13,6 +13,7 @@ import secrets
 import shutil
 import signal
 import sqlite3
+import threading
 import time
 import uuid
 import sys
@@ -21,13 +22,13 @@ from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 from call_errors import authentication_status_error
 from typing import Literal
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, quote, urlsplit
 
 import httpx
 
 from fastapi import Depends, FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from PIL import Image, ImageOps, UnidentifiedImageError
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
@@ -53,6 +54,8 @@ import pipeline_workflow
 
 ROOT = Path(__file__).resolve().parent
 DATA = Path(os.getenv("STUDIO_DATA", str(ROOT / "data"))).resolve()
+MEDIA_ACCEL_PREFIX = os.getenv("STUDIO_MEDIA_ACCEL_PREFIX", "").strip().rstrip("/")
+THUMB_SEMAPHORE = threading.Semaphore(2)
 CODEX_HOME = DATA / "codex"
 CODEX_BIN = os.getenv("CODEX_BIN", "codex")
 MODEL = "gpt-6.1-sol"
@@ -414,8 +417,13 @@ async def security(request, call_next):
         shell = workspace_shell.build(ROOT / "static")
         policy = response.headers["Content-Security-Policy"]
         response.headers["Content-Security-Policy"] = policy.replace("script-src 'self'", f"script-src 'self' 'sha256-{shell.inline_csp}'")
-    if request.url.path.startswith(("/api/", "/media/")):
+    if request.url.path.startswith("/api/"):
         response.headers["Cache-Control"] = "no-store"
+    elif request.url.path.startswith("/media/"):
+        if response.status_code == 200 and not request.query_params.get("download"):
+            response.headers.setdefault("Cache-Control", "private, max-age=31536000, immutable")
+        else:
+            response.headers["Cache-Control"] = "no-store"
     elif request.url.path.startswith('/static/') and request.url.path.endswith(('.js','.css')):
         response.headers['Cache-Control']='no-cache'
     return response
@@ -484,6 +492,7 @@ def logout(session=Depends(require_user)):
     write("DELETE FROM sessions WHERE token=?", (session["token"],))
     response = JSONResponse({"ok": True})
     response.delete_cookie("studio_session", path="/")
+    response.headers["Clear-Site-Data"] = '"cache"'
     return response
 
 
@@ -1020,9 +1029,29 @@ def media(aid: str, thumbnail: bool = False, preview: bool = False, download: bo
     a = query("SELECT * FROM assets WHERE id=?", (aid,), True)
     if not a:
         raise HTTPException(404, "图片不存在")
-    path=DATA/'thumbs'/f"{a['id']}{'-preview' if preview else ''}.webp" if thumbnail or preview else Path(a['path'])
-    if (thumbnail or preview) and not path.exists():imaging.thumbnail(a['path'],path,1600 if preview else 480)
-    return FileResponse(path,media_type='image/webp' if thumbnail or preview else 'image/png',filename=(Path(a['name']).stem+'.png') if download else None)
+    path = DATA / "thumbs" / f"{a['id']}{'-preview' if preview else ''}.webp" if thumbnail or preview else Path(a["path"])
+    if (thumbnail or preview) and not path.exists():
+        with THUMB_SEMAPHORE:
+            if not path.exists():
+                imaging.thumbnail(a["path"], path, 1600 if preview else 480)
+    media_type = "image/webp" if thumbnail or preview else "image/png"
+    dl_name = (Path(a["name"]).stem + ".png") if download else None
+    cache_ctrl = "no-store" if download else "private, max-age=31536000, immutable"
+    if MEDIA_ACCEL_PREFIX and path.is_file():
+        try:
+            rel = path.resolve().relative_to(DATA.resolve()).as_posix()
+        except ValueError:
+            rel = ""
+        parts = rel.split("/") if rel else []
+        if len(parts) >= 2 and parts[0] in ("assets", "thumbs") and ".." not in parts:
+            headers = {
+                "X-Accel-Redirect": f"{MEDIA_ACCEL_PREFIX}/{quote(rel)}",
+                "Cache-Control": cache_ctrl,
+            }
+            if dl_name:
+                headers["Content-Disposition"] = f"attachment; filename*=UTF-8''{quote(dl_name)}"
+            return Response(status_code=200, media_type=media_type, headers=headers)
+    return FileResponse(path, media_type=media_type, filename=dl_name, headers={"Cache-Control": cache_ctrl})
 
 
 class PromptInput(BaseModel):

@@ -71,6 +71,12 @@ const StudioPipeline = (() => {
     return (p.steps || []).some(s => C().staleDepsOf(p.steps, s).length > 0);
   }
 
+  function hasPending() {
+    const p = current();
+    if (!p) return false;
+    return (p.steps || []).some(s => (s.pending_jobs || []).length > 0);
+  }
+
   function upsertInList(pipeline) {
     if (!pipeline?.id) return;
     if (pipeline.assets && globalThis.StudioService?.ingestLibrary) {
@@ -1844,6 +1850,7 @@ const StudioPipeline = (() => {
     load,
     sync: syncActive,
     hasStale,
+    hasPending,
     importFromComposer,
     get active() { return current(); },
   };

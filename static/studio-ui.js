@@ -732,11 +732,22 @@ function showProgressive(image,im,urgent,thumbnailSource){
     job.timer=setTimeout(failed,20000);
     const swap=()=>{
       if(!valid())return;
+      clearTimeout(job.timer);job.active=false;
+      if(previewRequests.get(image)===job){previewRequests.delete(image);livePreviews.delete(image);}
       cancelThumbnail(image);
       const previous=displayedFrames.get(image),release=job.release;
       job.release=null;image.src=source;image.dataset.ready=high;
       if(release)displayedFrames.set(image,release);else displayedFrames.delete(image);
-      cancelPreview(image);previous?.();setPreviewState(image,'0');
+      setPreviewState(image,'0');
+      // Keep the decoded offscreen loader & previous blob alive until the visible <img>
+      // finishes presenting the new frame, avoiding double-decode stalls or blank flashes.
+      const releaseOld=()=>{loader.onload=loader.onerror=null;loader.src='';previous?.();};
+      if(typeof image.decode==='function'){
+        const nextFrame=typeof requestAnimationFrame==='function'?fn=>requestAnimationFrame(fn):fn=>fn();
+        Promise.resolve(image.decode()).catch(()=>{}).then(()=>nextFrame(releaseOld));
+      }else{
+        releaseOld();
+      }
     };
     loader.onerror=failed;
     if(typeof loader.decode!=='function')loader.onload=swap;

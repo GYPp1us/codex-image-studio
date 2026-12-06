@@ -63,7 +63,7 @@ test('logout clears durable images and downloads/API payloads bypass the image c
   assert.equal((await w.fetch(path)).status,401);assert.equal((await w.cache.keys()).length,0);
 });
 test('a revoked session is rechecked and cannot read a previously cached image',async()=>{
-  const state={},w=worker(state);await w.fetch(path);await w.settle();state.auth=false;state.time=32000;
+  const state={},w=worker(state);await w.fetch(path);await w.settle();state.auth=false;state.time=302000;
   assert.equal((await w.fetch(path)).status,401);assert.equal((await w.cache.keys()).length,0);
 });
 test('clearing the cache while an image is in flight cannot repopulate it',async()=>{
@@ -138,9 +138,16 @@ test('logout while cache open or match fails cannot fall back to media fetch',as
 test('account change authorizes the new partition without a spurious 401',async()=>{
   const state={},w=worker(state);
   assert.equal((await w.fetch(path)).status,200);await w.settle();
-  state.scope='account-b';state.time=32000;
+  state.scope='account-b';state.time=302000;
   const next=await w.fetch(path);assert.equal(next.status,200);assert.equal(await next.text(),'png');await w.settle();
   assert.deepEqual(await w.cache.keys(),['studio-images-v1-account-b']);assert.equal(state.loads,2);
+});
+test('transient auth network failure after verification still serves already-cached private images without re-downloading',async()=>{
+  const state={},w=worker(state);
+  assert.equal((await w.fetch(path)).status,200);await w.settle();assert.equal(state.loads,1);
+  state.time=302000;state.authFailure=true;
+  const hit=await w.fetch(path);assert.equal(hit.status,200);assert.equal(await hit.text(),'png');
+  assert.equal(state.loads,1,'must serve cached image instead of falling back to origin on transient auth error');
 });
 
 test('slow cache writes stay serialized beyond 25 seconds and clearing waits for the real write',async()=>{
@@ -167,7 +174,7 @@ test('logout during account partition replacement cannot restore the stale ident
   let release,started;const gate=new Promise(resolve=>release=resolve),entered=new Promise(resolve=>started=resolve);
   const remove=storage.delete.bind(storage);let calls=0;
   storage.delete=async key=>{if(++calls===1){started();await gate;}return remove(key);};
-  state.scope='account-b';state.time=32000;
+  state.scope='account-b';state.time=302000;
   const image=w.fetch(path);await entered;
   const logout=w.fetch('/api/auth/logout','POST');await new Promise(resolve=>setImmediate(resolve));release();
   assert.equal((await logout).status,200);assert.equal((await image).status,401);assert.equal(state.loads,1);
