@@ -474,8 +474,10 @@ function updateQueue(){
 }
 
 /* ---------- templates ---------- */
-function tplsHTML(){return `${topBar("模板",`<button class="ghost-btn" data-act="tpl-new">${icon("plus",16)}新建</button>`)}<div class="scroll"><div id="tpls"></div></div>`;}
+function tplsHTML(){return `${topBar("模板",`<button class="ghost-btn" data-act="tpl-new">${icon("plus",16)}新建</button>`)}<div class="scroll"><div id="tpl-pipelines"></div><div class="section-h tpl-sec-h"><h2>提示词模板</h2><span class="muted small" id="tpl-count"></span></div><div id="tpls"></div></div>`;}
 function updateTpls(){
+  globalThis.StudioPipeline?.renderTemplatesHost?.($("#tpl-pipelines"));
+  const tc=$("#tpl-count");if(tc)tc.textContent=S.templates.length?`${S.templates.length} 个`:"";
   syncList($("#tpls"),S.templates,t=>t.id,t=>{const c=S.collections.find(x=>x.template===t.id),ims=c?imagesOf(c.id):[];
     return `<button class="tpl${S.templateFocus===t.id?" inspected":""}" data-act="tpl" data-id="${t.id}"><span class="tpl-cover">${ims[0]?`<img src="${src(ims[0])}" alt="">`:""}</span><span class="tpl-body"><b>${esc(t.name)}</b><span class="ex">${esc(t.text)}</span><span class="chips"><span class="chip">${t.refs} 张参考</span><span class="chip">${c?.image_count??ims.length} 张作品</span></span></span></button>`;});
 }
@@ -485,14 +487,15 @@ function go(tab){
   if(layers.length&&layers.at(-1).type!=="coll")return closeOverlays().then(()=>go(tab));
   if(tab===S.tab){if(tab==="works"&&S.coll)back();else $("#page .scroll")?.scrollTo({top:0,behavior:RM?"auto":"smooth"});return Promise.resolve();}
   const previous=S.tab;
-  const show=()=>{S.tab=tab;renderPage();if(tab==="pipeline"&&globalThis.StudioPipeline)StudioPipeline.load().catch(StudioService.report);if(tab==="templates"&&globalThis.StudioFolders)StudioService.ensureTemplates().catch(StudioService.report);if(tab==="queue"&&globalThis.StudioFolders)StudioService.refreshTasks().catch(StudioService.report);};
+  const show=()=>{S.tab=tab;renderPage();if(tab==="pipeline"&&globalThis.StudioPipeline)StudioPipeline.load().catch(StudioService.report);if(tab==="templates"){if(globalThis.StudioFolders)StudioService.ensureTemplates().catch(StudioService.report);if(globalThis.StudioPipeline)StudioPipeline.load().catch(()=>{});}if(tab==="queue"&&globalThis.StudioFolders)StudioService.refreshTasks().catch(StudioService.report);};
   if(globalThis.StudioFolders&&(previous==='works'||tab==='works')){
     if(StudioFolders.active())StudioFolders.saveAnchor();
     const tabs=['create','pipeline','works','queue','templates'];
     worksTransition(Math.sign(tabs.indexOf(tab)-tabs.indexOf(previous)),show);
+    if(tab==="pipeline")globalThis.StudioPipeline?.scheduleTrackRedraw?.(D(380));
     return Promise.resolve();
   }
-  return vt("tab",show);
+  return vt("tab",show).then(()=>{if(tab==="pipeline")globalThis.StudioPipeline?.scheduleTrackRedraw?.(D(380));});
 }
 function openColl(cid){
   if(globalThis.StudioFolders)return StudioFolders.open(cid);

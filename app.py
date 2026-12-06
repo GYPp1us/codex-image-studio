@@ -1605,8 +1605,9 @@ def get_job(jid: str, session=Depends(require_user)):
         scale=int(options.get('stitch',0)**.5) if options.get('stitch') else 1
         dimensions['target']={k:source[k]*scale for k in ('width','height')}
     if value['outputs']:dimensions['result']={k:value['outputs'][0][k] for k in ('width','height')}
+    pipe_origin = pipeline_workflow.job_provenance(sys.modules[__name__], jid)
     return value | {'generation_calls': generation_runtime.calls(sys.modules[__name__], jid), "attempts": query("SELECT * FROM attempts WHERE job_id=? ORDER BY number", (jid,)), "call_instruction": instruction,'source_image':source,'image_dimensions':dimensions,
-                    'polished_prompt':j.get('polished_prompt') or None,'polish_source':j.get('polish_source') or None}
+                    'polished_prompt':j.get('polished_prompt') or None,'polish_source':j.get('polish_source') or None, 'pipeline': pipe_origin}
 
 
 @app.get("/api/jobs/{jid}/log")

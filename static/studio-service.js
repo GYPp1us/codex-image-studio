@@ -496,6 +496,38 @@ const StudioService=(()=>{
     }
     return asset?.kind==='reference'&&!asset?.job_id?'参考图库':'待整理';
   }
+  function pipelineProvenanceHTML(pipe){
+    if(!pipe||(!pipe.origin&&!(pipe.bindings||[]).length))return '';
+    const orig=pipe.origin||null;
+    const extraBindings=(pipe.bindings||[]).filter(b=>!b.is_origin);
+    let origHTML='';
+    if(orig){
+      const verTag=orig.spec_v?`v${orig.spec_v}${orig.art_m?'/'+orig.art_m:''}`:'';
+      const archTag=orig.archived?'<span class="info-pipe-pill arch">已存档</span>':'';
+      const delTag=orig.deleted?'<span class="info-pipe-pill warn">已删除</span>':'';
+      const pathStr=(orig.folder_path||[]).join(' / ');
+      const actions=orig.deleted?'':`<div class="info-pipe-acts">
+        <button type="button" class="secondary" data-act="open-pipe-asset" data-pid="${esc(orig.pipeline_id)}" data-step="${esc(orig.step_id)}" data-v="${orig.spec_v||''}" data-m="${orig.art_m||''}">${icon('pipeline',15)}打开所属编排</button>
+        ${verTag?`<button type="button" class="secondary" data-act="open-pipe-asset" data-pid="${esc(orig.pipeline_id)}" data-step="${esc(orig.step_id)}" data-v="${orig.spec_v||''}" data-m="${orig.art_m||''}" data-versions="1">${icon('layers',15)}定位 ${esc(verTag)}</button>`:''}
+      </div>`;
+      origHTML=`<div class="info-pipe-origin">
+        <div class="info-pipe-head">${icon('pipeline',15)}<b>${esc(orig.pipeline_name)}</b><span class="info-pipe-pill">步骤 ${esc(orig.step_id)}${verTag?' · '+esc(verTag):''}</span>${archTag}${delTag}</div>
+        ${pathStr?`<div class="info-pipe-meta">归档路径：${esc(pathStr)}</div>`:''}
+        ${actions}
+      </div>`;
+    }
+    const bindsHTML=extraBindings.length?`<div class="info-pipe-binds">
+      <div class="info-pipe-binds-h">${orig?'关联的其他编排':'关联编排'}（${extraBindings.length}）</div>
+      ${extraBindings.map(b=>{
+        const roleTag=b.role==='reference'?`参考图 · 步骤 ${b.step_id}`:`步骤 ${b.step_id}${b.spec_v?` · v${b.spec_v}${b.art_m?'/'+b.art_m:''}`:''}`;
+        return `<div class="info-pipe-bind-row">
+          <div class="info-pipe-bind-main"><b>${esc(b.pipeline_name)}</b>${b.archived?'<span class="info-pipe-pill arch">已存档</span>':''}<small>${esc(roleTag)}</small></div>
+          <button type="button" class="pill-btn" data-act="open-pipe-asset" data-pid="${esc(b.pipeline_id)}" data-step="${esc(b.step_id)}" data-v="${b.spec_v||''}" data-m="${b.art_m||''}" data-versions="${b.role==='output'?'1':'0'}">打开</button>
+        </div>`;
+      }).join('')}
+    </div>`:'';
+    return `<section class="info-pipe-card" aria-label="编排来源与关联">${origHTML}${bindsHTML}</section>`;
+  }
   async function infoSheet(id){const im=assets.get(id);if(!im)return;const L=openSheet({title:'图片信息',html:'<p class="note">正在读取图片信息…</p>'});
     const revision=L.dataset.revision,data=await api('/api/assets/'+id+'/info');if(!L.isConnected||L.style.pointerEvents==='none'||revision!==L.dataset.revision)return;
     const j=data.job,o=j?.options||{},folder=data.folder||null,refAssets=(data.ref_assets||[]).map(a=>rememberAsset(a));
@@ -508,10 +540,12 @@ const StudioService=(()=>{
     const isUploaded=!j&&(current.kind==='reference'||!current.job_id);
     const imageCall=!isUpscale?(j?.generation?.kind==='image'?j.generation:j?.generation_calls?.items?.find(call=>call.kind==='image')):null;
     const folderText=folderLabelFor(current,folder);
+    const pipeHTML=pipelineProvenanceHTML(data.pipeline);
     const refsHTML=refAssets.length?`<div class="field-label">使用的参考图（${refAssets.length} 张）</div><div class="info-refs">${refAssets.map(r=>`<button type="button" class="info-ref-thumb" data-act="info-preview-ref" data-id="${esc(r.id)}" data-owner="${esc(id)}" aria-label="预览参考图 ${esc(r.name)}"><img src="${src(r)}" alt=""></button>`).join('')}</div>`:'';
     let topSection='',kvRows='';
     if(isUploaded){
       const usedCount=Number(data.usage_count||0);
+      topSection=pipeHTML;
       kvRows=`<dt>尺寸</dt><dd>${current.w} × ${current.h} · ${bytes(current.bytes)}</dd>
         <dt>归入</dt><dd>${esc(folderText)}</dd>
         <dt>引用次数</dt><dd>${usedCount?`已作为参考图使用 ${usedCount} 次`:'暂未被任务引用'}</dd>
@@ -521,7 +555,7 @@ const StudioService=(()=>{
       const srcId=j.source_image?.id||o.source_asset_id||current.src||'';
       if(j.source_image?.id)rememberAsset(j.source_image);
       const srcAsset=srcId?assets.get(srcId):null;
-      topSection=`<div class="field-label">超分统一要求</div><div class="prompt-box">${esc(reqText)}</div>
+      topSection=`${pipeHTML}<div class="field-label">超分统一要求</div><div class="prompt-box">${esc(reqText)}</div>
         <div class="btn-row"><button type="button" class="secondary" data-act="copy-upscale-req" data-id="${id}">${icon('copy',16)}复制要求</button>${srcAsset?`<button type="button" class="secondary" data-act="img" data-id="${esc(srcId)}" data-list="recent">${icon('layers',16)}查看原图</button>`:''}<button type="button" class="secondary" data-act="clone-upscale" data-id="${esc(j.id)}">${icon('sparkle',16)}复用此超分</button></div>`;
       const channelText=imageChannelSummary(o);
       kvRows=`<dt>最终尺寸</dt><dd>${current.w} × ${current.h} · ${bytes(current.bytes)}</dd>
@@ -534,7 +568,7 @@ const StudioService=(()=>{
         <dt>任务</dt><dd><button type="button" class="link-btn" data-act="task-info" data-id="${j.id}">查看任务记录 ›</button></dd>`;
     }else{
       const promptText=j?.prompt||current.prompt||'';
-      topSection=`${promptText?`<div class="prompt-box">${esc(promptText)}</div><div class="btn-row"><button type="button" class="secondary" data-act="copy-prompt" data-id="${id}">${icon('copy',16)}复制提示词</button><button type="button" class="secondary" data-act="use-prompt" data-id="${id}">${icon('sparkle',16)}用此提示词创作</button></div>`:''}
+      topSection=`${pipeHTML}${promptText?`<div class="prompt-box">${esc(promptText)}</div><div class="btn-row"><button type="button" class="secondary" data-act="copy-prompt" data-id="${id}">${icon('copy',16)}复制提示词</button><button type="button" class="secondary" data-act="use-prompt" data-id="${id}">${icon('sparkle',16)}用此提示词创作</button></div>`:''}
         ${j?.polished_prompt?`<details class="info-polish-box"><summary><span>润色后的提示词</span><button type="button" class="link-btn" data-act="copy-polished" data-id="${id}">复制</button></summary><div class="prompt-box">${esc(j.polished_prompt)}</div></details>`:''}
         ${refsHTML}
         ${imageCall?.id?qualityEchoHTML(imageCall):''}`;
@@ -928,6 +962,7 @@ ${group("set-more","其他",sLink("最近删除","","trash")+sLink("安装应用
       case 'copy-upscale-req':{const im=assets.get(id),j=im?.job_id?jobs.get(im.job_id):null,o=j?.options||{};await navigator.clipboard.writeText(o.upscale_requirements||o.upscale_injection||'按原图保真增强');toast('超分要求已复制');break;}
       case 'clone-upscale':await cloneUpscale(id);break;
       case 'info-preview-ref':{const owner=assets.get(a.dataset.owner);const ids=owner?._infoRefs?.length?owner._infoRefs:[id];openViewer(id,null,{reference:true,ids});break;}
+      case 'open-pipe-asset':{if(globalThis.StudioPipeline?.open)await StudioPipeline.open(a.dataset.pid,{stepId:a.dataset.step||null,specV:Number(a.dataset.v)||null,artM:Number(a.dataset.m)||null,openVersions:a.dataset.versions==='1'});break;}
       case 'use-prompt':await applyPromptToComposer(id);break;
       case 'rd-submit':await redraw();break;
       case 'tile-plan':await StudioTilePlans.edit({asset:id=>assets.get(id),api,refresh:()=>{refresh();for(const layer of $$('#layers .sheet-layer[data-up-source]'))paintSheetPlan(layer);}},a);break;

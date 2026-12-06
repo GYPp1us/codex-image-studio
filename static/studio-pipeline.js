@@ -28,8 +28,15 @@ const StudioPipeline = (() => {
   const expandedSpecs = new Set();
   const expandedSpecArts = new Set();
   let verMatchOnly = false;
+  let tplFilter = "all"; // 'all' | 'active' | 'archived'
+  let highlightedArt = null; // { stepId, v, m }
+  let trackSettleTimer = null;
+  let trackRaf = 0;
 
-  const current = () => list.find(p => p.id === activeId) || list[0] || null;
+  const current = () => list.find(p => p.id === activeId) || list.find(p => !p.archived) || list[0] || null;
+  const sortPipelines = () => {
+    list.sort((a, b) => (Number(!!a.archived) - Number(!!b.archived)) || ((b.updated || 0) - (a.updated || 0)));
+  };
   const assetOf = (p, aid) => p?.assets?.[aid] || (typeof img === "function" ? img(aid) : null);
   const thumbOf = (p, aid) => {
     const a = assetOf(p, aid);
@@ -85,7 +92,10 @@ const StudioPipeline = (() => {
     const idx = list.findIndex(x => x.id === pipeline.id);
     if (idx >= 0) list[idx] = pipeline;
     else list.unshift(pipeline);
-    if (!activeId || !list.some(x => x.id === activeId)) activeId = pipeline.id;
+    sortPipelines();
+    if (!activeId || !list.some(x => x.id === activeId)) {
+      activeId = (list.find(x => !x.archived) || list[0])?.id || pipeline.id;
+    }
     const cur = current();
     if (cur && (!selectedId || !(cur.steps || []).some(s => s.id === selectedId))) {
       selectedId = cur.steps?.[0]?.id || null;
@@ -99,17 +109,25 @@ const StudioPipeline = (() => {
     loadingPromise = (async () => {
       const data = await StudioService.api("/api/pipelines", { background: true });
       list = Array.isArray(data?.items) ? data.items : [];
+      sortPipelines();
       if (!list.length) {
         const created = await StudioService.api("/api/pipelines", { method: "POST", body: { name: "默认编排" } });
         list = [created];
       }
-      if (!activeId || !list.some(p => p.id === activeId)) activeId = list[0].id;
+      if (!activeId || !list.some(p => p.id === activeId)) {
+        activeId = (list.find(p => !p.archived) || list[0]).id;
+      }
       const cur = current();
       if (cur && (!selectedId || !cur.steps.some(s => s.id === selectedId))) {
         selectedId = cur.steps[0]?.id || null;
       }
       loaded = true;
-      if (S.tab === "pipeline") paint();
+      if (S.tab === "pipeline") {
+        paint();
+        scheduleTrackRedraw(typeof D === "function" ? D(360) : 360);
+      } else if (S.tab === "templates" && typeof updateTpls === "function") {
+        updateTpls();
+      }
       if (typeof updateChrome === "function") updateChrome();
       return list;
     })().finally(() => { loadingPromise = null; });
@@ -168,10 +186,12 @@ const StudioPipeline = (() => {
     const p = current();
     const snapCount = p?.snapshots?.length || 0;
     const title = p ? esc(p.name) : "编排";
+    const isArch = !!p?.archived;
     return `<header class="top pipe-top">
       <button class="avatar" data-user-avatar data-act="me" aria-label="账户">${StudioService.avatar()}</button>
-      <button type="button" class="pipe-proj-btn" data-pipe="projects" aria-label="切换或管理编排"><span>${title}</span>${icon("chevd", 14)}</button>
+      <button type="button" class="pipe-proj-btn" data-pipe="projects" aria-label="切换或管理编排"><span>${title}</span><em class="pipe-proj-arch-tag"${isArch ? "" : " hidden"}>已存档</em>${icon("chevd", 14)}</button>
       <div class="pipe-top-actions">
+        <button type="button" class="pipe-chip-btn${isArch ? " is-archived" : " desktop-only"}" data-pipe="toggle-archive" data-pending-key="pipe:toggle-archive">${icon("archive", 13)}<span>${isArch ? "取消存档" : "存档"}</span></button>
         <button type="button" class="pipe-chip-btn" data-pipe="snap-list">${icon("snapshot", 13)}<span>${snapCount ? `快照 v${snapCount}` : "快照"}</span></button>
         <button type="button" class="pipe-chip-btn desktop-only" data-pipe="snap-add" data-pending-key="pipe:snap-add">${icon("plus", 12)}快照</button>
         <button type="button" class="pipe-chip-btn desktop-only" data-pipe="fork" data-pending-key="pipe:fork">${icon("fork", 13)}Fork</button>
@@ -488,6 +508,7 @@ const StudioPipeline = (() => {
         const artGrid = arts.length
           ? `<div class="pipe-art-grid">${visibleArts.map(a => {
               const on = isSpecActive && a.m === s.active_art;
+              const isTargeted = !!(highlightedArt && highlightedArt.stepId === s.id && highlightedArt.v === spec.v && highlightedArt.m === a.m);
               const u = a.asset_id ? thumbOf(p, a.asset_id) : "";
               const entries = Object.entries(a.based_on || {});
               const prov = entries.length
@@ -496,7 +517,7 @@ const StudioPipeline = (() => {
                     return `<span class="pipe-inline-tag" data-lane="${(laneOf.get(k) ?? 0) % 4}">${laneIcon(laneOf.get(k) ?? 0, 7.5)}${esc(k)} ${verHTML(sv || 1, sm || 0)}</span>`;
                   }).join("·")
                 : "无上游";
-              return `<button type="button" class="pipe-art-cell${on ? " on" : ""}" data-pipe="pick-ver" data-id="${esc(s.id)}" data-v="${spec.v}" data-m="${a.m}">
+              return `<button type="button" class="pipe-art-cell${on ? " on" : ""}${isTargeted ? " targeted" : ""}" data-pipe="pick-ver" data-id="${esc(s.id)}" data-v="${spec.v}" data-m="${a.m}">
                 <span class="art-img">${u ? `<img src="${esc(u)}" alt="" loading="lazy" decoding="async">` : icon("sparkle", 18)}</span>
                 <b>${verHTML(spec.v, a.m)}${on ? icon("fresh", 12) : ""}</b>
                 <small>${prov}</small>
@@ -636,6 +657,46 @@ const StudioPipeline = (() => {
     svg.innerHTML = basePaths + hiPaths + dots;
   }
 
+  function redrawTrack() {
+    if (S.tab !== "pipeline") return;
+    const p = current();
+    if (!p) return;
+    const core = C();
+    const { laneOf, laneCount } = core.assignLanes(p.steps || []);
+    drawFloatingTrack(p, laneOf, laneCount, core.lineageOf(p.steps || [], selectedId));
+  }
+
+  function scheduleTrackRedraw(settleMs = 0) {
+    if (trackRaf) cancelAnimationFrame(trackRaf);
+    trackRaf = requestAnimationFrame(() => {
+      trackRaf = 0;
+      redrawTrack();
+    });
+    const targets = [$("#page"), $("#pipe-shell"), $("#pipe-rows"), ...$$("#pipe-rows .pipe-card")].filter(Boolean);
+    const anims = [];
+    for (const node of targets) {
+      if (typeof node.getAnimations === "function") {
+        try {
+          for (const anim of node.getAnimations()) {
+            if (anim && anim.playState === "running") anims.push(anim.finished.catch(() => {}));
+          }
+        } catch {}
+      }
+    }
+    if (anims.length) {
+      Promise.allSettled(anims).then(() => {
+        requestAnimationFrame(() => redrawTrack());
+      });
+    }
+    if (settleMs > 0) {
+      clearTimeout(trackSettleTimer);
+      trackSettleTimer = setTimeout(() => {
+        trackSettleTimer = null;
+        requestAnimationFrame(() => redrawTrack());
+      }, settleMs);
+    }
+  }
+
   function hydrateStepEditors(root, p, curStep) {
     if (!root || !curStep) return;
     const core = C();
@@ -712,6 +773,15 @@ const StudioPipeline = (() => {
 
     const projSpan = $(".pipe-proj-btn > span");
     if (projSpan) projSpan.textContent = p.name;
+    const archTag = $(".pipe-proj-arch-tag");
+    if (archTag) archTag.hidden = !p.archived;
+    const archBtn = $('[data-pipe="toggle-archive"]');
+    if (archBtn) {
+      archBtn.classList.toggle("is-archived", !!p.archived);
+      archBtn.classList.toggle("desktop-only", !p.archived);
+      const archLbl = $("span", archBtn);
+      if (archLbl) archLbl.textContent = p.archived ? "取消存档" : "存档";
+    }
     const snapSpan = $('[data-pipe="snap-list"] > span');
     if (snapSpan) snapSpan.textContent = p.snapshots?.length ? `快照 v${p.snapshots.length}` : "快照";
 
@@ -777,7 +847,7 @@ const StudioPipeline = (() => {
     if (typeof StudioFeedback !== "undefined") StudioFeedback.hydrate($("#page"));
 
     syncRefPopover();
-    requestAnimationFrame(() => drawFloatingTrack(p, laneOf, laneCount, lin));
+    scheduleTrackRedraw();
     if (typeof updateChrome === "function") updateChrome();
   }
 
@@ -880,23 +950,185 @@ const StudioPipeline = (() => {
     return screen;
   }
 
+  function projectRowHTML(p, cur) {
+    const isArch = !!p.archived;
+    const artCount = (p.steps || []).reduce((n, s) => n + (s.specs || []).reduce((k, sp) => k + (sp.artifacts || []).length, 0), 0);
+    return `<div class="pipe-sheet-item${p.id === cur?.id ? " on" : ""}${isArch ? " is-archived" : ""}">
+      <button type="button" class="pipe-sheet-main" data-pipe="choose-proj" data-id="${esc(p.id)}">
+        <b>${esc(p.name)}${isArch ? '<em class="pipe-sheet-badge">已存档</em>' : ""}</b>
+        <small>${(p.steps || []).length} 步 · ${artCount} 张产物 · ${(p.snapshots || []).length} 个快照</small>
+      </button>
+      <button type="button" class="icon-btn" data-pipe="archive-proj" data-id="${esc(p.id)}" data-archived="${isArch ? "0" : "1"}" data-pending-key="pipe:arch:${esc(p.id)}" aria-label="${isArch ? "取消存档" : "存档"}" title="${isArch ? "取消存档" : "存档"}">${icon(isArch ? "history" : "archive", 16)}</button>
+      <button type="button" class="icon-btn" data-pipe="rename-proj" data-id="${esc(p.id)}" aria-label="重命名">${icon("edit", 16)}</button>
+      ${list.length > 1 ? `<button type="button" class="icon-btn" data-pipe="del-proj" data-id="${esc(p.id)}" data-pending-key="pipe:del-proj:${esc(p.id)}" aria-label="删除">${icon("trash", 16)}</button>` : ""}
+    </div>`;
+  }
+
   function openProjectsSheet() {
     const cur = current();
+    const activeList = list.filter(p => !p.archived);
+    const archivedList = list.filter(p => p.archived);
     const html = `<div class="pipe-sheet-stack">
-      ${list.map(p => `<div class="pipe-sheet-item${p.id === cur?.id ? " on" : ""}">
-        <button type="button" class="pipe-sheet-main" data-pipe="choose-proj" data-id="${esc(p.id)}">
-          <b>${esc(p.name)}</b>
-          <small>${(p.steps || []).length} 步 · ${(p.snapshots || []).length} 个快照</small>
-        </button>
-        <button type="button" class="icon-btn" data-pipe="rename-proj" data-id="${esc(p.id)}" aria-label="重命名">${icon("edit", 16)}</button>
-        ${list.length > 1 ? `<button type="button" class="icon-btn" data-pipe="del-proj" data-id="${esc(p.id)}" data-pending-key="pipe:del-proj:${esc(p.id)}" aria-label="删除">${icon("trash", 16)}</button>` : ""}
-      </div>`).join("")}
+      ${activeList.length ? `<div class="pipe-sheet-sec-h">进行中 (${activeList.length})</div>${activeList.map(p => projectRowHTML(p, cur)).join("")}` : '<p class="empty pipe-sheet-empty">当前没有进行中的编排，可新建或恢复下方存档</p>'}
+      ${archivedList.length ? `<div class="pipe-sheet-sec-h">已存档 (${archivedList.length})</div>${archivedList.map(p => projectRowHTML(p, cur)).join("")}` : ""}
       <div class="btn-row">
         <button type="button" class="secondary pipe-sheet-btn-sec" data-pipe="fork" data-pending-key="pipe:fork">${icon("fork", 15)}Fork 当前</button>
         <button type="button" class="primary pipe-sheet-btn-pri" data-pipe="new-proj" data-pending-key="pipe:new-proj">${icon("plus", 15)}新建编排</button>
       </div>
     </div>`;
     openSheet({ title: "编排项目", html });
+  }
+
+  async function archivePipeline(id, archived = true) {
+    const saved = await StudioService.api(`/api/pipelines/${encodeURIComponent(id)}/archive`, {
+      method: "POST",
+      body: { archived: !!archived },
+    });
+    upsertInList(saved);
+    if (S.tab === "pipeline") {
+      paint();
+      scheduleTrackRedraw(typeof D === "function" ? D(320) : 320);
+    }
+    if (S.tab === "templates" && typeof updateTpls === "function") updateTpls();
+    return saved;
+  }
+
+  async function openPipeline(pipelineId, { stepId = null, specV = null, artM = null, openVersions = false } = {}) {
+    if (!pipelineId) return;
+    await load();
+    if (!list.some(x => x.id === pipelineId)) {
+      const fetched = await StudioService.api(`/api/pipelines/${encodeURIComponent(pipelineId)}`);
+      upsertInList(fetched);
+    }
+    const target = list.find(x => x.id === pipelineId);
+    if (!target) {
+      toast("对应编排不存在或已删除");
+      return;
+    }
+    activeId = target.id;
+    const step = (stepId && (target.steps || []).find(s => s.id === stepId)) || target.steps?.[0] || null;
+    selectedId = step?.id || null;
+    highlightedArt = null;
+    if (step && (openVersions || (specV && (step.active_spec !== specV || (artM && step.active_art !== artM))))) {
+      inspTab = "versions";
+      if (specV) {
+        expandedSpecs.add(`${step.id}:${specV}`);
+        expandedSpecArts.add(`${step.id}:${specV}`);
+        highlightedArt = { stepId: step.id, v: Number(specV), m: Number(artM || 0) };
+      }
+    } else if (step) {
+      inspTab = "edit";
+    }
+    closeRefPopover(false);
+    if (typeof closeOverlays === "function") await closeOverlays();
+    if (S.tab !== "pipeline" && typeof go === "function") {
+      await go("pipeline");
+    } else {
+      paint();
+    }
+    scheduleTrackRedraw(typeof D === "function" ? D(420) : 420);
+    requestAnimationFrame(() => {
+      const card = selectedId ? $(`.pipe-card[data-id="${selectedId}"]`) : null;
+      card?.scrollIntoView?.({ block: "nearest", behavior: RM ? "auto" : "smooth" });
+      if (highlightedArt) {
+        const cell = $(".pipe-art-cell.targeted");
+        cell?.scrollIntoView?.({ block: "nearest", behavior: RM ? "auto" : "smooth" });
+      }
+    });
+  }
+
+  function pipelineCovers(p) {
+    const core = C();
+    const out = [];
+    const seen = new Set();
+    for (const s of [...(p.steps || [])].reverse()) {
+      const a = core.activeArtOf(s);
+      if (a?.asset_id && !seen.has(a.asset_id)) {
+        const u = thumbOf(p, a.asset_id);
+        if (u) { out.push(u); seen.add(a.asset_id); }
+      }
+      if (out.length >= 3) break;
+    }
+    return out;
+  }
+
+  function tplPipelineCardHTML(p) {
+    const core = C();
+    const steps = p.steps || [];
+    const artCount = steps.reduce((n, s) => n + (s.specs || []).reduce((k, sp) => k + (sp.artifacts || []).length, 0), 0);
+    const snapCount = (p.snapshots || []).length;
+    const covers = pipelineCovers(p);
+    const { laneOf } = core.assignLanes(steps);
+    const isCur = current()?.id === p.id;
+    const isArch = !!p.archived;
+    const stepPills = steps.slice(0, 6).map(s => {
+      const l = laneOf.get(s.id) ?? 0;
+      return `<span class="tpl-pipe-step" data-lane="${l % 4}">${laneIcon(l, 8)}${esc(s.id)}</span>`;
+    }).join("") + (steps.length > 6 ? `<span class="tpl-pipe-more">+${steps.length - 6}</span>` : "");
+    const coverHTML = covers.length
+      ? `<span class="tpl-pipe-cover${covers.length > 1 ? " multi" : ""}">${covers.map(u => `<img src="${esc(u)}" alt="" loading="lazy" decoding="async">`).join("")}</span>`
+      : `<span class="tpl-pipe-cover empty">${icon("pipeline", 20)}</span>`;
+    return `<article class="tpl-pipe-card${isArch ? " is-archived" : ""}${isCur ? " is-current" : ""}" data-id="${esc(p.id)}">
+      <button type="button" class="tpl-pipe-main" data-pipe="tpl-open" data-id="${esc(p.id)}">
+        ${coverHTML}
+        <span class="tpl-pipe-body">
+          <span class="tpl-pipe-title"><b>${esc(p.name)}</b>${isArch ? '<em class="tpl-pipe-badge arch">已存档</em>' : (isCur ? '<em class="tpl-pipe-badge cur">当前</em>' : "")}</span>
+          <span class="tpl-pipe-steps">${stepPills}</span>
+          <span class="tpl-pipe-meta">${steps.length} 步 · ${artCount} 张产物${snapCount ? ` · ${snapCount} 快照` : ""}${p.updated ? ` · ${fmtTime(p.updated * 1000)}` : ""}</span>
+        </span>
+      </button>
+      <div class="tpl-pipe-actions">
+        ${p.folder_id ? `<button type="button" class="tpl-pipe-act" data-act="open-coll" data-id="${esc(p.folder_id)}" aria-label="打开产物文件夹">${icon("folder", 13)}<span>目录</span></button>` : ""}
+        <button type="button" class="tpl-pipe-act" data-pipe="tpl-fork" data-id="${esc(p.id)}" data-pending-key="pipe:tpl-fork:${esc(p.id)}" aria-label="Fork 编排">${icon("fork", 13)}<span>Fork</span></button>
+        <button type="button" class="tpl-pipe-act${isArch ? " accent" : ""}" data-pipe="tpl-archive" data-id="${esc(p.id)}" data-archived="${isArch ? "0" : "1"}" data-pending-key="pipe:tpl-arch:${esc(p.id)}">${icon(isArch ? "history" : "archive", 13)}<span>${isArch ? "恢复" : "存档"}</span></button>
+      </div>
+    </article>`;
+  }
+
+  function renderTemplatesHost(hostEl) {
+    if (!hostEl) return;
+    if (!loaded && !list.length) {
+      hostEl.innerHTML = `<div class="section-h tpl-sec-h"><h2>编排项目</h2><span class="muted small">读取中…</span></div>`;
+      load().catch(() => {});
+      return;
+    }
+    const activeList = list.filter(p => !p.archived);
+    const archivedList = list.filter(p => p.archived);
+    const total = list.length;
+    const filtersHTML = `<div class="tpl-pipe-filters" role="tablist" aria-label="编排状态筛选">
+      <button type="button" class="tpl-pipe-ftab${tplFilter === "all" ? " on" : ""}" data-pipe="tpl-filter" data-v="all">全部 (${total})</button>
+      <button type="button" class="tpl-pipe-ftab${tplFilter === "active" ? " on" : ""}" data-pipe="tpl-filter" data-v="active">未归档 (${activeList.length})</button>
+      <button type="button" class="tpl-pipe-ftab${tplFilter === "archived" ? " on" : ""}" data-pipe="tpl-filter" data-v="archived">已存档 (${archivedList.length})</button>
+    </div>`;
+
+    let bodyHTML = "";
+    if (tplFilter === "all") {
+      bodyHTML = `
+        <div class="tpl-pipe-subh">未归档编排 <span>${activeList.length}</span></div>
+        ${activeList.length ? `<div class="tpl-pipe-grid">${activeList.map(tplPipelineCardHTML).join("")}</div>` : '<p class="tpl-pipe-empty">暂无未归档编排</p>'}
+        <div class="tpl-pipe-subh">已存档编排 <span>${archivedList.length}</span></div>
+        ${archivedList.length ? `<div class="tpl-pipe-grid">${archivedList.map(tplPipelineCardHTML).join("")}</div>` : '<p class="tpl-pipe-empty">还没有存档的编排，可将完成的编排点「存档」收纳于此</p>'}
+      `;
+    } else if (tplFilter === "active") {
+      bodyHTML = activeList.length
+        ? `<div class="tpl-pipe-grid">${activeList.map(tplPipelineCardHTML).join("")}</div>`
+        : '<p class="tpl-pipe-empty">暂无未归档编排</p>';
+    } else {
+      bodyHTML = archivedList.length
+        ? `<div class="tpl-pipe-grid">${archivedList.map(tplPipelineCardHTML).join("")}</div>`
+        : '<p class="tpl-pipe-empty">还没有存档的编排</p>';
+    }
+
+    const html = `<section class="tpl-pipe-section">
+      <div class="section-h tpl-sec-h"><h2>编排项目</h2>${filtersHTML}</div>
+      ${bodyHTML}
+    </section>`;
+    if (hostEl.dataset.h !== html) {
+      hostEl.innerHTML = html;
+      hostEl.dataset.h = html;
+      hydrateIcons(hostEl);
+      if (typeof StudioFeedback !== "undefined") StudioFeedback.hydrate(hostEl);
+    }
   }
 
   function openSnapshotsSheet() {
@@ -1351,12 +1583,56 @@ const StudioPipeline = (() => {
         openProjectsSheet();
         break;
       case "choose-proj":
+        highlightedArt = null;
         activeId = id;
         selectedId = current()?.steps?.[0]?.id || null;
         closeRefPopover(false);
         await back();
         paint();
+        scheduleTrackRedraw(typeof D === "function" ? D(380) : 380);
         break;
+      case "toggle-archive": {
+        if (!p) return;
+        const nextArch = !p.archived;
+        await runLocked("pipe:toggle-archive", el, async () => {
+          const saved = await archivePipeline(p.id, nextArch);
+          toast(saved.archived ? `已存档「${saved.name}」，可在模板页随时查看` : `已恢复「${saved.name}」到进行中`);
+        });
+        break;
+      }
+      case "archive-proj": {
+        const nextArch = el.dataset.archived === "1";
+        await runLocked(`pipe:arch:${id}`, el, async () => {
+          const saved = await archivePipeline(id, nextArch);
+          if (topSheet()) openProjectsSheet();
+          toast(saved.archived ? `已存档「${saved.name}」` : `已取消存档「${saved.name}」`);
+        });
+        break;
+      }
+      case "tpl-filter":
+        tplFilter = el.dataset.v || "all";
+        renderTemplatesHost($("#tpl-pipelines"));
+        break;
+      case "tpl-open":
+        await openPipeline(id);
+        break;
+      case "tpl-archive": {
+        const nextArch = el.dataset.archived === "1";
+        await runLocked(`pipe:tpl-arch:${id}`, el, async () => {
+          const saved = await archivePipeline(id, nextArch);
+          toast(saved.archived ? `已存档「${saved.name}」` : `已恢复「${saved.name}」`);
+        });
+        break;
+      }
+      case "tpl-fork": {
+        await runLocked(`pipe:tpl-fork:${id}`, el, async () => {
+          const forked = await StudioService.api(`/api/pipelines/${encodeURIComponent(id)}/fork`, { method: "POST", body: {} });
+          upsertInList(forked);
+          if (S.tab === "templates" && typeof updateTpls === "function") updateTpls();
+          toast(`已 Fork 为「${forked.name}」`, { action: "打开", run: () => openPipeline(forked.id) });
+        });
+        break;
+      }
       case "new-proj": {
         await runLocked("pipe:new-proj", el, async () => {
           const created = await StudioService.api("/api/pipelines", { method: "POST", body: { name: `编排 ${list.length + 1}` } });
@@ -1365,6 +1641,7 @@ const StudioPipeline = (() => {
           selectedId = created.steps?.[0]?.id || "A";
           if (topSheet()) await back();
           paint();
+          scheduleTrackRedraw(typeof D === "function" ? D(380) : 380);
           toast(`已新建「${created.name}」`);
         });
         break;
@@ -1432,6 +1709,7 @@ const StudioPipeline = (() => {
           upsertInList(res);
           if (topSheet()) await back();
           paint();
+          scheduleTrackRedraw(typeof D === "function" ? D(380) : 380);
           toast("已恢复整链快照");
         });
         break;
@@ -1448,6 +1726,7 @@ const StudioPipeline = (() => {
           selectedId = forked.steps?.[0]?.id || null;
           if (topSheet()) await back();
           paint();
+          scheduleTrackRedraw(typeof D === "function" ? D(380) : 380);
           toast(`已 Fork 为「${forked.name}」`);
         });
         break;
@@ -1830,17 +2109,24 @@ const StudioPipeline = (() => {
     }
     paint();
     const dag = $("#pipe-dag");
+    const rows = $("#pipe-rows");
+    if (rows) {
+      const onMotionDone = () => {
+        if (trackRaf) cancelAnimationFrame(trackRaf);
+        trackRaf = requestAnimationFrame(() => {
+          trackRaf = 0;
+          redrawTrack();
+        });
+      };
+      rows.addEventListener("animationend", onMotionDone);
+      rows.addEventListener("transitionend", onMotionDone);
+    }
     if (dag && typeof ResizeObserver === "function") {
       resizeObs?.disconnect();
-      resizeObs = new ResizeObserver(() => {
-        const p = current();
-        if (S.tab === "pipeline" && p) {
-          const { laneOf, laneCount } = C().assignLanes(p.steps);
-          drawFloatingTrack(p, laneOf, laneCount, C().lineageOf(p.steps, selectedId));
-        }
-      });
+      resizeObs = new ResizeObserver(() => redrawTrack());
       resizeObs.observe(dag);
     }
+    scheduleTrackRedraw(typeof D === "function" ? D(380) : 380);
   }
 
   return {
@@ -1852,6 +2138,12 @@ const StudioPipeline = (() => {
     hasStale,
     hasPending,
     importFromComposer,
+    open: openPipeline,
+    archive: archivePipeline,
+    redrawTrack,
+    scheduleTrackRedraw,
+    renderTemplatesHost,
+    all: () => list,
     get active() { return current(); },
   };
 })();

@@ -13,6 +13,8 @@ from pydantic import BaseModel, Field
 
 VALID_KINDS = ("image", "quick", "upscale")
 VALID_UPSCALE_FACTORS = (4, 16, 64)
+PIPELINE_ROOT_FOLDER_ID = "pipeline-root"
+PIPELINE_ROOT_FOLDER_NAME = "编排"
 
 
 def step_code(seq: int) -> str:
@@ -328,6 +330,124 @@ def normalize_pipeline_data(raw: dict[str, Any] | None) -> dict[str, Any]:
     return data
 
 
+def _sync_pipeline_asset_links(conn, pid: str, data: dict[str, Any]) -> None:
+    conn.execute("DELETE FROM pipeline_asset_links WHERE pipeline_id=?", (pid,))
+    now_ts = time.time()
+    rows: list[tuple[Any, ...]] = []
+    seen: set[tuple[str, str, int, int, str]] = set()
+    for step in data.get("steps") or []:
+        sid = str(step.get("id") or "")
+        if not sid:
+            continue
+        for sp in step.get("specs") or []:
+            v = int(sp.get("v") or 1)
+            for art in sp.get("artifacts") or []:
+                aid = str(art.get("asset_id") or "")
+                if not aid:
+                    continue
+                m = int(art.get("m") or 0)
+                key = (aid, sid, v, m, "output")
+                if key in seen:
+                    continue
+                seen.add(key)
+                rows.append((aid, pid, sid, v, m, str(art.get("job_id") or ""), "output", float(art.get("created") or now_ts)))
+            for aid in sp.get("static_refs") or []:
+                aid_s = str(aid or "")
+                if not aid_s:
+                    continue
+                key = (aid_s, sid, v, 0, "reference")
+                if key in seen:
+                    continue
+                seen.add(key)
+                rows.append((aid_s, pid, sid, v, 0, "", "reference", now_ts))
+    if rows:
+        conn.executemany(
+            "INSERT OR REPLACE INTO pipeline_asset_links(asset_id,pipeline_id,step_id,spec_v,art_m,job_id,role,created) VALUES (?,?,?,?,?,?,?,?)",
+            rows,
+        )
+
+
+def _folder_chain_live(conn, fid: str) -> bool:
+    cur = fid
+    seen: set[str] = set()
+    while cur:
+        if cur in seen:
+            return False
+        seen.add(cur)
+        row = conn.execute("SELECT parent_id, deleted FROM folders WHERE id=?", (cur,)).fetchone()
+        if not row or row["deleted"]:
+            return False
+        cur = row["parent_id"]
+    return True
+
+
+def ensure_step_folder(conn, pid: str, pipeline_name: str, step_id: str) -> str:
+    """Ensure the 3-level folder hierarchy: 编排 / <pipeline_name> / <step_id>."""
+    now_ts = time.time()
+    # 1. Root folder: 编排
+    root_row = conn.execute("SELECT id, parent_id, deleted FROM folders WHERE id=?", (PIPELINE_ROOT_FOLDER_ID,)).fetchone()
+    if root_row:
+        root_id = root_row["id"]
+        if root_row["deleted"] or root_row["parent_id"] is not None:
+            conn.execute("UPDATE folders SET deleted=0, parent_id=NULL WHERE id=?", (root_id,))
+    else:
+        existing_root = conn.execute(
+            "SELECT id FROM folders WHERE parent_id IS NULL AND deleted=0 AND name=? ORDER BY created ASC LIMIT 1",
+            (PIPELINE_ROOT_FOLDER_NAME,),
+        ).fetchone()
+        if existing_root:
+            root_id = existing_root["id"]
+        else:
+            root_id = PIPELINE_ROOT_FOLDER_ID
+            conn.execute(
+                "INSERT INTO folders(id,parent_id,name,created,deleted) VALUES (?,NULL,?,?,0)",
+                (root_id, PIPELINE_ROOT_FOLDER_NAME, now_ts),
+            )
+
+    # 2. Pipeline folder: 编排 / <pipeline_name>
+    clean_name = (pipeline_name or "").strip()[:100] or "未命名编排"
+    pipe_folder_id = f"pipe-{pid}"
+    pipe_row = conn.execute("SELECT id, parent_id, deleted FROM folders WHERE id=?", (pipe_folder_id,)).fetchone()
+    if pipe_row:
+        if pipe_row["deleted"] or not _folder_chain_live(conn, pipe_folder_id):
+            conn.execute(
+                "UPDATE folders SET deleted=0, parent_id=?, name=? WHERE id=?",
+                (root_id, clean_name, pipe_folder_id),
+            )
+    else:
+        conn.execute(
+            "INSERT INTO folders(id,parent_id,name,created,deleted) VALUES (?,?,?,?,0)",
+            (pipe_folder_id, root_id, clean_name, now_ts),
+        )
+
+    # 3. Step folder: 编排 / <pipeline_name> / <step_id>
+    clean_step = str(step_id or "A").strip().upper()[:24] or "A"
+    step_folder_id = f"pipe-{pid}-step-{clean_step}"
+    step_row = conn.execute("SELECT id, parent_id, deleted FROM folders WHERE id=?", (step_folder_id,)).fetchone()
+    if step_row:
+        if step_row["deleted"] or not _folder_chain_live(conn, step_folder_id):
+            conn.execute(
+                "UPDATE folders SET deleted=0, parent_id=?, name=? WHERE id=?",
+                (pipe_folder_id, clean_step, step_folder_id),
+            )
+    else:
+        conn.execute(
+            "INSERT INTO folders(id,parent_id,name,created,deleted) VALUES (?,?,?,?,0)",
+            (step_folder_id, pipe_folder_id, clean_step, now_ts),
+        )
+    return step_folder_id
+
+
+def _sync_pipeline_folder_name(conn, pid: str, old_name: str, new_name: str) -> None:
+    if not new_name or new_name == old_name:
+        return
+    pipe_folder_id = f"pipe-{pid}"
+    conn.execute(
+        "UPDATE folders SET name=? WHERE id=? AND deleted=0 AND name=?",
+        (new_name[:100], pipe_folder_id, old_name[:100]),
+    )
+
+
 def initialize(conn) -> None:
     conn.executescript("""
     CREATE TABLE IF NOT EXISTS pipelines(
@@ -336,7 +456,10 @@ def initialize(conn) -> None:
         data TEXT NOT NULL,
         created REAL NOT NULL,
         updated REAL NOT NULL,
-        deleted INTEGER NOT NULL DEFAULT 0
+        deleted INTEGER NOT NULL DEFAULT 0,
+        archived INTEGER NOT NULL DEFAULT 0,
+        archived_at REAL NOT NULL DEFAULT 0,
+        parent_pipeline_id TEXT NOT NULL DEFAULT ''
     );
     CREATE TABLE IF NOT EXISTS pipeline_job_links(
         job_id TEXT PRIMARY KEY,
@@ -348,7 +471,35 @@ def initialize(conn) -> None:
         created REAL NOT NULL
     );
     CREATE INDEX IF NOT EXISTS pipeline_job_links_pid ON pipeline_job_links(pipeline_id, created);
+    CREATE TABLE IF NOT EXISTS pipeline_asset_links(
+        asset_id TEXT NOT NULL,
+        pipeline_id TEXT NOT NULL,
+        step_id TEXT NOT NULL,
+        spec_v INTEGER NOT NULL,
+        art_m INTEGER NOT NULL DEFAULT 0,
+        job_id TEXT NOT NULL DEFAULT '',
+        role TEXT NOT NULL DEFAULT 'output',
+        created REAL NOT NULL,
+        PRIMARY KEY(asset_id, pipeline_id, step_id, spec_v, art_m, role)
+    );
+    CREATE INDEX IF NOT EXISTS pipeline_asset_links_aid ON pipeline_asset_links(asset_id, created DESC);
+    CREATE INDEX IF NOT EXISTS pipeline_asset_links_pid ON pipeline_asset_links(pipeline_id);
     """)
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(pipelines)").fetchall()}
+    if "archived" not in cols:
+        conn.execute("ALTER TABLE pipelines ADD COLUMN archived INTEGER NOT NULL DEFAULT 0")
+    if "archived_at" not in cols:
+        conn.execute("ALTER TABLE pipelines ADD COLUMN archived_at REAL NOT NULL DEFAULT 0")
+    if "parent_pipeline_id" not in cols:
+        conn.execute("ALTER TABLE pipelines ADD COLUMN parent_pipeline_id TEXT NOT NULL DEFAULT ''")
+    # One-time metadata index backfill for existing pipelines (never touches assets.folder_id)
+    has_links = conn.execute("SELECT 1 FROM pipeline_asset_links LIMIT 1").fetchone()
+    if not has_links:
+        for row in conn.execute("SELECT id, data FROM pipelines WHERE deleted=0").fetchall():
+            try:
+                _sync_pipeline_asset_links(conn, row["id"], json.loads(row["data"]))
+            except Exception:
+                continue
 
 
 def _apply_job_outcome(conn, link: dict[str, Any], job_status: str, asset: dict[str, Any] | None, error: str = "") -> bool:
@@ -382,6 +533,10 @@ def _apply_job_outcome(conn, link: dict[str, Any], job_status: str, asset: dict[
                 "spec": str((spec.get("params") or {}).get("ratio") or "自动"),
                 "created": time.time(),
             })
+            conn.execute(
+                "INSERT OR REPLACE INTO pipeline_asset_links(asset_id,pipeline_id,step_id,spec_v,art_m,job_id,role,created) VALUES (?,?,?,?,?,?,?,?)",
+                (asset["id"], link["pipeline_id"], link["step_id"], int(spec["v"]), int(next_m), jid, "output", time.time()),
+            )
             step["active_spec"] = spec["v"]
             step["active_art"] = next_m
             step["last_error"] = ""
@@ -460,17 +615,136 @@ def serialize_pipeline(mod, row: dict[str, Any]) -> dict[str, Any]:
                 "finished": j["finished"],
             }
 
+    pipe_folder = mod.query("SELECT id FROM folders WHERE id=? AND deleted=0", (f"pipe-{row['id']}",), True)
     return {
         "id": row["id"],
         "name": row["name"],
         "created": row["created"],
         "updated": row["updated"],
+        "archived": bool(row.get("archived", 0)),
+        "archived_at": float(row.get("archived_at") or 0.0),
+        "parent_pipeline_id": str(row.get("parent_pipeline_id") or ""),
+        "folder_id": pipe_folder["id"] if pipe_folder else "",
         "steps": data.get("steps", []),
         "snapshots": data.get("snapshots", []),
         "next_step_seq": data.get("next_step_seq", len(data.get("steps", [])) + 1),
         "assets": assets_map,
         "jobs": jobs_map,
     }
+
+
+def _find_art_in_pipeline(data: dict[str, Any], step_id: str, spec_v: int, asset_id: str = "", job_id: str = "") -> tuple[str, int, str]:
+    step = next((s for s in data.get("steps") or [] if s.get("id") == step_id), None)
+    if not step:
+        return "image", 0, ""
+    kind = str(step.get("kind") or "image")
+    spec = next((sp for sp in step.get("specs") or [] if int(sp.get("v") or 0) == int(spec_v or 0)), None) or active_spec_of(step)
+    prompt = str(spec.get("prompt") or "").strip()
+    snippet = (prompt[:48] + "…") if len(prompt) > 48 else prompt
+    for art in spec.get("artifacts") or []:
+        if (job_id and art.get("job_id") == job_id) or (asset_id and art.get("asset_id") == asset_id):
+            return kind, int(art.get("m") or 0), snippet
+    return kind, 0, snippet
+
+
+def job_provenance(mod, jid: str) -> dict[str, Any] | None:
+    link = mod.query("SELECT * FROM pipeline_job_links WHERE job_id=?", (jid,), True)
+    if not link:
+        return None
+    prow = mod.query("SELECT id, name, data, archived, deleted, parent_pipeline_id FROM pipelines WHERE id=?", (link["pipeline_id"],), True)
+    if not prow:
+        return None
+    data = json.loads(prow["data"])
+    kind, art_m, snippet = _find_art_in_pipeline(data, link["step_id"], int(link["spec_v"]), job_id=jid)
+    return {
+        "pipeline_id": prow["id"],
+        "pipeline_name": prow["name"],
+        "archived": bool(prow.get("archived", 0)),
+        "deleted": bool(prow.get("deleted", 0)),
+        "step_id": link["step_id"],
+        "step_kind": kind,
+        "spec_v": int(link["spec_v"]),
+        "art_m": art_m,
+        "prompt_snippet": snippet,
+    }
+
+
+def asset_provenance(mod, aid: str) -> dict[str, Any] | None:
+    asset = mod.query("SELECT id, job_id FROM assets WHERE id=?", (aid,), True)
+    if not asset:
+        return None
+    origin: dict[str, Any] | None = None
+    origin_key: tuple[str, str, int, int] | None = None
+    if asset.get("job_id"):
+        link = mod.query("SELECT * FROM pipeline_job_links WHERE job_id=?", (asset["job_id"],), True)
+        if link:
+            prow = mod.query("SELECT id, name, data, archived, deleted, parent_pipeline_id FROM pipelines WHERE id=?", (link["pipeline_id"],), True)
+            if prow:
+                data = json.loads(prow["data"])
+                kind, art_m, snippet = _find_art_in_pipeline(data, link["step_id"], int(link["spec_v"]), asset_id=aid, job_id=asset["job_id"])
+                parent_id = str(prow.get("parent_pipeline_id") or "")
+                parent_row = mod.query("SELECT name FROM pipelines WHERE id=? AND deleted=0", (parent_id,), True) if parent_id else None
+                origin = {
+                    "pipeline_id": prow["id"],
+                    "pipeline_name": prow["name"],
+                    "archived": bool(prow.get("archived", 0)),
+                    "deleted": bool(prow.get("deleted", 0)),
+                    "step_id": link["step_id"],
+                    "step_kind": kind,
+                    "spec_v": int(link["spec_v"]),
+                    "art_m": art_m,
+                    "prompt_snippet": snippet,
+                    "folder_path": [PIPELINE_ROOT_FOLDER_NAME, prow["name"], link["step_id"]],
+                    "parent_pipeline_id": parent_id,
+                    "parent_pipeline_name": parent_row["name"] if parent_row else "",
+                }
+                origin_key = (prow["id"], link["step_id"], int(link["spec_v"]), art_m)
+
+    link_rows = mod.query(
+        """SELECT l.pipeline_id, l.step_id, l.spec_v, l.art_m, l.role, l.created,
+                  p.name AS pipeline_name, p.archived AS archived, p.parent_pipeline_id AS parent_pipeline_id
+           FROM pipeline_asset_links l
+           JOIN pipelines p ON p.id = l.pipeline_id
+           WHERE l.asset_id = ? AND p.deleted = 0
+           ORDER BY (CASE WHEN l.role='output' THEN 0 ELSE 1 END), p.archived ASC, l.created DESC""",
+        (aid,),
+    )
+    bindings: list[dict[str, Any]] = []
+    seen_bindings: set[tuple[str, str, int, int, str]] = set()
+    for r in link_rows:
+        bkey = (r["pipeline_id"], r["step_id"], int(r["spec_v"]), int(r["art_m"]), r["role"])
+        if bkey in seen_bindings:
+            continue
+        seen_bindings.add(bkey)
+        is_orig = bool(origin_key and (r["pipeline_id"], r["step_id"], int(r["spec_v"]), int(r["art_m"])) == origin_key and r["role"] == "output")
+        bindings.append({
+            "pipeline_id": r["pipeline_id"],
+            "pipeline_name": r["pipeline_name"],
+            "archived": bool(r.get("archived", 0)),
+            "step_id": r["step_id"],
+            "spec_v": int(r["spec_v"]),
+            "art_m": int(r["art_m"]),
+            "role": r["role"],
+            "is_origin": is_orig,
+            "parent_pipeline_id": str(r.get("parent_pipeline_id") or ""),
+        })
+
+    if origin and not origin["deleted"] and not any(b["is_origin"] for b in bindings):
+        bindings.insert(0, {
+            "pipeline_id": origin["pipeline_id"],
+            "pipeline_name": origin["pipeline_name"],
+            "archived": origin["archived"],
+            "step_id": origin["step_id"],
+            "spec_v": origin["spec_v"],
+            "art_m": origin["art_m"],
+            "role": "output",
+            "is_origin": True,
+            "parent_pipeline_id": origin["parent_pipeline_id"],
+        })
+
+    if not origin and not bindings:
+        return None
+    return {"origin": origin, "bindings": bindings}
 
 
 def _default_pipeline_data(initial_step: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -534,6 +808,11 @@ class PipelineUpdateInput(BaseModel):
     steps: list[dict[str, Any]] | None = None
     snapshots: list[dict[str, Any]] | None = None
     next_step_seq: int | None = None
+    archived: bool | None = None
+
+
+class PipelineArchiveInput(BaseModel):
+    archived: bool = True
 
 
 class SnapshotCreateInput(BaseModel):
@@ -634,6 +913,10 @@ async def _dispatch_step(mod, session, pid: str, step_id: str, run_body: StepRun
         job_kwargs["quick_keep_spec"] = bool(params.get("keep_spec", True))
         job_kwargs["quick_use_ref"] = True
 
+    with mod.db() as conn:
+        step_folder_id = ensure_step_folder(conn, pid, row["name"], step_id)
+    job_kwargs["folder_id"] = step_folder_id
+
     job_input = mod.JobInput(**job_kwargs)
     receipt = await mod.add_jobs(job_input, session)
     job_ids = list(receipt.get("ids") or [])
@@ -661,14 +944,20 @@ async def _dispatch_step(mod, session, pid: str, step_id: str, run_body: StepRun
         "pipeline": serialize_pipeline(mod, updated_row),
         "job_ids": job_ids,
         "batch_id": receipt.get("batch_id", ""),
+        "folder_id": step_folder_id,
     }
 
 
 def register(app, mod) -> None:
     @app.get("/api/pipelines")
-    def list_pipelines(session=Depends(mod.require_user)):
+    def list_pipelines(archived: Literal["all", "active", "archived"] = "all", session=Depends(mod.require_user)):
         sync_linked_jobs(mod)
-        rows = mod.query("SELECT * FROM pipelines WHERE deleted=0 ORDER BY updated DESC")
+        if archived == "active":
+            rows = mod.query("SELECT * FROM pipelines WHERE deleted=0 AND archived=0 ORDER BY updated DESC")
+        elif archived == "archived":
+            rows = mod.query("SELECT * FROM pipelines WHERE deleted=0 AND archived=1 ORDER BY archived_at DESC, updated DESC")
+        else:
+            rows = mod.query("SELECT * FROM pipelines WHERE deleted=0 ORDER BY archived ASC, updated DESC")
         return {"items": [serialize_pipeline(mod, r) for r in rows]}
 
     @app.post("/api/pipelines")
@@ -687,10 +976,12 @@ def register(app, mod) -> None:
         except ValueError as err:
             raise HTTPException(400, str(err)) from err
         ts = time.time()
-        mod.write(
-            "INSERT INTO pipelines(id,name,data,created,updated,deleted) VALUES (?,?,?,?,?,0)",
-            (pid, name, json.dumps(data, ensure_ascii=False), ts, ts),
-        )
+        with mod.db() as conn:
+            conn.execute(
+                "INSERT INTO pipelines(id,name,data,created,updated,deleted,archived,archived_at,parent_pipeline_id) VALUES (?,?,?,?,?,0,0,0,'')",
+                (pid, name, json.dumps(data, ensure_ascii=False), ts, ts),
+            )
+            _sync_pipeline_asset_links(conn, pid, data)
         row = mod.query("SELECT * FROM pipelines WHERE id=?", (pid,), True)
         return serialize_pipeline(mod, row)
 
@@ -709,7 +1000,8 @@ def register(app, mod) -> None:
         if not row:
             raise HTTPException(404, "编排不存在")
         current = json.loads(row["data"])
-        name = body.name.strip() if (body.name is not None and body.name.strip()) else row["name"]
+        old_name = row["name"]
+        name = body.name.strip() if (body.name is not None and body.name.strip()) else old_name
         try:
             data = normalize_pipeline_data({
                 "steps": body.steps if body.steps is not None else current.get("steps", []),
@@ -719,17 +1011,42 @@ def register(app, mod) -> None:
         except ValueError as err:
             raise HTTPException(400, str(err)) from err
         ts = time.time()
+        archived_val = int(bool(body.archived)) if body.archived is not None else int(row.get("archived", 0))
+        archived_at = float(row.get("archived_at") or 0.0)
+        if body.archived is not None:
+            archived_at = ts if body.archived else 0.0
+        with mod.db() as conn:
+            conn.execute(
+                "UPDATE pipelines SET name=?,data=?,updated=?,archived=?,archived_at=? WHERE id=?",
+                (name, json.dumps(data, ensure_ascii=False), ts, archived_val, archived_at, pid),
+            )
+            _sync_pipeline_folder_name(conn, pid, old_name, name)
+            _sync_pipeline_asset_links(conn, pid, data)
+        fresh = mod.query("SELECT * FROM pipelines WHERE id=?", (pid,), True)
+        return serialize_pipeline(mod, fresh)
+
+    @app.post("/api/pipelines/{pid}/archive")
+    def archive_pipeline(pid: str, body: PipelineArchiveInput | None = None, session=Depends(mod.require_user)):
+        row = mod.query("SELECT * FROM pipelines WHERE id=? AND deleted=0", (pid,), True)
+        if not row:
+            raise HTTPException(404, "编排不存在")
+        archived_flag = True if body is None else bool(body.archived)
+        ts = time.time()
+        archived_at = ts if archived_flag else 0.0
         mod.write(
-            "UPDATE pipelines SET name=?,data=?,updated=? WHERE id=?",
-            (name, json.dumps(data, ensure_ascii=False), ts, pid),
+            "UPDATE pipelines SET archived=?,archived_at=?,updated=? WHERE id=?",
+            (int(archived_flag), archived_at, ts, pid),
         )
         fresh = mod.query("SELECT * FROM pipelines WHERE id=?", (pid,), True)
         return serialize_pipeline(mod, fresh)
 
     @app.delete("/api/pipelines/{pid}")
     def delete_pipeline(pid: str, session=Depends(mod.require_user)):
-        if not mod.write("UPDATE pipelines SET deleted=1,updated=? WHERE id=? AND deleted=0", (time.time(), pid)):
-            raise HTTPException(404, "编排不存在")
+        with mod.db() as conn:
+            cur = conn.execute("UPDATE pipelines SET deleted=1,updated=? WHERE id=? AND deleted=0", (time.time(), pid))
+            if not cur.rowcount:
+                raise HTTPException(404, "编排不存在")
+            conn.execute("DELETE FROM pipeline_asset_links WHERE pipeline_id=?", (pid,))
         return {"ok": True}
 
     @app.post("/api/pipelines/{pid}/snapshots")
@@ -795,10 +1112,12 @@ def register(app, mod) -> None:
         new_id = uuid.uuid4().hex
         new_name = body.name.strip() or f"{row['name']} · 分支"
         ts = time.time()
-        mod.write(
-            "INSERT INTO pipelines(id,name,data,created,updated,deleted) VALUES (?,?,?,?,?,0)",
-            (new_id, new_name, json.dumps(data, ensure_ascii=False), ts, ts),
-        )
+        with mod.db() as conn:
+            conn.execute(
+                "INSERT INTO pipelines(id,name,data,created,updated,deleted,archived,archived_at,parent_pipeline_id) VALUES (?,?,?,?,?,0,0,0,?)",
+                (new_id, new_name, json.dumps(data, ensure_ascii=False), ts, ts, pid),
+            )
+            _sync_pipeline_asset_links(conn, new_id, data)
         fresh = mod.query("SELECT * FROM pipelines WHERE id=?", (new_id,), True)
         return serialize_pipeline(mod, fresh)
 
