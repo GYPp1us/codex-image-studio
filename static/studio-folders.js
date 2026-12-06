@@ -1,7 +1,7 @@
 "use strict";
 globalThis.StudioFolders=(function folders(){
   const pages=new Map(),nodes=new Map(),originNames=new Map(),anchors=new Map(),expanded=new Set(['']),pendingFrame=new WeakMap();
-  const root={id:'',name:'作品'},key=()=>S.coll||'',flow=k=>k.startsWith('~');
+  const root={id:'',name:'资产'},key=()=>S.coll||'',flow=k=>k.startsWith('~');
   const recentGrids=new Map(),gridPaint=new WeakMap();
   let observer,revision=0,backFrame=false,serverRevision=null,dirty=false;
   function page(k){
@@ -73,7 +73,7 @@ globalThis.StudioFolders=(function folders(){
   function layout(){
     const k=key(),normal=!flow(k);
     const actions=button('tree','目录树','layers')+(normal?button('create','新建文件夹','folderplus'):'')+button('select','选择作品','select')+(flow(k)?button('filter','筛选作品来源','sliders'):'')+(k&&normal?button('menu','文件夹操作','more',k):'');
-    const title=k?esc(node(k)?.name||path(k).at(-1)?.name||'作品'):'作品';
+    const title=k?esc(node(k)?.name||path(k).at(-1)?.name||'资产'):'资产';
     const header=k?`<header class="top dir-heading">${button('up','返回上一级','back')}<h1>${title}</h1><span class="grow"></span>${actions}</header><div class="banner-slot"></div>`:topBar(title,actions);
     return `${header}${!k?worksSegments():''}<div class="dir-workspace"><aside class="dir-side" aria-label="作品目录"></aside><div class="scroll dir-scroll">${k?'<div id="dir-path"></div>':''}${!k?`<div class="section-h"><h2>最近生成</h2>${button('all','查看全部作品','chevr')}</div><div class="recent" id="recent"></div>`:''}${normal?'<div class="colls" id="colls"></div><div data-more-slot="folders"></div>':''}<div class="grid" id="grid"></div><div data-more-slot="assets"></div><div id="dir-empty"></div></div></div>`;
   }

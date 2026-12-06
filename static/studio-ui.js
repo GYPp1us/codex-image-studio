@@ -48,6 +48,19 @@ const P={
   upload:'<path d="M12 16V4M7 9l5-5 5 5M5 20h14"/>',edit:'<path d="M4 20h4L19 9l-4-4L4 16z"/>',
   arrowup:'<path d="M12 19V5M6 11l6-6 6 6"/>',
   doc:'<path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6M8 13h8M8 17h5"/>',
+  pipeline:'<circle cx="6.5" cy="5.5" r="2.2"/><circle cx="17.5" cy="10.5" r="2.2"/><circle cx="6.5" cy="18.5" r="2.2"/><path d="M6.5 7.7v8.6"/><path d="M8.7 5.8c4.2.3 5.2 2.2 6.8 3.6"/><path d="M15.7 12c-1.8 2.2-3.4 4.8-7 6.1"/>',
+  assets:'<rect x="3.5" y="6.5" width="13.5" height="13.5" rx="2.5"/><path d="M7.5 6.5V5a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-1.5"/><path d="M4 17l3.8-3.8 2.7 2.5 2.3-2.2 3.7 3.5"/><circle cx="8" cy="10.8" r="1.2"/>',
+  fresh:'<path d="M20.5 12a8.5 8.5 0 1 1-2.5-6"/><path d="M8.8 12.2 11.2 14.6 19.8 6"/>',
+  stale:'<path d="M20 11a8 8 0 0 0-14.3-4.9L4 8"/><path d="M4 3.5V8h4.5"/><path d="M19.5 15.5A8 8 0 0 1 6 18.2"/><circle cx="19" cy="17.5" r="1.4" fill="currentColor" stroke="none"/>',
+  branchup:'<circle cx="7" cy="18" r="2"/><circle cx="17" cy="6" r="2"/><path d="M7 16V9c0-2 1.8-3 5-3h3"/><path d="M12.5 3.5 15 6l-2.5 2.5"/>',
+  branchdown:'<circle cx="7" cy="6" r="2"/><circle cx="17" cy="18" r="2"/><path d="M7 8v7c0 2 1.8 3 5 3h3"/><path d="M12.5 15.5 15 18l-2.5 2.5"/>',
+  snapshot:'<path d="M20.2 13.4 13.4 20.2a2 2 0 0 1-2.8 0L3.5 13V4.5a1 1 0 0 1 1-1H13l7.2 7.1a2 2 0 0 1 0 2.8z"/><circle cx="8.5" cy="8.5" r="1.3"/>',
+  fork:'<circle cx="6.5" cy="6" r="2.2"/><circle cx="17.5" cy="6" r="2.2"/><circle cx="12" cy="18.5" r="2.2"/><path d="M6.5 8.2c0 3.6 5.5 3.6 5.5 8.1"/><path d="M17.5 8.2c0 3.6-5.5 3.6-5.5 8.1"/>',
+  play:'<path d="M7.5 5.5 18.5 12l-11 6.5z"/>',
+  pausecircle:'<circle cx="12" cy="12" r="8.8"/><path d="M9.8 9v6M14.2 9v6"/>',
+  history:'<path d="M3.5 12a8.5 8.5 0 1 0 2.6-6.1L3.5 8.5"/><path d="M3.5 4v4.5H8"/><path d="M12 7.5V12l3 2"/>',
+  foldercheck:'<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M9 13.2 11.2 15.4 15.5 11"/>',
+  chevl:'<path d="M15 6l-6 6 6 6"/>',chevu:'<path d="M6 15l6-6 6 6"/>',
 };
 const icon=(n,s=22)=>`<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${P[n]||""}</svg>`;
 function hydrateIcons(root=document){StudioLayout.hydrate(root);$$("[data-ic]",root).forEach(e=>{if(e.firstChild)return;const m=e.dataset.ic.match(/^([a-z]+)(\d*)$/);e.innerHTML=icon(m[1],m[2]?+m[2]:e.classList.contains("qe-send")?18:22);});}
@@ -171,6 +184,7 @@ function renderPage(){
   if(typeof StudioReferences!=='undefined')StudioReferences.cancel();
   const p=$("#page");
   if(S.tab==="create")p.innerHTML=createHTML();
+  else if(S.tab==="pipeline"&&globalThis.StudioPipeline)p.innerHTML=StudioPipeline.layout();
   else if(S.tab==="works")p.innerHTML=globalThis.StudioFolders?.active()?StudioFolders.layout():S.coll?collHTML():worksHTML();
   else if(S.tab==="queue")p.innerHTML=queueHTML();
   else p.innerHTML=tplsHTML();
@@ -181,6 +195,7 @@ function renderPage(){
 function refresh(){updatePage();updateChrome();if(typeof StudioChannels!=='undefined')StudioChannels.paint();}
 function updatePage(){
   if(S.tab==="create")updateCreate();
+  else if(S.tab==="pipeline"&&globalThis.StudioPipeline)StudioPipeline.mount();
   else if(S.tab==="works")globalThis.StudioFolders?.active()?StudioFolders.mount():S.coll?updateColl():updateWorks();
   else if(S.tab==="queue")updateQueue();
   else updateTpls();
@@ -191,7 +206,9 @@ const activeTasks=()=>S.batches.flatMap(b=>b.tasks).filter(t=>t.status==="queued
 let lastBadge=-1,badgeHold=0;
 function updateChrome(){
   $$(".tab").forEach(t=>t.classList.toggle("active",t.dataset.tab===S.tab));
-  const i=["create","works","queue","templates"].indexOf(S.tab);$("#tab-ind").style.transform=`translateX(${i*100}%)`;
+  const tabs=["create","pipeline","works","queue","templates"];
+  const i=Math.max(0,tabs.indexOf(S.tab));$("#tab-ind").style.transform=`translateX(${i*100}%)`;
+  const pd=$("#pipe-dot");if(pd&&globalThis.StudioPipeline)pd.hidden=!StudioPipeline.hasStale();
   if(Date.now()>=badgeHold){const n=activeTasks().length,b=$("#badge");b.textContent=n;b.classList.toggle("zero",n===0);
     if(lastBadge>=0&&n>lastBadge&&!RM){b.classList.remove("bump");void b.offsetWidth;b.classList.add("bump");}lastBadge=n;}
   const slot=$("#page .banner-slot");if(slot){const net=S.network,slow=net?.pageSlow&&S.tab==='works',hint=net?.phase==='retrying'?'正在重新连接':net?.phase==='checking'?'正在检查连接':net?.phase==='syncing'?'正在同步工作台':slow?'作品同步中':'';
@@ -207,7 +224,7 @@ function updateChrome(){
 }
 
 /* ---------- create ---------- */
-const modeSeg=()=>`<div class="mode-seg" id="mode-seg"><span class="ind"></span><button data-act="mode" data-v="gen" class="${S.mode==="gen"?"on":""}">生成</button><button data-act="mode" data-v="up" class="${S.mode==="up"?"on":""}">超分</button></div>`;
+const modeSeg=()=>`<div class="create-top-actions">${globalThis.StudioPipeline?`<button type="button" class="send-pipe-btn" data-act="send-to-pipeline" data-pending-key="pipe:import" aria-label="发送到编排" title="发送到编排">${icon("pipeline",15)}<span>编排</span></button>`:""}<div class="mode-seg" id="mode-seg"><span class="ind"></span><button data-act="mode" data-v="gen" class="${S.mode==="gen"?"on":""}">生成</button><button data-act="mode" data-v="up" class="${S.mode==="up"?"on":""}">超分</button></div></div>`;
 function placeInd(seg,instant){const on=$("button.on",seg),ind=$(".ind",seg);if(!on)return;if(instant){ind.style.transition="none";}ind.style.width=on.offsetWidth+"px";ind.style.transform=`translateX(${on.offsetLeft}px)`;if(instant){void ind.offsetWidth;ind.style.transition="";}}
 function createHTML(){return S.mode==="up"?upModeHTML():genHTML();}
 function upModeHTML(){const u=S.upc;return `${topBar("创作",modeSeg())}
@@ -238,17 +255,24 @@ function updateUpCreate(){
   const seg=$("#mode-seg");if(seg&&!seg.dataset.ready){placeInd(seg,true);seg.dataset.ready=1;}
   updBp();
 }
+function autoSizePrompt(ta){
+  if(!ta||!ta.isConnected)return;
+  const cs=typeof getComputedStyle==='function'?getComputedStyle(ta):null;
+  const minH=parseFloat(cs?.minHeight)||0,maxH=parseFloat(cs?.maxHeight)||0;
+  ta.style.height='auto';
+  const sh=ta.scrollHeight||0;
+  if(!sh){ta.style.height='';return;}
+  const next=Math.max(minH,maxH?Math.min(sh,maxH):sh);
+  ta.style.height=next+'px';
+}
 function genHTML(){const c=S.composer;return `${topBar("创作",modeSeg())}
 <div class="scroll" id="scroll">
   <section class="card" id="prompt-card">
-    <div class="card-head prompt-head"><label class="label" for="prompt">提示词</label><button class="icon-btn prompt-expand" data-act="prompt-full" aria-label="全屏编辑提示词">${icon("expand",17)}</button><span class="grow"></span><button class="clear-btn off" id="clear-btn" data-act="clear-all" aria-label="清空提示词与参考图">${icon("x",14)}清空</button><div id="into"></div></div>
+    <div class="card-head prompt-head"><label class="label" for="prompt">提示词</label><button class="icon-btn prompt-expand" data-act="prompt-full" aria-label="全屏编辑提示词">${icon("expand",17)}</button><span class="muted small composer-ref-count" id="ref-count"></span><span class="grow"></span><button class="clear-btn off" id="clear-btn" data-act="clear-all" aria-label="清空提示词与参考图">${icon("x",14)}清空</button><div id="into"></div></div>
     <div id="template-warning"></div>
     <textarea id="prompt" placeholder="描述你想要的画面…" maxlength="24000">${esc(c.prompt)}</textarea>
+    <div class="ref-strip composer-ref-strip" id="refs"></div>
     ${globalThis.StudioFolders?`<button type="button" class="composer-destination" data-dir="save-target">${icon('folder',18)}<span>保存到</span><strong></strong>${icon('chevr',15)}</button>`:''}
-  </section>
-  <section class="card">
-    <div class="card-head"><span class="label">参考图</span><span class="muted small" id="ref-count"></span></div>
-    <div class="ref-strip" id="refs"></div>
   </section>
   ${typeof StudioQuickSettings!=='undefined'?StudioQuickSettings.html():''}
 </div>
@@ -276,14 +300,18 @@ function updateInto(){
 }
 
 function openComposerPrompt(trigger){
-  const screen=openScreen(`<header class="top scr-top"><button class="icon-btn" data-act="scr-back" aria-label="返回">${icon("back")}</button><h1>编辑提示词</h1><span class="grow"></span><button class="pill-btn strong" data-act="scr-back">完成</button></header><div class="prompt-editor-body"><textarea aria-label="提示词" maxlength="24000" placeholder="描述你想要的画面…">${esc(S.composer.prompt)}</textarea></div>`,{
-    cls:"composer-prompt-editor",onClose:()=>{trigger?.focus({preventScroll:true});StudioService.saveDraft();}
+  app.classList.add("prompt-focus");
+  const screen=openScreen(`<header class="top scr-top"><button class="icon-btn" data-act="scr-back" aria-label="返回">${icon("back")}</button><h1>编辑提示词</h1><span class="grow"></span><button class="pill-btn strong" data-act="scr-back">完成</button></header><div class="prompt-editor-body prompt-focus-panel"><div class="prompt-focus-card"><textarea aria-label="提示词" maxlength="24000" placeholder="描述你想要的画面…">${esc(S.composer.prompt)}</textarea><div class="ref-strip composer-ref-strip" data-focus-refs></div></div></div>`,{
+    cls:"composer-prompt-editor",motion:"focus",onClose:()=>{app.classList.remove("prompt-focus");trigger?.focus({preventScroll:true});StudioService.saveDraft();autoSizePrompt($("#prompt"));}
   });
-  const editor=$("textarea",screen),draft=$("#prompt");
+  const editor=$("textarea",screen),draft=$("#prompt"),focusRefs=$("[data-focus-refs]",screen);
   if(draft){editor.selectionStart=draft.selectionStart;editor.selectionEnd=draft.selectionEnd;}
+  if(focusRefs&&typeof StudioReferences!=='undefined'){
+    StudioReferences.render(focusRefs,{read:()=>S.composer.refs,write:refs=>StudioService.setComposerRefs(refs),add:()=>pickerSheet()});
+  }
   editor.addEventListener("input",()=>{
     S.composer.prompt=editor.value;
-    if(draft?.isConnected)draft.value=editor.value;
+    if(draft?.isConnected){draft.value=editor.value;autoSizePrompt(draft);}
     updateInto();
     $("#clear-btn")?.classList.toggle("off",!(editor.value.trim()||S.composer.refs.length||S.composer.template));
     StudioService.saveDraft();
@@ -298,8 +326,13 @@ function updateCreate(){
   syncChannelSlot();
   $("#clear-btn")?.classList.toggle("off",!(c.prompt.trim()||c.refs.length||c.template));
   const maxRef=typeof StudioChannels!=='undefined'?StudioChannels.maxReferences():8;
-  $("#ref-count").textContent=`${c.refs.length} / ${maxRef}`;
-  StudioReferences.render($("#refs"),{read:()=>S.composer.refs,write:refs=>StudioService.setComposerRefs(refs),add:()=>pickerSheet()});
+  const rc=$("#ref-count");
+  if(rc){rc.textContent=c.refs.length?`${c.refs.length} / ${maxRef}`:'';rc.hidden=!c.refs.length;}
+  const refOpts={read:()=>S.composer.refs,write:refs=>StudioService.setComposerRefs(refs),add:()=>pickerSheet()};
+  StudioReferences.render($("#refs"),refOpts);
+  const focusRefs=$(".composer-prompt-editor [data-focus-refs]");
+  if(focusRefs)StudioReferences.render(focusRefs,refOpts);
+  autoSizePrompt($("#prompt"));
   $("#sum1").textContent=`${c.ratio} · ${c.count} 张`;
   const label=StudioService.backendLabel?.()||StudioService.modelName(c.model);
   const apiSource=typeof StudioQuickSettings!=='undefined'&&StudioQuickSettings.source()==='api';
@@ -318,7 +351,7 @@ function updBp(){
 /* ---------- works ---------- */
 const worksPanels=[['generated','图库'],['references','参考图'],['favorites','收藏']];
 function worksSegments(){
-  return `<nav class="seg works-segments" id="works-seg" aria-label="作品分类"><span class="ind" aria-hidden="true"></span>${worksPanels.map(([key,label])=>`<button type="button" class="${S.worksTab===key?'on':''}" aria-pressed="${S.worksTab===key}" data-act="works-tab" data-v="${key}">${label}</button>`).join('')}</nav>`;
+  return `<nav class="seg works-segments" id="works-seg" aria-label="资产分类"><span class="ind" aria-hidden="true"></span>${worksPanels.map(([key,label])=>`<button type="button" class="${S.worksTab===key?'on':''}" aria-pressed="${S.worksTab===key}" data-act="works-tab" data-v="${key}">${label}</button>`).join('')}</nav>`;
 }
 function worksTransition(direction,update,previousPanel=null){
   pageVersion++;
@@ -341,7 +374,7 @@ function worksHTML(){
   const content=S.worksTab==='generated'
     ?'<div class="section-h"><h2>最近生成</h2></div><div class="recent" id="recent"></div><div class="section-h"><h2>文件夹</h2><span class="muted small" id="coll-count"></span></div><div class="colls" id="colls"></div>'
     :'<div class="works-count" id="works-count"></div><div class="grid" id="works-grid"></div><p class="empty" id="works-empty"></p><button class="secondary load-more" data-act="works-more">加载更多</button>';
-  return topBar('作品',actions)+worksSegments()+'<div class="scroll">'+content+'</div>';
+  return topBar('资产',actions)+worksSegments()+'<div class="scroll">'+content+'</div>';
 }
 const liveIn=cid=>S.batches.filter(b=>b.coll===cid).flatMap(b=>b.tasks).filter(t=>t.status==="queued"||t.status==="running").length;
 const tileHTML=(im,list)=>`<button class="tile${im.fav?" fav":""}"${im.badge?` data-badge="${esc(im.badge)}"`:""} data-act="img" data-id="${im.id}" data-list="${list}" aria-label="${esc(im.name)}"><img loading="lazy" decoding="async" src="${src(im)}" alt="" draggable="false"></button>`;
@@ -452,10 +485,10 @@ function go(tab){
   if(layers.length&&layers.at(-1).type!=="coll")return closeOverlays().then(()=>go(tab));
   if(tab===S.tab){if(tab==="works"&&S.coll)back();else $("#page .scroll")?.scrollTo({top:0,behavior:RM?"auto":"smooth"});return Promise.resolve();}
   const previous=S.tab;
-  const show=()=>{S.tab=tab;renderPage();if(tab==="templates"&&globalThis.StudioFolders)StudioService.ensureTemplates().catch(StudioService.report);if(tab==="queue"&&globalThis.StudioFolders)StudioService.refreshTasks().catch(StudioService.report);};
+  const show=()=>{S.tab=tab;renderPage();if(tab==="pipeline"&&globalThis.StudioPipeline)StudioPipeline.load().catch(StudioService.report);if(tab==="templates"&&globalThis.StudioFolders)StudioService.ensureTemplates().catch(StudioService.report);if(tab==="queue"&&globalThis.StudioFolders)StudioService.refreshTasks().catch(StudioService.report);};
   if(globalThis.StudioFolders&&(previous==='works'||tab==='works')){
     if(StudioFolders.active())StudioFolders.saveAnchor();
-    const tabs=['create','works','queue','templates'];
+    const tabs=['create','pipeline','works','queue','templates'];
     worksTransition(Math.sign(tabs.indexOf(tab)-tabs.indexOf(previous)),show);
     return Promise.resolve();
   }
@@ -1123,6 +1156,7 @@ app.addEventListener("click",async e=>{
   switch(k){
     case"reference-select":{const choice=V.reference,selected=V.list[V.i];if(V.open&&choice?.onSelect&&!choice.pending){choice.pending=true;a.disabled=true;await back();await choice.onSelect(selected);}break;}
     case"tab":go(a.dataset.tab);break;
+    case"send-to-pipeline":if(globalThis.StudioPipeline)await StudioPipeline.importFromComposer(a);break;
     case"clear-all":{const c=S.composer,snap={prompt:c.prompt,refs:[...c.refs],template:c.template,ack:c.ack},ta=$("#prompt");
       const apply=()=>{Object.assign(c,{prompt:"",refs:[],template:null,ack:false});if(ta)ta.value="";refresh();};
       if(ta&&!RM)ta.animate([{opacity:1,filter:"blur(0)"},{opacity:0,filter:"blur(4px)"}],{duration:160,easing:E.exit}).finished.then(()=>{apply();ta.animate([{opacity:0},{opacity:1}],{duration:180});});else apply();
@@ -1204,7 +1238,7 @@ app.addEventListener("click",async e=>{
   }catch(error){StudioService.report(error);}
 });
 app.addEventListener("input",e=>{
-  if(e.target.id==="prompt"){S.composer.prompt=e.target.value;updateInto();}
+  if(e.target.id==="prompt"){S.composer.prompt=e.target.value;autoSizePrompt(e.target);updateInto();}
   if(e.target.id==="cu-inj")S.upc.inj=e.target.value;
   if(e.target.id==="rd-text")rdInput();
 });
@@ -1248,33 +1282,43 @@ $("#qe-input").addEventListener("focus",()=>{vw.classList.add("qe-on");placeToas
 $("#qe-input").addEventListener("blur",()=>setTimeout(()=>{if(document.activeElement?.id!=="qe-input"){vw.classList.remove("qe-on");placeToast();}},120));
 
 /* ================= full-screen screens ================= */
-function openScreen(html,{cls="",onMount,onClose}={}){
+function openScreen(html,{cls="",motion="slide",onMount,onClose}={}){
   const el=document.createElement("section");el.className="screen "+cls;el.innerHTML=html;$("#screens").append(el);hydrateIcons(el);
   el.classList.toggle("over-viewer",layers.some(layer=>layer.type==="viewer"));
-  el.animate([{transform:"translateX(100%)"},{transform:"none"}],{duration:D(380),easing:E.emph});
-  let drag=null;
-  el.addEventListener("pointerdown",e=>{
-    const edge=e.clientX-el.getBoundingClientRect().left;
-    if(drag||e.button!==0||edge<0||edge>=22||e.target.closest("button,input,textarea,select,a"))return;
-    drag={id:e.pointerId,x:e.clientX,dx:0};
-    el.setPointerCapture(e.pointerId);
-  });
-  el.addEventListener("pointermove",e=>{
-    if(!drag||drag.id!==e.pointerId)return;
-    drag.dx=Math.max(0,(e.clientX-drag.x)/sc());el.style.transform=`translateX(${drag.dx}px)`;
-  });
-  function endDrag(e){
-    if(!drag||drag.id!==e.pointerId)return;
-    const {dx}=drag;drag=null;
-    if(e.type==="pointerup"&&dx>110){el.dataset.x=dx;back();return;}
-    el.style.transform="";
-    if(dx)el.animate([{transform:`translateX(${dx}px)`},{transform:"none"}],{duration:D(240),easing:E.emph});
+  if(motion==="focus"){
+    el.animate([{opacity:0,transform:"scale(.96) translateY(10px)"},{opacity:1,transform:"none"}],{duration:D(320),easing:E.emph});
+  }else{
+    el.animate([{transform:"translateX(100%)"},{transform:"none"}],{duration:D(380),easing:E.emph});
   }
-  for(const type of ["pointerup","pointercancel","lostpointercapture"])el.addEventListener(type,endDrag);
+  let drag=null;
+  if(motion!=="focus"){
+    el.addEventListener("pointerdown",e=>{
+      const edge=e.clientX-el.getBoundingClientRect().left;
+      if(drag||e.button!==0||edge<0||edge>=22||e.target.closest("button,input,textarea,select,a"))return;
+      drag={id:e.pointerId,x:e.clientX,dx:0};
+      el.setPointerCapture(e.pointerId);
+    });
+    el.addEventListener("pointermove",e=>{
+      if(!drag||drag.id!==e.pointerId)return;
+      drag.dx=Math.max(0,(e.clientX-drag.x)/sc());el.style.transform=`translateX(${drag.dx}px)`;
+    });
+    function endDrag(e){
+      if(!drag||drag.id!==e.pointerId)return;
+      const {dx}=drag;drag=null;
+      if(e.type==="pointerup"&&dx>110){el.dataset.x=dx;back();return;}
+      el.style.transform="";
+      if(dx)el.animate([{transform:`translateX(${dx}px)`},{transform:"none"}],{duration:D(240),easing:E.emph});
+    }
+    for(const type of ["pointerup","pointercancel","lostpointercapture"])el.addEventListener(type,endDrag);
+  }
   pushLayer("screen",()=>{
     el.style.pointerEvents="none";onClose?.();
-    const x=+(el.dataset.x||0);
-    el.animate([{transform:`translateX(${x}px)`},{transform:"translateX(100%)"}],{duration:D(260),easing:E.exit,fill:"forwards"}).finished.then(()=>{el.remove();placeToast();});
+    if(motion==="focus"){
+      el.animate([{opacity:1,transform:"none"},{opacity:0,transform:"scale(.965) translateY(8px)"}],{duration:D(240),easing:E.exit,fill:"forwards"}).finished.then(()=>{el.remove();placeToast();});
+    }else{
+      const x=+(el.dataset.x||0);
+      el.animate([{transform:`translateX(${x}px)`},{transform:"translateX(100%)"}],{duration:D(260),easing:E.exit,fill:"forwards"}).finished.then(()=>{el.remove();placeToast();});
+    }
   },el);
   onMount&&onMount(el);placeToast();return el;
 }

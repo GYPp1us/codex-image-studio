@@ -96,25 +96,96 @@ const StudioQuickSettings=(()=>{
     return true;
   }
   function html(){
-    return '<section class="card quick-settings" aria-label="快速设置" hidden><div class="quick-strip" role="group" aria-label="固定的快速设置"></div></section><span class="quick-save-state" role="status"></span>';
+    return '<section class="quick-settings" aria-label="快速设置" hidden><div class="quick-strip" role="group" aria-label="固定的快速设置"></div></section><span class="quick-save-state" role="status"></span>';
   }
   function unitHTML(unit){
     const pin=unit.pins[0],id=esc(key(pin)),name=esc(groups[unit.key]);
     const common=`class="quick-unit quick-chip" data-quick-unit="${unit.key}"`;
     if(pin.value==='step'){
       const label=esc(title(pin));
-      const control=(direction,sign)=>`<button type="button" data-quick-step="${direction}" aria-label="${direction<0?'减少':'增加'}${name}">${icon(sign,16)}</button>`;
-      return `<div ${common} data-quick-kind="number" role="group" aria-label="${label}"><button type="button" class="quick-number-label" data-quick-id="${id}" aria-label="编辑${label}"><span>${label}</span>${icon('grip',14)}</button><div class="stepper" aria-label="${name}">${control(-1,'minus')}<output aria-live="polite"></output>${control(1,'plus')}</div></div>`;
+      const control=(direction,sign)=>`<button type="button" data-quick-step="${direction}" aria-label="${direction<0?'减少':'增加'}${name}">${icon(sign,13)}</button>`;
+      return `<div ${common} data-quick-kind="number" role="group" aria-label="${label}"><button type="button" class="quick-number-label" data-quick-id="${id}" aria-label="编辑${label}"><span>${label}</span></button><div class="stepper" aria-label="${name}">${control(-1,'minus')}<output aria-live="polite"></output>${control(1,'plus')}</div></div>`;
     }
     if(unit.pins.length===1){
-      return `<div ${common} data-quick-kind="single" role="group" aria-label="${name}"><button type="button" class="quick-single" data-quick-id="${id}"><small>${name}</small><span>${esc(title(pin))}</span></button></div>`;
+      return `<div ${common} data-quick-kind="single" role="group" aria-label="${name}"><button type="button" class="quick-single" data-quick-id="${id}" title="${name}"><span>${esc(title(pin))}</span></button></div>`;
     }
-    return `<div ${common} data-quick-kind="group" role="group" aria-label="${name}"><small class="quick-group-label">${name}${icon('grip',12)}</small><div class="quick-choices">${unit.pins.map(option=>
-      `<button type="button" data-quick-id="${esc(key(option))}">${esc(title(option))}</button>`).join('')}</div></div>`;
+    return `<div ${common} data-quick-kind="group" role="group" aria-label="${name}"><div class="quick-choices">${unit.pins.map(option=>
+      `<button type="button" data-quick-id="${esc(key(option))}" title="${name} · ${esc(title(option))}">${esc(title(option))}</button>`).join('')}</div></div>`;
+  }
+  const stepHooks=new WeakMap();
+  const fallbackStepPins=kind=>[
+    {key:'ratio',value:'auto',label:''},{key:'ratio',value:'3:2',label:''},{key:'ratio',value:'16:9',label:''},{key:'ratio',value:'2:3',label:''},{key:'ratio',value:'1:1',label:''},
+    ...(kind==='image'?[{key:'count',value:'step',label:''}]:[]),
+    {key:'polish',value:'toggle',label:''},{key:'transparent',value:'toggle',label:''},
+  ];
+  const upscaleStepPins=[{key:'factor',value:4,label:'4×'},{key:'factor',value:16,label:'16×'},{key:'factor',value:64,label:'64×'}];
+  function stepParamValue(pin,params){
+    if(pin.key==='factor')return Number(params?.factor)||4;
+    if(backendKeys.has(pin.key)){
+      const sb=params?.image_backend||{};
+      if(Object.hasOwn(sb,pin.key)&&sb[pin.key]!==undefined&&sb[pin.key]!=='')return sb[pin.key];
+      return draftValue(pin);
+    }
+    if(Object.hasOwn(params||{},pin.key)&&params[pin.key]!==undefined&&params[pin.key]!==''){
+      return canonical(pin.key,params[pin.key]);
+    }
+    if(pin.key==='count')return Math.max(1,Math.min(20,Number(params?.count)||1));
+    if(pin.key==='ratio')return 'auto';
+    if(pin.key==='size')return 'auto';
+    if(pin.key==='polish'||pin.key==='transparent')return !!params?.[pin.key];
+    return draftValue(pin);
+  }
+  function renderStepBar(box,ctx){
+    if(!box||!ctx)return;
+    box.dataset.quickScope='pipeline';
+    const rawItems=ctx.kind==='upscale'?upscaleStepPins:(pins().length?pins().filter(p=>ctx.kind==='image'||p.key!=='count'):fallbackStepPins(ctx.kind));
+    const units=entries(rawItems),byId=new Map(rawItems.map(p=>[key(p),p]));
+    stepHooks.set(box,{ctx,byId});
+    const scroll=box.scrollLeft;
+    syncList(box,units,u=>u.key,unit=>{
+      if(unit.key==='factor'){
+        return `<div class="quick-unit quick-chip" data-quick-unit="factor" data-quick-kind="group" role="group" aria-label="超分倍率"><div class="quick-choices">${unit.pins.map(o=>`<button type="button" data-quick-id="${esc(key(o))}" title="超分倍率 · ${esc(o.label)}">${esc(o.label)}</button>`).join('')}</div></div>`;
+      }
+      return unitHTML(unit);
+    });
+    for(const button of box.querySelectorAll('[data-quick-id]')){
+      const pin=byId.get(button.dataset.quickId);
+      if(!pin||pin.value==='step')continue;
+      const cur=stepParamValue(pin,ctx.params);
+      const isOn=pin.value==='toggle'?!!cur:cur===pin.value;
+      button.classList.toggle('on',isOn);
+      button.setAttribute('aria-pressed',String(isOn));
+      const ok=pin.key==='factor'?true:available(pin);
+      button.setAttribute('aria-disabled',String(!ok));
+    }
+    for(const unit of box.querySelectorAll('[data-quick-kind="number"]')){
+      const name=unit.dataset.quickUnit,value=Number(stepParamValue({key:name},ctx.params)),{min,max,unit:suffix}=quantities[name],enabled=available({key:name,value:'step'});
+      const output=$('output',unit),text=value+' '+suffix;
+      if(output&&output.textContent!==text)output.textContent=text;
+      const dec=$('[data-quick-step="-1"]',unit),inc=$('[data-quick-step="1"]',unit);
+      if(dec)dec.disabled=!enabled||value<=min;
+      if(inc)inc.disabled=!enabled||value>=max;
+      unit.classList.toggle('quick-unavailable',!enabled);
+    }
+    box.scrollLeft=scroll;
+  }
+  function applyStepPin(box,pin){
+    const hook=stepHooks.get(box);if(!hook)return;
+    const {ctx}=hook;
+    if(pin.key!=='factor'&&!available(pin)){toast('当前模型或来源不支持此选项');return;}
+    const next={...(ctx.params||{})};
+    const cur=stepParamValue(pin,next);
+    const val=pin.value==='toggle'?!cur:pin.value;
+    if(backendKeys.has(pin.key)){
+      next.image_backend={...(next.image_backend||{}),[pin.key]:val};
+    }else{
+      next[pin.key]=val;
+    }
+    ctx.onChange(next);
   }
   function render(){
     const items=pins(),units=entries(items),byId=new Map(items.map(pin=>[key(pin),pin]));
-    for(const box of document.querySelectorAll('.quick-strip')){
+    for(const box of document.querySelectorAll('.quick-strip:not([data-quick-scope="pipeline"])')){
       if(press?.box===box)continue;
       const scroll=box.scrollLeft;
       box.parentElement.hidden=!units.length;
@@ -306,6 +377,7 @@ const StudioQuickSettings=(()=>{
   document.addEventListener('pointerdown',event=>{
     if(event.button>0)return;
     suppress=null;
+    if(event.target.closest('[data-quick-scope="pipeline"]'))return;
     const unit=event.target.closest('[data-quick-unit]');
     const control=event.target.closest('button');
     if(control?.hasAttribute('data-quick-step'))return;
@@ -339,6 +411,26 @@ const StudioQuickSettings=(()=>{
   document.addEventListener('contextmenu',event=>{if(fromButton(event.target.closest('button'))||event.target.closest('[data-quick-id]'))event.preventDefault();});
   document.addEventListener('click',event=>{
     if(suppress&&performance.now()<suppress.until&&suppress.button.contains(event.target)){event.preventDefault();event.stopImmediatePropagation();return;}
+    const pipeBox=event.target.closest('[data-quick-scope="pipeline"]');
+    if(pipeBox){
+      const hook=stepHooks.get(pipeBox);if(!hook)return;
+      const stepButton=event.target.closest('[data-quick-step]');
+      if(stepButton){
+        event.preventDefault();event.stopPropagation();
+        const unit=stepButton.closest('[data-quick-kind="number"]');
+        if(unit&&!stepButton.disabled){
+          const name=unit.dataset.quickUnit,{min,max}=quantities[name],cur=Number(stepParamValue({key:name},hook.ctx.params));
+          const dir=Number(stepButton.dataset.quickStep),next=clamp(cur+dir,min,max);
+          if(next!==cur){applyStepPin(pipeBox,{key:name,value:next});const out=$('output',unit);if(out?.isConnected)animateStep(out,dir);}
+        }
+        return;
+      }
+      const button=event.target.closest('[data-quick-id]');if(!button)return;
+      event.preventDefault();event.stopPropagation();
+      const pin=hook.byId.get(button.dataset.quickId);
+      if(pin&&pin.value!=='step')applyStepPin(pipeBox,pin);
+      return;
+    }
     const stepButton=event.target.closest('[data-quick-step]');
     if(stepButton){
       const unit=stepButton.closest('[data-quick-kind="number"]');
@@ -362,5 +454,5 @@ const StudioQuickSettings=(()=>{
   });
   addEventListener('resize',()=>finish(true));
   document.addEventListener('visibilitychange',()=>{if(document.hidden)finish(true);});
-  return {html,render,paintParameters,backend,source,quality,apply,step,fromButton,imageModels,cancel:()=>finish(true)};
+  return {html,render,renderStepBar,paintParameters,backend,source,quality,apply,step,fromButton,imageModels,cancel:()=>finish(true)};
 })();
