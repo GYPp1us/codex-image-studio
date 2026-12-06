@@ -224,7 +224,7 @@ function updateChrome(){
 }
 
 /* ---------- create ---------- */
-const modeSeg=()=>`<div class="create-top-actions">${globalThis.StudioPipeline?`<button type="button" class="send-pipe-btn" data-act="send-to-pipeline" aria-label="发送到编排" title="发送到编排">${icon("pipeline",15)}<span>编排</span></button>`:""}<div class="mode-seg" id="mode-seg"><span class="ind"></span><button data-act="mode" data-v="gen" class="${S.mode==="gen"?"on":""}">生成</button><button data-act="mode" data-v="up" class="${S.mode==="up"?"on":""}">超分</button></div></div>`;
+const modeSeg=()=>`<div class="create-top-actions">${globalThis.StudioPipeline?`<button type="button" class="send-pipe-btn" data-act="send-to-pipeline" data-pending-key="pipe:import" aria-label="发送到编排" title="发送到编排">${icon("pipeline",15)}<span>编排</span></button>`:""}<div class="mode-seg" id="mode-seg"><span class="ind"></span><button data-act="mode" data-v="gen" class="${S.mode==="gen"?"on":""}">生成</button><button data-act="mode" data-v="up" class="${S.mode==="up"?"on":""}">超分</button></div></div>`;
 function placeInd(seg,instant){const on=$("button.on",seg),ind=$(".ind",seg);if(!on)return;if(instant){ind.style.transition="none";}ind.style.width=on.offsetWidth+"px";ind.style.transform=`translateX(${on.offsetLeft}px)`;if(instant){void ind.offsetWidth;ind.style.transition="";}}
 function createHTML(){return S.mode==="up"?upModeHTML():genHTML();}
 function upModeHTML(){const u=S.upc;return `${topBar("创作",modeSeg())}

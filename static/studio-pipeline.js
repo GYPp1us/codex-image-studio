@@ -167,8 +167,8 @@ const StudioPipeline = (() => {
       <button type="button" class="pipe-proj-btn" data-pipe="projects" aria-label="切换或管理编排"><span>${title}</span>${icon("chevd", 14)}</button>
       <div class="pipe-top-actions">
         <button type="button" class="pipe-chip-btn" data-pipe="snap-list">${icon("snapshot", 13)}<span>${snapCount ? `快照 v${snapCount}` : "快照"}</span></button>
-        <button type="button" class="pipe-chip-btn desktop-only" data-pipe="snap-add">${icon("plus", 12)}快照</button>
-        <button type="button" class="pipe-chip-btn desktop-only" data-pipe="fork">${icon("fork", 13)}Fork</button>
+        <button type="button" class="pipe-chip-btn desktop-only" data-pipe="snap-add" data-pending-key="pipe:snap-add">${icon("plus", 12)}快照</button>
+        <button type="button" class="pipe-chip-btn desktop-only" data-pipe="fork" data-pending-key="pipe:fork">${icon("fork", 13)}Fork</button>
       </div>
     </header>
     <div class="banner-slot"></div>
@@ -262,16 +262,16 @@ const StudioPipeline = (() => {
         return `<span class="pipe-inline-tag">${laneIcon(laneOf.get(d) ?? 0, 8.5)}${esc(d)} ${verHTML(sv || 1, sm || 0)}</span>`;
       }).join(" ");
       metaEl = `<div class="pipe-out-meta stale"><b>旧上游 ${oldList}</b><span>${esc(metaSub)}</span></div>`;
-      stateEl = `<button type="button" class="pipe-state stale" data-pipe="run-step" data-id="${esc(s.id)}">${icon("stale", 12)}重跑</button>`;
+      stateEl = `<button type="button" class="pipe-state stale" data-pipe="run-step" data-id="${esc(s.id)}" data-pending-key="pipe:run-step:${esc(s.id)}">${icon("stale", 12)}重跑</button>`;
     } else if (art?.asset_id) {
       metaEl = `<div class="pipe-out-meta"><b>${esc(art.dims || "已生成")}</b><span>${esc(metaSub)}</span></div>`;
-      stateEl = `<div class="pipe-foot-acts"><span class="pipe-state ok">${icon("fresh", 13)}最新</span><button type="button" class="pipe-state reroll" data-pipe="run-step" data-id="${esc(s.id)}" aria-label="重抽本步">${icon("refresh", 11.5)}重抽</button></div>`;
+      stateEl = `<div class="pipe-foot-acts"><span class="pipe-state ok">${icon("fresh", 13)}最新</span><button type="button" class="pipe-state reroll" data-pipe="run-step" data-id="${esc(s.id)}" data-pending-key="pipe:run-step:${esc(s.id)}" aria-label="重抽本步">${icon("refresh", 11.5)}重抽</button></div>`;
     } else if (s.last_error) {
       metaEl = `<div class="pipe-out-meta err"><b>${esc(s.last_error)}</b><span>${esc(metaSub)}</span></div>`;
-      stateEl = `<button type="button" class="pipe-state stale" data-pipe="run-step" data-id="${esc(s.id)}">${icon("play", 11)}重试</button>`;
+      stateEl = `<button type="button" class="pipe-state stale" data-pipe="run-step" data-id="${esc(s.id)}" data-pending-key="pipe:run-step:${esc(s.id)}">${icon("play", 11)}重试</button>`;
     } else {
       metaEl = `<div class="pipe-out-meta"><b>待运行</b><span>${esc(metaSub)}</span></div>`;
-      stateEl = `<button type="button" class="pipe-state idle" data-pipe="run-step" data-id="${esc(s.id)}">${icon("play", 11)}运行</button>`;
+      stateEl = `<button type="button" class="pipe-state idle" data-pipe="run-step" data-id="${esc(s.id)}" data-pending-key="pipe:run-step:${esc(s.id)}">${icon("play", 11)}运行</button>`;
     }
 
     const footHTML = specArts.length > 1
@@ -514,7 +514,7 @@ const StudioPipeline = (() => {
     const promptLen = (sp.prompt || "").length;
     const staleBanner = staleDeps.length ? `<div class="pipe-stale-banner">
       <b>${staleDeps.map(d => `<span class="pipe-inline-tag">${laneIcon(laneOf.get(d) ?? 0, 9.5)}${esc(d)}</span>`).join("、")} 已更新</b>
-      <button type="button" class="pipe-run-btn amber sm" data-pipe="run-step" data-id="${esc(s.id)}" ${isPending ? "disabled" : ""}>${icon("play", 11)}生成 ${verHTML(s.active_spec, (sp.artifacts || []).length + 1)}</button>
+      <button type="button" class="pipe-run-btn amber sm" data-pipe="run-step" data-id="${esc(s.id)}" data-pending-key="pipe:run-step:${esc(s.id)}" ${isPending ? "disabled" : ""}>${icon("play", 11)}生成 ${verHTML(s.active_spec, (sp.artifacts || []).length + 1)}</button>
     </div>` : "";
 
     return `<div class="pipe-editor-body">
@@ -664,20 +664,20 @@ const StudioPipeline = (() => {
       if (curPending) {
         selBtn = `<button type="button" class="pipe-ctl-btn cta" disabled><span class="spin"></span>${esc(curStep.id)} 运行中</button>`;
       } else if (curStale) {
-        selBtn = `<button type="button" class="pipe-ctl-btn amber" data-pipe="run-step" data-id="${esc(curStep.id)}">${icon("stale", 13)}重跑选中 ${esc(curStep.id)}</button>`;
+        selBtn = `<button type="button" class="pipe-ctl-btn amber" data-pipe="run-step" data-id="${esc(curStep.id)}" data-pending-key="pipe:run-step:${esc(curStep.id)}">${icon("stale", 13)}重跑选中 ${esc(curStep.id)}</button>`;
       } else if (curArt?.asset_id) {
-        selBtn = `<button type="button" class="pipe-ctl-btn tone-sec" data-pipe="run-step" data-id="${esc(curStep.id)}">${icon("refresh", 13)}重抽选中 ${esc(curStep.id)}</button>`;
+        selBtn = `<button type="button" class="pipe-ctl-btn tone-sec" data-pipe="run-step" data-id="${esc(curStep.id)}" data-pending-key="pipe:run-step:${esc(curStep.id)}">${icon("refresh", 13)}重抽选中 ${esc(curStep.id)}</button>`;
       } else {
-        selBtn = `<button type="button" class="pipe-ctl-btn cta" data-pipe="run-step" data-id="${esc(curStep.id)}">${icon("play", 13)}运行选中 ${esc(curStep.id)}</button>`;
+        selBtn = `<button type="button" class="pipe-ctl-btn cta" data-pipe="run-step" data-id="${esc(curStep.id)}" data-pending-key="pipe:run-step:${esc(curStep.id)}">${icon("play", 13)}运行选中 ${esc(curStep.id)}</button>`;
       }
     }
     let batchBtn = "";
     if (staleList.length) {
-      batchBtn = `<button type="button" class="pipe-ctl-btn amber" data-pipe="run-stale">${icon("play", 13)}重跑待更新 (${staleList.length})</button>`;
+      batchBtn = `<button type="button" class="pipe-ctl-btn amber" data-pipe="run-stale" data-pending-key="pipe:run-stale">${icon("play", 13)}重跑待更新 (${staleList.length})</button>`;
     } else if (needRunCount) {
-      batchBtn = `<button type="button" class="pipe-ctl-btn cta" data-pipe="run-stale">${icon("play", 13)}继续全部 (${needRunCount})</button>`;
+      batchBtn = `<button type="button" class="pipe-ctl-btn cta" data-pipe="run-stale" data-pending-key="pipe:run-stale">${icon("play", 13)}继续全部 (${needRunCount})</button>`;
     } else {
-      batchBtn = `<button type="button" class="pipe-ctl-btn done" data-pipe="run-stale" disabled>${icon("fresh", 13)}全部最新</button>`;
+      batchBtn = `<button type="button" class="pipe-ctl-btn done" data-pipe="run-stale" data-pending-key="pipe:run-stale" disabled>${icon("fresh", 13)}全部最新</button>`;
     }
     const deriveBtn = curStep
       ? `<button type="button" class="pipe-ctl-btn subtle" data-pipe="derive-down" data-id="${esc(curStep.id)}">${icon("branchdown", 13)}派生下游</button>`
@@ -768,6 +768,7 @@ const StudioPipeline = (() => {
       ctlBar.innerHTML = ctlHTML;
       ctlBar.dataset.h = ctlHTML;
     }
+    if (typeof StudioFeedback !== "undefined") StudioFeedback.hydrate($("#page"));
 
     syncRefPopover();
     requestAnimationFrame(() => drawFloatingTrack(p, laneOf, laneCount, lin));
@@ -811,7 +812,7 @@ const StudioPipeline = (() => {
       title: `步骤 ${s.id} · ${KIND_LABEL[s.kind] || "生图"}`,
       cls: "pipe-card-menu",
       html: `<div class="pipe-sheet-stack">
-        <button type="button" class="menu-row" data-card-act="run-step" ${isPending ? "disabled" : ""}>${icon(runIcon, 20)}<span>${esc(runLabel)}</span></button>
+        <button type="button" class="menu-row" data-card-act="run-step" data-pending-key="pipe:run-step:${esc(s.id)}" ${isPending ? "disabled" : ""}>${icon(runIcon, 20)}<span>${esc(runLabel)}</span></button>
         <button type="button" class="menu-row" data-card-act="insert-up">${icon("branchup", 20)}<span>前插参考</span><span class="rt">前置步骤</span></button>
         <button type="button" class="menu-row" data-card-act="derive-down">${icon("branchdown", 20)}<span>派生下游</span><span class="rt">后续步骤</span></button>
         <button type="button" class="menu-row" data-card-act="open-versions">${icon("layers", 20)}<span>查看版本栈</span><span class="rt">v${s.active_spec}/${s.active_art || 0}</span></button>
@@ -882,11 +883,11 @@ const StudioPipeline = (() => {
           <small>${(p.steps || []).length} 步 · ${(p.snapshots || []).length} 个快照</small>
         </button>
         <button type="button" class="icon-btn" data-pipe="rename-proj" data-id="${esc(p.id)}" aria-label="重命名">${icon("edit", 16)}</button>
-        ${list.length > 1 ? `<button type="button" class="icon-btn" data-pipe="del-proj" data-id="${esc(p.id)}" aria-label="删除">${icon("trash", 16)}</button>` : ""}
+        ${list.length > 1 ? `<button type="button" class="icon-btn" data-pipe="del-proj" data-id="${esc(p.id)}" data-pending-key="pipe:del-proj:${esc(p.id)}" aria-label="删除">${icon("trash", 16)}</button>` : ""}
       </div>`).join("")}
       <div class="btn-row">
-        <button type="button" class="secondary pipe-sheet-btn-sec" data-pipe="fork">${icon("fork", 15)}Fork 当前</button>
-        <button type="button" class="primary pipe-sheet-btn-pri" data-pipe="new-proj">${icon("plus", 15)}新建编排</button>
+        <button type="button" class="secondary pipe-sheet-btn-sec" data-pipe="fork" data-pending-key="pipe:fork">${icon("fork", 15)}Fork 当前</button>
+        <button type="button" class="primary pipe-sheet-btn-pri" data-pipe="new-proj" data-pending-key="pipe:new-proj">${icon("plus", 15)}新建编排</button>
       </div>
     </div>`;
     openSheet({ title: "编排项目", html });
@@ -901,10 +902,10 @@ const StudioPipeline = (() => {
         const tags = Object.entries(sn.heads || {}).map(([sid, ptr]) => `${esc(sid)} v${ptr.v}/${ptr.m}`).join(" · ");
         return `<div class="pipe-sheet-item">
           <div class="pipe-sheet-main"><b>${esc(sn.name)}</b><small>${tags || "空快照"}</small></div>
-          <button type="button" class="pill-btn" data-pipe="restore-snap" data-id="${esc(sn.id)}">恢复</button>
+          <button type="button" class="pill-btn" data-pipe="restore-snap" data-id="${esc(sn.id)}" data-pending-key="pipe:restore-snap:${esc(sn.id)}">恢复</button>
         </div>`;
       }).join("") : '<p class="empty pipe-sheet-empty">还没有快照，点下方保存当前全链版本</p>'}
-      <button type="button" class="primary pipe-sheet-btn-full" data-pipe="snap-add">${icon("snapshot", 15)}保存当前快照</button>
+      <button type="button" class="primary pipe-sheet-btn-full" data-pipe="snap-add" data-pending-key="pipe:snap-add">${icon("snapshot", 15)}保存当前快照</button>
     </div>`;
     openSheet({ title: "整链快照", html });
   }
@@ -925,7 +926,29 @@ const StudioPipeline = (() => {
     openSheet({ stack: true, title: `步骤 ${s.id} · 参数覆写`, html });
   }
 
+  function runLocked(key, triggerEl, fn, { cooldown = 0, flyToQueue = false } = {}) {
+    if (typeof StudioFeedback !== "undefined") {
+      if (StudioFeedback.busy(key)) return Promise.resolve();
+      const target = triggerEl instanceof Element ? triggerEl : null;
+      return StudioFeedback.run(key, target, async () => {
+        const res = await fn();
+        if (flyToQueue && res !== false && typeof flyDot === "function") {
+          const origin = target?.isConnected ? target : $(`[data-pending-key="${key}"]`);
+          const queueTab = $('.tab[data-tab="queue"] .ti');
+          if (origin && queueTab) flyDot(origin, queueTab);
+          if (typeof holdBadge === "function") holdBadge();
+        }
+        if (cooldown > 0 && res !== false) {
+          await new Promise(r => setTimeout(r, cooldown));
+        }
+        return res;
+      });
+    }
+    return Promise.resolve().then(fn);
+  }
+
   async function importFromComposer() {
+    if (typeof StudioFeedback !== "undefined" && StudioFeedback.busy("pipe:import")) return;
     await load();
     const isUp = S.mode === "up";
     const prompt = isUp ? (S.upc.inj || "").trim() : (S.composer.prompt || "").trim();
@@ -978,22 +1001,24 @@ const StudioPipeline = (() => {
     };
 
     if (firstEmpty || !cur) {
-      await appendToCurrent();
+      await runLocked("pipe:import", $('[data-act="send-to-pipeline"]'), appendToCurrent);
       return;
     }
     const L = openSheet({
       title: "发送到编排",
       html: `<div class="pipe-sheet-stack">
-        <button type="button" class="menu-row" data-send-pipe="append">${icon("pipeline", 20)}<span>追加到当前编排「${esc(cur.name)}」</span><span class="rt">${cur.steps.length} 步</span></button>
-        <button type="button" class="menu-row" data-send-pipe="new">${icon("plus", 20)}<span>作为新编排起点</span></button>
+        <button type="button" class="menu-row" data-send-pipe="append" data-pending-key="pipe:import">${icon("pipeline", 20)}<span>追加到当前编排「${esc(cur.name)}」</span><span class="rt">${cur.steps.length} 步</span></button>
+        <button type="button" class="menu-row" data-send-pipe="new" data-pending-key="pipe:import">${icon("plus", 20)}<span>作为新编排起点</span></button>
       </div>`,
     });
-    L.addEventListener("click", async (ev) => {
+    L.addEventListener("click", (ev) => {
       const b = ev.target.closest("[data-send-pipe]");
       if (!b) return;
-      await back();
-      if (b.dataset.sendPipe === "append") await appendToCurrent();
-      else await createNew();
+      runLocked("pipe:import", b, async () => {
+        await back();
+        if (b.dataset.sendPipe === "append") await appendToCurrent();
+        else await createNew();
+      }).catch(StudioService.report);
     });
   }
 
@@ -1281,27 +1306,39 @@ const StudioPipeline = (() => {
         break;
       }
       case "run-step": {
-        if (!p) return;
-        await scheduleSave(true);
-        const res = await StudioService.api(`/api/pipelines/${encodeURIComponent(p.id)}/steps/${encodeURIComponent(id)}/run`, { method: "POST", body: {} });
-        upsertInList(res.pipeline);
-        paint();
-        StudioService.refreshTasks?.().catch(() => {});
-        toast(`步骤 ${id} 已提交到任务队列`);
+        if (!p || !id) return;
+        await runLocked(`pipe:run-step:${id}`, el, async () => {
+          const curP = current();
+          if (!curP) return false;
+          await scheduleSave(true);
+          const res = await StudioService.api(`/api/pipelines/${encodeURIComponent(curP.id)}/steps/${encodeURIComponent(id)}/run`, { method: "POST", body: {} });
+          upsertInList(res.pipeline);
+          paint();
+          StudioService.refreshTasks?.().catch(() => {});
+          toast(`步骤 ${id} 已提交到任务队列`);
+          return true;
+        }, { cooldown: 450, flyToQueue: true });
         break;
       }
       case "run-stale": {
         if (!p) return;
-        await scheduleSave(true);
-        const res = await StudioService.api(`/api/pipelines/${encodeURIComponent(p.id)}/run-stale`, { method: "POST", body: {} });
-        upsertInList(res.pipeline);
-        paint();
-        StudioService.refreshTasks?.().catch(() => {});
-        if (res.dispatched?.length) {
-          toast(`已提交 ${res.dispatched.map(x => x.step_id).join("、")} 到任务队列`);
-        } else if (res.skipped?.length) {
-          toast(res.skipped[0].reason || "当前没有可直接运行的步骤");
-        }
+        await runLocked("pipe:run-stale", el, async () => {
+          const curP = current();
+          if (!curP) return false;
+          await scheduleSave(true);
+          const res = await StudioService.api(`/api/pipelines/${encodeURIComponent(curP.id)}/run-stale`, { method: "POST", body: {} });
+          upsertInList(res.pipeline);
+          paint();
+          StudioService.refreshTasks?.().catch(() => {});
+          if (res.dispatched?.length) {
+            toast(`已提交 ${res.dispatched.map(x => x.step_id).join("、")} 到任务队列`);
+            return true;
+          }
+          if (res.skipped?.length) {
+            toast(res.skipped[0].reason || "当前没有可直接运行的步骤");
+          }
+          return false;
+        }, { cooldown: 450, flyToQueue: true });
         break;
       }
       case "projects":
@@ -1315,13 +1352,15 @@ const StudioPipeline = (() => {
         paint();
         break;
       case "new-proj": {
-        const created = await StudioService.api("/api/pipelines", { method: "POST", body: { name: `编排 ${list.length + 1}` } });
-        upsertInList(created);
-        activeId = created.id;
-        selectedId = created.steps?.[0]?.id || "A";
-        if (topSheet()) await back();
-        paint();
-        toast(`已新建「${created.name}」`);
+        await runLocked("pipe:new-proj", el, async () => {
+          const created = await StudioService.api("/api/pipelines", { method: "POST", body: { name: `编排 ${list.length + 1}` } });
+          upsertInList(created);
+          activeId = created.id;
+          selectedId = created.steps?.[0]?.id || "A";
+          if (topSheet()) await back();
+          paint();
+          toast(`已新建「${created.name}」`);
+        });
         break;
       }
       case "rename-proj": {
@@ -1330,30 +1369,35 @@ const StudioPipeline = (() => {
         const L = openSheet({
           stack: true,
           title: "重命名编排",
-          html: `<form id="pipe-rn-form" class="pipe-sheet-stack"><input class="input" name="name" value="${esc(target.name)}" maxlength="80" required><button type="submit" class="primary pipe-sheet-btn-full">保存</button></form>`,
+          html: `<form id="pipe-rn-form" class="pipe-sheet-stack"><input class="input" name="name" value="${esc(target.name)}" maxlength="80" required><button type="submit" class="primary pipe-sheet-btn-full" data-pending-key="pipe:rename-proj:${esc(id)}">保存</button></form>`,
         });
-        $("#pipe-rn-form", L).onsubmit = async (ev) => {
+        $("#pipe-rn-form", L).onsubmit = (ev) => {
           ev.preventDefault();
-          const name = new FormData(ev.currentTarget).get("name").toString().trim();
+          const form = ev.currentTarget;
+          const name = new FormData(form).get("name").toString().trim();
           if (!name) return;
-          const saved = await StudioService.api(`/api/pipelines/${encodeURIComponent(id)}`, { method: "PUT", body: { name } });
-          upsertInList(saved);
-          await back();
-          if (topSheet()) await back();
-          paint();
-          toast("已更新名称");
+          runLocked(`pipe:rename-proj:${id}`, $('button[type="submit"]', form), async () => {
+            const saved = await StudioService.api(`/api/pipelines/${encodeURIComponent(id)}`, { method: "PUT", body: { name } });
+            upsertInList(saved);
+            await back();
+            if (topSheet()) await back();
+            paint();
+            toast("已更新名称");
+          }).catch(StudioService.report);
         };
         break;
       }
       case "del-proj": {
-        await StudioService.api(`/api/pipelines/${encodeURIComponent(id)}`, { method: "DELETE" });
-        list = list.filter(x => x.id !== id);
-        if (!list.length) await load(true);
-        else if (activeId === id) activeId = list[0].id;
-        selectedId = current()?.steps?.[0]?.id || null;
-        if (topSheet()) await back();
-        paint();
-        toast("已删除编排");
+        await runLocked(`pipe:del-proj:${id}`, el, async () => {
+          await StudioService.api(`/api/pipelines/${encodeURIComponent(id)}`, { method: "DELETE" });
+          list = list.filter(x => x.id !== id);
+          if (!list.length) await load(true);
+          else if (activeId === id) activeId = list[0].id;
+          selectedId = current()?.steps?.[0]?.id || null;
+          if (topSheet()) await back();
+          paint();
+          toast("已删除编排");
+        });
         break;
       }
       case "snap-list":
@@ -1361,33 +1405,45 @@ const StudioPipeline = (() => {
         break;
       case "snap-add": {
         if (!p) return;
-        await scheduleSave(true);
-        const res = await StudioService.api(`/api/pipelines/${encodeURIComponent(p.id)}/snapshots`, { method: "POST", body: {} });
-        upsertInList(res.pipeline);
-        if (topSheet()) await back();
-        paint();
-        toast(`已保存 ${res.snapshot.name}`);
+        await runLocked("pipe:snap-add", el, async () => {
+          const curP = current();
+          if (!curP) return;
+          await scheduleSave(true);
+          const res = await StudioService.api(`/api/pipelines/${encodeURIComponent(curP.id)}/snapshots`, { method: "POST", body: {} });
+          upsertInList(res.pipeline);
+          if (topSheet()) await back();
+          paint();
+          toast(`已保存 ${res.snapshot.name}`);
+        });
         break;
       }
       case "restore-snap": {
         if (!p) return;
-        const res = await StudioService.api(`/api/pipelines/${encodeURIComponent(p.id)}/snapshots/${encodeURIComponent(id)}/restore`, { method: "POST", body: {} });
-        upsertInList(res);
-        if (topSheet()) await back();
-        paint();
-        toast("已恢复整链快照");
+        await runLocked(`pipe:restore-snap:${id}`, el, async () => {
+          const curP = current();
+          if (!curP) return;
+          const res = await StudioService.api(`/api/pipelines/${encodeURIComponent(curP.id)}/snapshots/${encodeURIComponent(id)}/restore`, { method: "POST", body: {} });
+          upsertInList(res);
+          if (topSheet()) await back();
+          paint();
+          toast("已恢复整链快照");
+        });
         break;
       }
       case "fork": {
         if (!p) return;
-        await scheduleSave(true);
-        const forked = await StudioService.api(`/api/pipelines/${encodeURIComponent(p.id)}/fork`, { method: "POST", body: {} });
-        upsertInList(forked);
-        activeId = forked.id;
-        selectedId = forked.steps?.[0]?.id || null;
-        if (topSheet()) await back();
-        paint();
-        toast(`已 Fork 为「${forked.name}」`);
+        await runLocked("pipe:fork", el, async () => {
+          const curP = current();
+          if (!curP) return;
+          await scheduleSave(true);
+          const forked = await StudioService.api(`/api/pipelines/${encodeURIComponent(curP.id)}/fork`, { method: "POST", body: {} });
+          upsertInList(forked);
+          activeId = forked.id;
+          selectedId = forked.steps?.[0]?.id || null;
+          if (topSheet()) await back();
+          paint();
+          toast(`已 Fork 为「${forked.name}」`);
+        });
         break;
       }
       case "preview-asset": {

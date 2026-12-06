@@ -158,6 +158,8 @@ test("bespoke geometric micro-icons use custom SVG paths with zero Unicode geome
   assert.equal(/[●◆■▲]/.test(src), false, "studio-pipeline.js must never use Unicode geometric characters");
   assert.equal(/\sstyle=/.test(src), false, "studio-pipeline.js must not emit inline style attributes under strict CSP");
   assert.match(src, /case\s+"pick-static"[\s\S]*?onCommit:/, "pick-static must pass onCommit (not onPick) to StudioPicker");
+  assert.match(src, /case\s+"run-step"[\s\S]*?runLocked\(/, "run-step must lock button via StudioFeedback");
+  assert.match(src, /case\s+"run-stale"[\s\S]*?runLocked\(/, "run-stale must lock button via StudioFeedback");
 });
 
 test("reordering interleaved dynamic and static references persists exact order and reuses spec hash on revert", () => {
