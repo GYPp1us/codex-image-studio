@@ -24,7 +24,7 @@ async function panels(page){
   const tab=key=>page.locator('#works-seg [data-v="'+key+'"]');
   const group=page.locator('.dir-card[data-id=tpl-A]');
   await group.waitFor();
-  assert.equal(await page.locator('#page h1').textContent(),'作品');
+  assert.equal(await page.locator('#page h1').textContent(),'资产');
   assert.equal(await tab('generated').textContent(),'图库');
   assert.equal(await page.locator('#dir-path').count(),0);
   await capture('02-gallery');

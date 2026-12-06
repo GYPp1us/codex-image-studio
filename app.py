@@ -49,6 +49,7 @@ import provider_profiles
 import text_provider
 import workspace_shell
 import library_tree
+import pipeline_workflow
 
 ROOT = Path(__file__).resolve().parent
 DATA = Path(os.getenv("STUDIO_DATA", str(ROOT / "data"))).resolve()
@@ -206,6 +207,7 @@ def initialize():
             c.execute("INSERT OR IGNORE INTO templates(id,text,title,favorite,created,updated,refs,options) SELECT id,text,title,favorite,created,updated,refs,options FROM prompts")
             c.execute("INSERT INTO settings VALUES ('templates_migrated','true')")
         library_tree.initialize(c)
+        pipeline_workflow.initialize(c)
         # The legacy task lists remain available for older clients.
         for job in c.execute("SELECT j.id,j.batch_id,j.prompt,j.template_id,j.collection_id,j.created,COALESCE(g.deleted,0) AS collection_deleted FROM jobs j LEFT JOIN collections g ON g.id=j.collection_id").fetchall():
             if job['collection_id']=='system-probe' or (not job['template_id'] and job['collection_deleted']):continue
@@ -1725,6 +1727,7 @@ def record_generated_image(jid, source):
         connection.execute("UPDATE jobs SET status='succeeded',outputs=?,finished=?,error='' WHERE id=?", (json.dumps([result['id']]), now(), jid))
         connection.execute("UPDATE attempts SET status='succeeded',finished=?,error='' WHERE job_id=? AND number=? AND status IN ('running','failed')", (now(), jid, parent['attempt']))
         enqueue_after_upscale(sys.modules[__name__],connection,dict(parent),result)
+        pipeline_workflow.on_job_succeeded(sys.modules[__name__], connection, jid, result)
     WAKE.set()
     return result
 
@@ -1869,6 +1872,7 @@ provider_profiles.register(app, sys.modules[__name__])
 codex_accounts.register(app, sys.modules[__name__])
 text_provider.register(app, sys.modules[__name__])
 library_tree.register(app, sys.modules[__name__])
+pipeline_workflow.register(app, sys.modules[__name__])
 app.mount("/static", StaticFiles(directory=ROOT / "static"), name="static")
 
 

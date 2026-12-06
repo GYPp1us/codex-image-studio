@@ -96,21 +96,21 @@ const StudioQuickSettings=(()=>{
     return true;
   }
   function html(){
-    return '<section class="card quick-settings" aria-label="快速设置" hidden><div class="quick-strip" role="group" aria-label="固定的快速设置"></div></section><span class="quick-save-state" role="status"></span>';
+    return '<section class="quick-settings" aria-label="快速设置" hidden><div class="quick-strip" role="group" aria-label="固定的快速设置"></div></section><span class="quick-save-state" role="status"></span>';
   }
   function unitHTML(unit){
     const pin=unit.pins[0],id=esc(key(pin)),name=esc(groups[unit.key]);
     const common=`class="quick-unit quick-chip" data-quick-unit="${unit.key}"`;
     if(pin.value==='step'){
       const label=esc(title(pin));
-      const control=(direction,sign)=>`<button type="button" data-quick-step="${direction}" aria-label="${direction<0?'减少':'增加'}${name}">${icon(sign,16)}</button>`;
-      return `<div ${common} data-quick-kind="number" role="group" aria-label="${label}"><button type="button" class="quick-number-label" data-quick-id="${id}" aria-label="编辑${label}"><span>${label}</span>${icon('grip',14)}</button><div class="stepper" aria-label="${name}">${control(-1,'minus')}<output aria-live="polite"></output>${control(1,'plus')}</div></div>`;
+      const control=(direction,sign)=>`<button type="button" data-quick-step="${direction}" aria-label="${direction<0?'减少':'增加'}${name}">${icon(sign,13)}</button>`;
+      return `<div ${common} data-quick-kind="number" role="group" aria-label="${label}"><button type="button" class="quick-number-label" data-quick-id="${id}" aria-label="编辑${label}"><span>${label}</span></button><div class="stepper" aria-label="${name}">${control(-1,'minus')}<output aria-live="polite"></output>${control(1,'plus')}</div></div>`;
     }
     if(unit.pins.length===1){
-      return `<div ${common} data-quick-kind="single" role="group" aria-label="${name}"><button type="button" class="quick-single" data-quick-id="${id}"><small>${name}</small><span>${esc(title(pin))}</span></button></div>`;
+      return `<div ${common} data-quick-kind="single" role="group" aria-label="${name}"><button type="button" class="quick-single" data-quick-id="${id}" title="${name}"><span>${esc(title(pin))}</span></button></div>`;
     }
-    return `<div ${common} data-quick-kind="group" role="group" aria-label="${name}"><small class="quick-group-label">${name}${icon('grip',12)}</small><div class="quick-choices">${unit.pins.map(option=>
-      `<button type="button" data-quick-id="${esc(key(option))}">${esc(title(option))}</button>`).join('')}</div></div>`;
+    return `<div ${common} data-quick-kind="group" role="group" aria-label="${name}"><div class="quick-choices">${unit.pins.map(option=>
+      `<button type="button" data-quick-id="${esc(key(option))}" title="${name} · ${esc(title(option))}">${esc(title(option))}</button>`).join('')}</div></div>`;
   }
   function render(){
     const items=pins(),units=entries(items),byId=new Map(items.map(pin=>[key(pin),pin]));

@@ -249,7 +249,7 @@ const StudioService=(()=>{
       const ups=[...batchMap.values()].flatMap(b=>b.jobs).filter(j=>j.options.stitch);
       ups.filter(j=>!detailReads.has(j.id)&&(initial||active(j)||!details.has(j.id)||details.get(j.id).status!==j.status)).slice(0,6).forEach(j=>{const request=read('/api/upscale/jobs/'+j.id).then(d=>{if(detailReads.get(j.id)!==request||epoch!==sessionEpoch||!authenticated||stopped)return;if(jobs.get(j.id)?.status!==j.status&&d.status===j.status)return;details.set(j.id,d);rememberJob(d);projectBatches();if(!V.open&&!topScreen())refresh();StudioTasks.update();}).catch(()=>{}).finally(()=>{if(detailReads.get(j.id)===request)detailReads.delete(j.id);});detailReads.set(j.id,request);});
       projectImages();projectBatches();if(!firstSync)notifyChanges();if(hasPainted){if(!globalThis.StudioFolders&&S.coll&&!coll(S.coll)){await closeOverlays();S.coll=null;S.tab='works';renderPage();}else if(!V.open&&!topScreen())refresh();}
-      if(!network)S.offline=false;updateChrome();StudioTasks.update();firstSync=false;loadAuxiliary();hydrateDraft();
+      if(!network)S.offline=false;updateChrome();StudioTasks.update();globalThis.StudioPipeline?.sync?.();firstSync=false;loadAuxiliary();hydrateDraft();
     }finally{if(syncFlight===task){syncFlight=null;}}})();syncFlight=task;return task;
   }
   const knownStates=new Map();
