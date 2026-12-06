@@ -94,7 +94,8 @@ html[data-theme="dark"]{
 .pipe-mini-node .pipe-ver .v-main{color:currentColor;font-size:10px}
 .pipe-mini-node .pipe-ver .v-sub{color:currentColor;opacity:.65;font-size:8.8px}
 
-.pipe-canvas-wrap{flex:1;min-height:0;min-width:0;overflow-y:auto;overscroll-behavior:contain;padding:4px 12px calc(var(--tab-h) + 74px);display:flex;flex-direction:column;gap:8px;scrollbar-width:none}
+.pipe-left-col{flex:1;min-height:0;min-width:0;display:flex;flex-direction:column;padding-bottom:var(--tab-h)}
+.pipe-canvas-wrap{flex:1;min-height:0;min-width:0;overflow-y:auto;overscroll-behavior:contain;padding:4px 12px 16px;display:flex;flex-direction:column;gap:8px;scrollbar-width:none}
 .pipe-canvas-wrap::-webkit-scrollbar{display:none}
 
 /* Full-width cards + floating overlaid SVG track */
@@ -156,13 +157,13 @@ html[data-theme="dark"]{
 }
 
 /* Fullscreen Prompt + References Focus Mode (pushes all other page chrome out smoothly) */
-#tabbar,#page>.top,#page>.gen-bar,#page>.landscape-parameters,#page>.scroll,#page .pipe-mini-ribbon,#page .pipe-canvas-wrap,#page .pipe-mobile-bar,#page .pipe-insp-head,#page .pipe-insp-footer,#page .pipe-inspector{
+#tabbar,#page>.top,#page>.gen-bar,#page>.landscape-parameters,#page>.scroll,#page .pipe-mini-ribbon,#page .pipe-left-col,#page .pipe-ctl-bar,#page .pipe-insp-head,#page .pipe-inspector{
   transition:transform var(--d3) var(--e-emph),opacity var(--d2) var(--e-std);
 }
 .app.prompt-focus #tabbar{transform:translateY(100%);opacity:0;pointer-events:none}
 .app.prompt-focus #page>.top,.app.prompt-focus #page .pipe-mini-ribbon{transform:translateY(-24px);opacity:0;pointer-events:none}
-.app.prompt-focus #page>.gen-bar,.app.prompt-focus #page .pipe-mobile-bar,.app.prompt-focus #page .pipe-insp-footer{transform:translateY(28px);opacity:0;pointer-events:none}
-.app.prompt-focus #page>.landscape-parameters,.app.prompt-focus #page .pipe-canvas-wrap,.app.prompt-focus #page .pipe-inspector{transform:scale(.97);opacity:0;pointer-events:none}
+.app.prompt-focus #page>.gen-bar,.app.prompt-focus #page .pipe-ctl-bar{transform:translateY(28px);opacity:0;pointer-events:none}
+.app.prompt-focus #page>.landscape-parameters,.app.prompt-focus #page .pipe-left-col,.app.prompt-focus #page .pipe-inspector{transform:scale(.97);opacity:0;pointer-events:none}
 .app.prompt-focus #page>.scroll{transform:scale(.98);opacity:0;pointer-events:none}
 @media(min-width:600px) and (min-aspect-ratio:4/3){
   .app.prompt-focus #tabbar{transform:translateX(-100%);opacity:0;pointer-events:none}
@@ -213,12 +214,10 @@ html[data-theme="dark"]{
 .pipe-add-btn:hover{border-color:var(--sage-ink);color:var(--ink);background:color-mix(in srgb,var(--sage) 25%,transparent)}
 .pipe-add-btn:active{transform:scale(.98)}
 
-/* Step control bottom bar (replaces stale count & mobile drawer button) */
-.pipe-mobile-bar{position:absolute;left:0;right:0;bottom:var(--tab-h);padding:8px 12px;border-top:1px solid var(--line);background:color-mix(in srgb,var(--surface) 95%,transparent);backdrop-filter:blur(12px);display:flex;align-items:center;gap:7px;overflow-x:auto;scrollbar-width:none;z-index:12}
-.pipe-mobile-bar::-webkit-scrollbar{display:none}
-.pipe-insp-footer{flex:none;padding:10px 14px 12px;border-top:1px solid var(--line);background:var(--surface);display:flex;align-items:center;gap:7px;overflow-x:auto;scrollbar-width:none}
-.pipe-insp-footer::-webkit-scrollbar{display:none}
-.pipe-ctl-btn{flex:1 0 auto;width:auto;min-width:0;margin:0;height:36px;padding:0 12px;border-radius:11px;font-size:12px;font-weight:620;display:inline-flex;align-items:center;justify-content:center;gap:5px;white-space:nowrap;transition:background var(--d1),border-color var(--d1),color var(--d1),transform var(--d1),opacity var(--d1)}
+/* Step control bottom bar (docked at bottom of left DAG column on both mobile & landscape) */
+.pipe-ctl-bar{flex:none;padding:8px 12px 10px;border-top:1px solid var(--line);background:color-mix(in srgb,var(--surface) 95%,transparent);backdrop-filter:blur(12px);display:flex;align-items:center;gap:6px;overflow-x:auto;scrollbar-width:none;z-index:12}
+.pipe-ctl-bar::-webkit-scrollbar{display:none}
+.pipe-ctl-btn{flex:1 0 auto;width:auto;min-width:0;margin:0;height:36px;padding:0 10px;border-radius:11px;font-size:11.5px;font-weight:620;display:inline-flex;align-items:center;justify-content:center;gap:4.5px;white-space:nowrap;transition:background var(--d1),border-color var(--d1),color var(--d1),transform var(--d1),opacity var(--d1)}
 .pipe-ctl-btn:active:not(:disabled){transform:scale(.97)}
 .pipe-ctl-btn:disabled{opacity:.44}
 .pipe-ctl-btn.cta{background:var(--sage-ink);color:var(--on-accent,#fffefa)}
@@ -338,12 +337,14 @@ html[data-theme="dark"] .pipe-run-btn.amber{color:#211909}
 /* Mobile editor sheet head switcher */
 .pipe-sheet-subhead{display:flex;align-items:center;gap:8px;margin-bottom:8px}
 
-/* Desktop wide split layout (compressed left DAG column, spacious right editor + compact multi-col result grid) */
+/* Desktop wide split layout (compressed left DAG + bottom run bar, full-height right editor) */
 @media(min-width:600px) and (min-aspect-ratio:4/3){
   .pipe-chip-btn.desktop-only{display:inline-flex}
-  .pipe-mini-ribbon,.pipe-mobile-bar{display:none}
+  .pipe-mini-ribbon{display:none}
   .pipe-shell{display:grid;grid-template-columns:clamp(320px,38%,470px) minmax(0,1fr)}
-  .pipe-canvas-wrap{padding:10px 12px 24px}
+  .pipe-left-col{padding-bottom:0;height:100%}
+  .pipe-canvas-wrap{padding:10px 12px 16px}
+  .pipe-ctl-bar{padding:9px 12px 11px;background:var(--bg)}
   .pipe-dag{--track-w:50px}
   .pipe-card{padding:8px 10px 8px calc(var(--track-w) + 5px)}
   .pipe-inspector{display:flex;flex-direction:column;min-height:0;border-left:1px solid var(--line);background:var(--surface)}

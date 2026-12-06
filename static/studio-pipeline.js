@@ -174,15 +174,18 @@ const StudioPipeline = (() => {
     <div class="banner-slot"></div>
     <div class="pipe-shell" id="pipe-shell">
       <div class="pipe-mini-ribbon" id="pipe-mini-ribbon"></div>
-      <div class="pipe-canvas-wrap" id="pipe-canvas">
-        <div class="pipe-dag" id="pipe-dag">
-          <svg class="pipe-svg" id="pipe-svg" aria-hidden="true"></svg>
-          <div class="pipe-rows" id="pipe-rows"></div>
+      <div class="pipe-left-col" id="pipe-left-col">
+        <div class="pipe-canvas-wrap" id="pipe-canvas">
+          <div class="pipe-dag" id="pipe-dag">
+            <svg class="pipe-svg" id="pipe-svg" aria-hidden="true"></svg>
+            <div class="pipe-rows" id="pipe-rows"></div>
+          </div>
+          <div class="pipe-add-row">
+            <button type="button" class="pipe-add-btn" data-pipe="add-step" data-mode="parallel">${icon("plus", 13)}并行步骤</button>
+            <button type="button" class="pipe-add-btn" data-pipe="add-step" data-mode="tail">${icon("plus", 13)}末尾步骤</button>
+          </div>
         </div>
-        <div class="pipe-add-row">
-          <button type="button" class="pipe-add-btn" data-pipe="add-step" data-mode="parallel">${icon("plus", 13)}并行步骤</button>
-          <button type="button" class="pipe-add-btn" data-pipe="add-step" data-mode="tail">${icon("plus", 13)}末尾步骤</button>
-        </div>
+        <footer class="pipe-ctl-bar" id="pipe-ctl-bar"></footer>
       </div>
       <aside class="pipe-inspector" id="pipe-inspector">
         <div class="pipe-insp-head">
@@ -193,9 +196,7 @@ const StudioPipeline = (() => {
           </div>
         </div>
         <div class="pipe-insp-scroll" id="pipe-insp-body"></div>
-        <footer class="pipe-insp-footer" id="pipe-insp-footer"></footer>
       </aside>
-      <div class="pipe-mobile-bar" id="pipe-mobile-bar"></div>
     </div>`;
   }
 
@@ -762,15 +763,10 @@ const StudioPipeline = (() => {
     }
 
     const ctlHTML = stepControlBarHTML(p, curStep, staleList, unrunList);
-    const dFoot = $("#pipe-insp-footer");
-    if (dFoot && dFoot.dataset.h !== ctlHTML) {
-      dFoot.innerHTML = ctlHTML;
-      dFoot.dataset.h = ctlHTML;
-    }
-    const mBar = $("#pipe-mobile-bar");
-    if (mBar && mBar.dataset.h !== ctlHTML) {
-      mBar.innerHTML = ctlHTML;
-      mBar.dataset.h = ctlHTML;
+    const ctlBar = $("#pipe-ctl-bar");
+    if (ctlBar && ctlBar.dataset.h !== ctlHTML) {
+      ctlBar.innerHTML = ctlHTML;
+      ctlBar.dataset.h = ctlHTML;
     }
 
     syncRefPopover();
