@@ -157,6 +157,7 @@ test("bespoke geometric micro-icons use custom SVG paths with zero Unicode geome
   const src = fs.readFileSync(require.resolve("../static/studio-pipeline.js"), "utf8");
   assert.equal(/[●◆■▲]/.test(src), false, "studio-pipeline.js must never use Unicode geometric characters");
   assert.equal(/\sstyle=/.test(src), false, "studio-pipeline.js must not emit inline style attributes under strict CSP");
+  assert.match(src, /case\s+"pick-static"[\s\S]*?onCommit:/, "pick-static must pass onCommit (not onPick) to StudioPicker");
 });
 
 test("reordering interleaved dynamic and static references persists exact order and reuses spec hash on revert", () => {

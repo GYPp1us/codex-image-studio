@@ -1153,8 +1153,10 @@ const StudioPipeline = (() => {
         pickerSheet({
           refs: [...(sp.static_refs || [])],
           title: `步骤 ${s.id} · 选择静态参考图`,
-          onPick: (refs) => {
-            const res = core.applyStepEdit(p, id, { static_refs: refs });
+          onCommit: (refs) => {
+            const curP = current();
+            if (!curP) return;
+            const res = core.applyStepEdit(curP, id, { static_refs: refs });
             if (res.reusedSpec) toast(`配方哈希匹配，已复用 v${res.v}`);
             paint();
             scheduleSave(true);
