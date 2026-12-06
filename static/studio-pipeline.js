@@ -21,6 +21,8 @@ const StudioPipeline = (() => {
   let resizeObs = null;
   let cardPress = null;
   let suppressCardClickUntil = 0;
+  let artThumbPress = null;
+  let suppressArtClickUntil = 0;
   let refDrag = null;
   let suppressRefClickUntil = 0;
   const expandedSpecs = new Set();
@@ -236,9 +238,16 @@ const StudioPipeline = (() => {
 
     const ratioTxt = sp.params?.ratio && sp.params.ratio !== "auto" ? sp.params.ratio : "自动";
     const metaSub = s.kind === "upscale" ? `${sp.params?.factor || 4}× 超分` : `${KIND_LABEL[s.kind] || "生图"} · ${ratioTxt}`;
+    const specArts = [...(sp.artifacts || [])].reverse(); // newest first
+    const MAX_CARD_THUMBS = 12;
+    let shownArts = specArts.slice(0, MAX_CARD_THUMBS);
+    if (art && !shownArts.some(a => a.m === art.m)) {
+      shownArts = [art, ...shownArts.slice(0, MAX_CARD_THUMBS - 1)];
+    }
+    const extraArtCount = Math.max(0, specArts.length - shownArts.length);
     const thumbUrl = art?.asset_id ? thumbOf(p, art.asset_id) : "";
     const thumbEl = thumbUrl
-      ? `<button type="button" class="pipe-thumb picked" data-pipe="preview-asset" data-asset="${esc(art.asset_id)}" aria-label="预览产物"><img src="${esc(thumbUrl)}" alt="" loading="lazy" decoding="async"></button>`
+      ? `<button type="button" class="pipe-thumb picked" data-pipe="preview-asset" data-pipe-art="1" data-id="${esc(s.id)}" data-v="${sp.v}" data-m="${art.m}" data-asset="${esc(art.asset_id)}" aria-label="预览产物 v${sp.v}/${art.m}">${`<img src="${esc(thumbUrl)}" alt="" draggable="false" loading="lazy" decoding="async">`}</button>`
       : `<span class="pipe-thumb">${isPending ? '<span class="spin"></span>' : icon("sparkle", 14)}</span>`;
 
     let metaEl = "", stateEl = "";
@@ -264,6 +273,23 @@ const StudioPipeline = (() => {
       stateEl = `<button type="button" class="pipe-state idle" data-pipe="run-step" data-id="${esc(s.id)}">${icon("play", 11)}运行</button>`;
     }
 
+    const footHTML = specArts.length > 1
+      ? `<div class="pipe-foot multi">
+          <div class="pipe-foot-strip" role="list" aria-label="当前配方抽卡结果：短按放大，长按选取">
+            ${shownArts.map(a => {
+              const isPicked = a.m === s.active_art;
+              const u = a.asset_id ? thumbOf(p, a.asset_id) : "";
+              return `<button type="button" class="pipe-thumb${isPicked ? " picked" : ""}" data-pipe="preview-asset" data-pipe-art="1" data-id="${esc(s.id)}" data-v="${sp.v}" data-m="${a.m}" data-asset="${esc(a.asset_id || "")}" title="短按放大 · 长按选取 v${sp.v}/${a.m}" aria-label="抽卡 v${sp.v}/${a.m}${isPicked ? "（当前选中）" : ""}，短按放大，长按选取">
+                ${u ? `<img src="${esc(u)}" alt="" draggable="false" loading="lazy" decoding="async">` : icon("sparkle", 14)}
+                <span class="thumb-m">/${a.m}</span>
+              </button>`;
+            }).join("")}
+            ${extraArtCount ? `<button type="button" class="pipe-thumb-more" data-pipe="open-versions" data-id="${esc(s.id)}" aria-label="查看其余 ${extraArtCount} 张抽卡">+${extraArtCount}</button>` : ""}
+          </div>
+          <div class="pipe-foot-bar">${metaEl}${stateEl}</div>
+        </div>`
+      : `<div class="pipe-foot">${thumbEl}${metaEl}${stateEl}</div>`;
+
     const linCls = isUpStale ? " lineage-stale" : (isUpFresh ? " lineage-up" : "");
     const promptTxt = (sp.prompt || "").trim();
     return `<article class="pipe-card${isSel ? " selected" : ""}${isStale ? " stale" : ""}${linCls}" data-pipe="select" data-id="${esc(s.id)}">
@@ -274,7 +300,7 @@ const StudioPipeline = (() => {
           ${verControl}
         </div>
         ${depsHTML}
-        <div class="pipe-foot">${thumbEl}${metaEl}${stateEl}</div>
+        ${footHTML}
       </div>
     </article>`;
   }
@@ -442,7 +468,7 @@ const StudioPipeline = (() => {
           : '<span class="pipe-vg-tag">起始</span>';
         const rawArts = [...(spec.artifacts || [])].reverse(); // Newest draws first!
         const arts = (hasUpFilter && verMatchOnly) ? rawArts.filter(matchesCurrentUp) : rawArts;
-        const PREVIEW_LIMIT = 6;
+        const PREVIEW_LIMIT = 12;
         const showAllArts = expandedSpecArts.has(specKey) || arts.length <= PREVIEW_LIMIT;
         let visibleArts = showAllArts ? arts : arts.slice(0, PREVIEW_LIMIT);
         if (!showAllArts && isSpecActive && s.active_art) {
@@ -1368,7 +1394,15 @@ const StudioPipeline = (() => {
       }
       case "preview-asset": {
         const aid = el.dataset.asset;
-        if (aid && typeof openViewer === "function") openViewer(aid, "single", { trigger: el });
+        if (!aid || typeof openViewer !== "function") break;
+        let ids = null;
+        if (el.dataset.pipeArt && p && id) {
+          const st = p.steps.find(x => x.id === id);
+          const sp = st && core.activeSpecOf(st);
+          const listIds = [...(sp?.artifacts || [])].reverse().map(a => a.asset_id).filter(Boolean);
+          if (listIds.length > 1) ids = [...new Set(listIds)];
+        }
+        openViewer(aid, "single", ids ? { trigger: el, ids } : { trigger: el });
         break;
       }
     }
@@ -1394,6 +1428,13 @@ const StudioPipeline = (() => {
       clearTimeout(cardPress.timer);
       cardPress.el.classList.remove("pipe-card-holding");
       cardPress = null;
+    };
+
+    const cancelArtThumbPress = () => {
+      if (!artThumbPress) return;
+      clearTimeout(artThumbPress.timer);
+      artThumbPress.el.classList.remove("pipe-thumb-holding");
+      artThumbPress = null;
     };
 
     const finishRefDrag = (discard = false) => {
@@ -1510,7 +1551,48 @@ const StudioPipeline = (() => {
         }
       }
 
-      // 2. Pipeline card long-press action menu
+      // 2. Step card artifact thumbnail long-press -> pick draw (short tap zooms!)
+      const artThumb = e.target.closest(".pipe-thumb[data-pipe-art]");
+      if (artThumb) {
+        cancelArtThumbPress();
+        artThumb.classList.add("pipe-thumb-holding");
+        const ap = {
+          el: artThumb,
+          id: artThumb.dataset.id,
+          v: Number(artThumb.dataset.v),
+          m: Number(artThumb.dataset.m),
+          pointer: e.pointerId,
+          startX: e.clientX,
+          startY: e.clientY,
+          timer: setTimeout(() => {
+            if (artThumbPress !== ap || !artThumb.isConnected) return cancelArtThumbPress();
+            cancelArtThumbPress();
+            suppressArtClickUntil = performance.now() + 650;
+            navigator.vibrate?.(10);
+            const p = current();
+            if (!p) return;
+            const res = C().switchStepHead(p, ap.id, ap.v, ap.m);
+            selectedId = ap.id;
+            paint();
+            if (res.changed) {
+              const pill = $(`.pipe-card[data-id="${ap.id}"] .pipe-ver-pill`);
+              if (pill && !RM) { pill.classList.remove("tick"); void pill.offsetWidth; pill.classList.add("tick"); }
+              if (res.autoMatched?.length) {
+                toast(`已选取 ${ap.id} v${ap.v}/${ap.m}，自动匹配下游：${res.autoMatched.map(x => `${x.stepId} v${x.v}/${x.m}`).join("、")}`);
+              } else {
+                toast(`已选取步骤 ${ap.id} · v${ap.v}/${ap.m}`);
+              }
+              scheduleSave();
+            } else {
+              toast(`当前已是 ${ap.id} · v${ap.v}/${ap.m}`);
+            }
+          }, 380),
+        };
+        artThumbPress = ap;
+        return;
+      }
+
+      // 3. Pipeline card long-press action menu
       const card = e.target.closest(".pipe-card[data-id]");
       if (card && !e.target.closest("button")) {
         cancelCardPress();
@@ -1534,6 +1616,9 @@ const StudioPipeline = (() => {
     });
 
     document.addEventListener("pointermove", (e) => {
+      if (artThumbPress && artThumbPress.pointer === e.pointerId) {
+        if (Math.hypot(e.clientX - artThumbPress.startX, e.clientY - artThumbPress.startY) > 8) cancelArtThumbPress();
+      }
       if (cardPress && cardPress.pointer === e.pointerId) {
         if (Math.hypot(e.clientX - cardPress.startX, e.clientY - cardPress.startY) > 8) cancelCardPress();
       }
@@ -1553,15 +1638,20 @@ const StudioPipeline = (() => {
     }, { passive: false });
 
     document.addEventListener("pointerup", (e) => {
+      if (artThumbPress && artThumbPress.pointer === e.pointerId) cancelArtThumbPress();
       if (cardPress && cardPress.pointer === e.pointerId) cancelCardPress();
       if (refDrag && refDrag.pointer === e.pointerId) {
         if (Number.isFinite(e.clientX)) refDrag.clientX = e.clientX;
         finishRefDrag(false);
       }
     });
-    document.addEventListener("pointercancel", () => { cancelCardPress(); finishRefDrag(true); });
+    document.addEventListener("pointercancel", () => { cancelArtThumbPress(); cancelCardPress(); finishRefDrag(true); });
 
     app.addEventListener("contextmenu", (e) => {
+      if (e.target.closest(".pipe-thumb[data-pipe-art]")) {
+        e.preventDefault();
+        return;
+      }
       const card = e.target.closest(".pipe-card[data-id]");
       if (card && !e.target.closest("button")) {
         e.preventDefault();
@@ -1611,6 +1701,11 @@ const StudioPipeline = (() => {
       }
       const btn = e.target.closest("[data-pipe]");
       if (!btn) return;
+      if (btn.hasAttribute("data-pipe-art") && performance.now() < suppressArtClickUntil) {
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
       if (btn.classList.contains("pipe-card")) {
         if (performance.now() < suppressCardClickUntil) { e.preventDefault(); e.stopPropagation(); return; }
         if (e.target.closest("button[data-pipe]")) return;
