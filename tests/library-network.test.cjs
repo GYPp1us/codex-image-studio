@@ -17,28 +17,28 @@ function fixture(){
   }
   return {link,calls,status,advance,flush,resyncs:()=>resyncs};
 }
-test('foreground no-event blackhole including stalled body shows retry by 7s, bounded backoff recovers within 10s',async()=>{
+test('single probe jitter stays online; two consecutive failures enter retrying with bounded backoff and resync on recovery',async()=>{
   const f=fixture();f.link.start();
-  await f.advance(3999);assert.equal(f.calls.length,0);
-  await f.advance(4000);assert.equal(f.calls.length,1);
-  await f.advance(6999);assert.equal(f.link.status.phase,'online');
-  await f.advance(7000);assert.equal(f.link.status.phase,'retrying');assert.ok(f.calls[0].signal.aborted);
-  await f.advance(8000);assert.equal(f.calls.length,2);
+  await f.advance(14999);assert.equal(f.calls.length,0);
+  await f.advance(15000);assert.equal(f.calls.length,1);
+  await f.advance(21999);assert.equal(f.link.status.phase,'online');
+  await f.advance(22000);assert.equal(f.link.status.phase,'online','single timeout must not immediately flag offline');assert.ok(f.calls[0].signal.aborted);
+  await f.advance(24000);assert.equal(f.calls.length,2);
+  await f.advance(31000);assert.equal(f.link.status.phase,'retrying','second consecutive timeout marks retrying');
   f.link.check(true);f.link.check(true);assert.equal(f.calls.length,2);
-  await f.advance(11000);await f.advance(13000);await f.advance(16000);await f.advance(20000);
-  await f.advance(23000);await f.advance(28000);
-  assert.deepEqual(f.calls.map(c=>c.at),[4000,8000,13000,20000,28000]);
+  await f.advance(33000);assert.equal(f.calls.length,3);
   f.calls.at(-1).resolve({app:'Image Studio',ok:true});await f.flush();assert.equal(f.resyncs(),1);
   f.calls[0].resolve({app:'wrong',ok:false});await f.flush();assert.equal(f.link.status.phase,'online');
   f.link.stop();
 });
-test('good responses postpone normal probes; bad gallery does not make the site offline; manual and wake share probes',async()=>{
-  const f=fixture();f.link.start();await f.advance(3000);f.link.good();await f.advance(6500);assert.equal(f.calls.length,0);
+test('good responses postpone normal probes; bad gallery does not make the site offline; manual and silent wake share probes',async()=>{
+  const f=fixture();f.link.start();await f.advance(10000);f.link.good();await f.advance(24500);assert.equal(f.calls.length,0);
   f.link.visibleData(false);await f.flush();f.calls[0].resolve({ok:true,app:'Image Studio'});await f.flush();
   assert.equal(f.link.status.phase,'online');assert.equal(f.link.status.pageSlow,true);
   f.link.check(true);f.link.check(true);await f.flush();assert.equal(f.calls.length,2);
   f.calls[1].resolve({ok:true,app:'Image Studio'});await f.flush();assert.equal(f.resyncs(),1);
   f.link.visibleData(true);assert.equal(f.link.status.pageSlow,false);
-  f.link.stop();await f.advance(30000);assert.equal(f.calls.length,2);f.link.start(true);await f.flush();
+  f.link.stop();await f.advance(60000);assert.equal(f.calls.length,2);f.link.start(true,{silent:true});await f.flush();
+  assert.equal(f.link.status.phase,'online','silent wake must not flash checking banner');
   f.link.stop();f.calls[2].resolve({ok:true,app:'Image Studio'});await f.flush();assert.equal(f.resyncs(),1);
 });

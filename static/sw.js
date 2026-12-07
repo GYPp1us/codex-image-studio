@@ -5,10 +5,12 @@ const SHELL_VERSION=/^[a-f0-9]{24}$/;
 const SHELL_ASSET=/^\/studio-shell\/([a-f0-9]{24})\.(css|js)$/;
 const IMAGE_PREFIX='studio-images-v1-';
 const OFFLINE=['/static/offline.html','/static/offline.css','/static/icons/icon-192.png'];
-const MAX_BYTES=192*1024*1024,MAX_ITEMS=300,MAX_IMAGE=MAX_BYTES;
+const MAX_BYTES=192*1024*1024,MAX_FULL_ITEMS=300,MAX_THUMB_ITEMS=1200,MAX_IMAGE=MAX_BYTES,AUTH_TTL=5*60*1000;
 let identity=null,checkedAt=0,authPending=null,epoch=0,revocation=0,maintenance=Promise.resolve();
 const inflight=new Map();
 const liveTransfers=new Set();
+const cacheIndexes=new Map();
+const isThumbUrl=url=>{try{return new URL(url,self.location.origin).searchParams.has('thumbnail');}catch{return false;}};
 const controller=()=>typeof AbortController==='function'?new AbortController():null;
 function deadline(work,ms,abort=()=>{}){
   if(typeof setTimeout!=='function')return Promise.resolve().then(work);
@@ -19,17 +21,26 @@ async function clearImages(revoke=true){
   if(revoke)revocation++;
   epoch++;identity=null;checkedAt=0;authPending=null;
   inflight.clear();
+  cacheIndexes.clear();
   for(const transfer of liveTransfers)transfer.abort();
   await maintenance.catch(()=>{});
   try{await Promise.all((await caches.keys()).filter(k=>k.startsWith('studio-images-')).map(k=>caches.delete(k)));}catch{/* Storage may be disabled; the authorization gate still resets. */}
 }
 async function authorize(){
-  if(identity&&Date.now()-checkedAt<30000)return identity;
+  if(identity&&Date.now()-checkedAt<AUTH_TTL)return identity;
   if(authPending)return authPending;
-  const version=epoch;
+  const version=epoch,previous=identity;
   const promise=(async()=>{
     const request=controller();
-    const {response,state}=await deadline(async()=>{const response=await fetch('/api/auth/state',{credentials:'same-origin',cache:'no-store',...(request?{signal:request.signal}:{})});return {response,state:await response.json()};},8000,()=>request?.abort());
+    let response,state;
+    try{
+      ({response,state}=await deadline(async()=>{const response=await fetch('/api/auth/state',{credentials:'same-origin',cache:'no-store',...(request?{signal:request.signal}:{})});return {response,state:await response.json()};},8000,()=>request?.abort()));
+    }catch(error){
+      // Transient network hiccup after an already-verified session: keep serving local private cache
+      // instead of bypassing cache to re-download images over a shaky link.
+      if(previous&&version===epoch&&identity===previous){checkedAt=Date.now()-AUTH_TTL+30000;return previous;}
+      throw error;
+    }
     if(version!==epoch)return null;
     if(!response.ok||!state.authenticated||!state.cache_scope){await clearImages();return null;}
     const next=IMAGE_PREFIX+state.cache_scope;
@@ -43,22 +54,60 @@ async function entries(cache){
   const result=[];
   for(const request of await cache.keys()){
     const response=await cache.match(request);
-    result.push({request,size:Number(response?.headers.get('x-studio-bytes')||0),time:Number(response?.headers.get('x-studio-stored')||0)});
+    result.push({request,url:request.url,size:Number(response?.headers.get('x-studio-bytes')||0),time:Number(response?.headers.get('x-studio-stored')||0),thumb:isThumbUrl(request.url)});
   }
   return result.sort((a,b)=>a.time-b.time);
 }
-async function store(name,key,response,version){
-  const size=Number(response.headers.get('content-length'));
+async function getIndex(name,cache){
+  let idx=cacheIndexes.get(name);
+  if(idx)return idx;
+  const list=await entries(cache);
+  idx={map:new Map(),bytes:0,thumbCount:0,fullCount:0};
+  for(const item of list){
+    idx.map.set(item.url,{request:item.request,size:item.size,time:item.time,thumb:item.thumb});
+    idx.bytes+=item.size;
+    if(item.thumb)idx.thumbCount++;else idx.fullCount++;
+  }
+  cacheIndexes.set(name,idx);
+  return idx;
+}
+function dropFromIndex(idx,url){
+  const prev=idx.map.get(url);
+  if(!prev)return;
+  idx.map.delete(url);
+  idx.bytes=Math.max(0,idx.bytes-prev.size);
+  if(prev.thumb)idx.thumbCount=Math.max(0,idx.thumbCount-1);
+  else idx.fullCount=Math.max(0,idx.fullCount-1);
+}
+async function store(name,key,response,version,explicitBytes=0){
+  const size=explicitBytes||Number(response.headers.get('content-length'));
   if(!response.ok||!response.headers.get('content-type')?.startsWith('image/')||!size||size>MAX_IMAGE)return;
-  const copy=response.clone();
+  const copy=response.clone(),thumb=isThumbUrl(key);
   const write=async()=>{
     if(version!==epoch||identity!==name)return;
-    const cache=await caches.open(name),items=await entries(cache);
-    let bytes=items.reduce((n,item)=>n+item.size,0),count=items.length;
-    for(const item of items){if(bytes+size<=MAX_BYTES&&count<MAX_ITEMS)break;await cache.delete(item.request);bytes-=item.size;count--;}
+    const cache=await caches.open(name),idx=await getIndex(name,cache);
+    dropFromIndex(idx,key);
+    const needEvict=()=>idx.bytes+size>MAX_BYTES||(thumb?idx.thumbCount>=MAX_THUMB_ITEMS:idx.fullCount>=MAX_FULL_ITEMS);
+    if(needEvict()){
+      const ordered=[...idx.map.entries()].sort((a,b)=>a[1].time-b[1].time);
+      // First evict oldest items of the same pool if item-cap exceeded, then oldest overall for byte budget
+      for(const [url,item] of ordered){
+        if(!needEvict())break;
+        const onlyCountCap=idx.bytes+size<=MAX_BYTES;
+        if(onlyCountCap&&item.thumb!==thumb)continue;
+        await cache.delete(item.request);
+        dropFromIndex(idx,url);
+      }
+    }
     if(version!==epoch||identity!==name)return;
-    const headers=new Headers(copy.headers);headers.set('x-studio-bytes',String(size));headers.set('x-studio-stored',String(Date.now()));
+    const storedAt=Date.now();
+    const headers=new Headers(copy.headers);headers.set('x-studio-bytes',String(size));headers.set('x-studio-stored',String(storedAt));
     await cache.put(key,new Response(copy.body,{status:copy.status,statusText:copy.statusText,headers}));
+    if(version===epoch&&identity===name){
+      idx.map.set(key,{request:key,size,time:storedAt,thumb});
+      idx.bytes+=size;
+      if(thumb)idx.thumbCount++;else idx.fullCount++;
+    }
   };
   // Keep serialization and waitUntil tied to the actual Cache API write. Its input
   // is already guarded by fetchImage's idle timeout; a locked body cannot be cancelled here.
@@ -200,19 +249,21 @@ async function viewerFrame(event,token){
     if(!response.ok||!response.body||!response.headers.get('content-type')?.startsWith('image/'))return response;
     const reader=response.body.getReader(),headers=new Headers(response.headers);
     headers.delete('content-encoding');
-    const length=Number(headers.get('content-length'));
-    // A private cache entry is written only after all bytes arrive. The single
-    // stream remains owned by the consumer even when caching is enabled.
-    let parts=name&&length>0&&length<=MAX_IMAGE?[]:null,received=0,settled=false,resolveLifetime;
+    const length=Number(headers.get('content-length'))||0;
+    // A private cache entry is written only after all bytes arrive. Support both known
+    // Content-Length and chunked transfers as long as total size stays within MAX_IMAGE.
+    let parts=name&&(length===0||length<=MAX_IMAGE)?[]:null,received=0,settled=false,resolveLifetime;
     const lifetime=new Promise(resolve=>{resolveLifetime=resolve;});
     event.waitUntil(lifetime);streaming=true;
     const complete=(cacheWrite=false)=>{
       if(settled)return;
       settled=true;finish();transfer.signal.removeEventListener('abort',aborted);
       let saved;
-      if(cacheWrite&&parts&&received===length&&version===epoch&&generation===revocation){
+      const validLen=length>0?received===length:(received>0&&received<=MAX_IMAGE);
+      if(cacheWrite&&parts&&validLen&&version===epoch&&generation===revocation){
         const blob=new Blob(parts,{type:headers.get('content-type')});
-        saved=store(name,request.url,new Response(blob,{headers}),version);
+        if(!length)headers.set('content-length',String(blob.size));
+        saved=store(name,request.url,new Response(blob,{headers}),version,blob.size);
       }
       parts=null;Promise.resolve(saved).catch(()=>{}).finally(resolveLifetime);
     };
@@ -225,7 +276,7 @@ async function viewerFrame(event,token){
           if(transfer.signal.aborted||version!==epoch||generation!==revocation)throw new Error('读取已取消');
           if(done){target.close();complete(true);return;}
           received+=value.byteLength;
-          if(received>length)parts=null;
+          if(received>(length||MAX_IMAGE))parts=null;
           parts?.push(value);target.enqueue(value);
         }catch(error){target.error(error);complete();}
       },
