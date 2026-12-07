@@ -111,6 +111,25 @@
 .ov-block-head h3{margin:0;font-size:12.5px;font-weight:620;color:var(--ink-2)}
 .ov-block-head span{font-size:11px;color:var(--ink-3);font-variant-numeric:tabular-nums}
 .ov-empty{margin:0;padding:12px;border-radius:11px;background:var(--bg);font-size:12px;color:var(--ink-3);text-align:center}
+.overview-task{border:1px solid var(--line);border-radius:13px;background:var(--surface);padding:8px 10px;display:grid;gap:8px;transition:background var(--d1),border-color var(--d1),box-shadow var(--d1)}
+.overview-task.is-running{border-color:color-mix(in srgb,var(--sage-ink) 36%,var(--line));box-shadow:0 1px 3px color-mix(in srgb,var(--sage-ink) 8%,transparent)}
+.ov-mobile-body .overview-task{background:var(--bg)}
+.ov-active-btn{width:100%;display:flex;align-items:center;gap:10px;text-align:left;padding:2px;margin:-2px;border-radius:9px;min-width:0;transition:background var(--d1)}
+.ov-active-btn:active{background:var(--surface-2)}
+.ov-thumb.is-active{position:relative;color:var(--ink-3);background:var(--surface-2)}
+.ov-thumb.is-active.is-running{color:var(--sage-ink);background:var(--sage)}
+.ov-thumb.is-active img{opacity:.78}
+.ov-thumb-badge{position:absolute;right:3px;bottom:3px;width:18px;height:18px;border-radius:999px;background:color-mix(in srgb,var(--surface) 92%,transparent);border:1px solid var(--line);display:grid;place-items:center;color:var(--sage-ink)}
+.ov-thumb-badge .spin{width:10px;height:10px;border-width:1.6px}
+.ov-active-body{flex:1;min-width:0;display:grid;gap:4px}
+.ov-active-head{display:flex;align-items:center;gap:6px;min-width:0}
+.ov-active-head .kind{flex:none}
+.ov-active-title{flex:1;min-width:0;font-size:12.5px;font-weight:580;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ov-active-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}
+.ov-active-stage{flex:1;min-width:0;font-size:11px;color:var(--ink-3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-variant-numeric:tabular-nums}
+.overview-task.is-running .ov-active-stage{color:var(--sage-ink)}
+.ov-active-foot .bbar{flex:none}
+.ov-active-up{padding-top:6px;border-top:1px solid color-mix(in srgb,var(--line) 75%,transparent)}
 .overview-done-row{display:flex;align-items:center;gap:10px;padding:7px 9px;border-radius:12px;border:1px solid var(--line);background:var(--surface);transition:background var(--d1),border-color var(--d1)}
 .ov-mobile-body .overview-done-row{background:var(--bg)}
 .ov-thumb{flex:none;width:42px;height:42px;border-radius:8px;overflow:hidden;background:var(--surface-2);display:grid;place-items:center;color:var(--sage-ink);transition:transform var(--d1),box-shadow var(--d1)}
