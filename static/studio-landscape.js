@@ -28,7 +28,17 @@ const StudioLandscape=(()=>{
     const done=allTasks.filter(x=>x.t.status==='done')
       .sort((a,b)=>((b.t.raw?.finished||b.t.raw?.created||b.b.created||0)-(a.t.raw?.finished||a.t.raw?.created||a.b.created||0)))
       .slice(0,10);
-    const activeCards=active.map(({b,t})=>`<article class="overview-task"><button type="button" data-act="task-info" data-id="${t.id}"><span class="kind ${b.kind}">${KIND[b.kind]}</span><b>${esc(b.prompt.slice(0,90))}</b><span>${esc(taskLabel(t))}</span>${taskBar(t)}</button>${t.up?StudioProgress.html(t,{key:inline?'overview-m':'overview'}):''}</article>`).join('');
+    const activeCards=active.map(({b,t})=>{
+      const isRunning=t.status==='running'&&!t.waitingForSlot;
+      const refIm=(b.src&&img(b.src))||(t.raw?.references?.[0])||(t.raw?.refs?.[0]&&img(t.raw.refs[0]))||null;
+      const thumb=refIm
+        ? `<span class="ov-thumb is-active${isRunning?' is-running':''}"><img src="${src(refIm)}" alt="" loading="lazy" decoding="async"><span class="ov-thumb-badge">${isRunning?'<span class="spin"></span>':icon('clock',12)}</span></span>`
+        : `<span class="ov-thumb is-active${isRunning?' is-running':''}">${isRunning?'<span class="spin"></span>':icon('clock',16)}</span>`;
+      const folderName=coll(b.coll)?.name||'';
+      const metaParts=[b.ratio&&b.ratio!=='自动'?b.ratio:'',folderName&&folderName!=='无模板'&&folderName!=='待整理'?folderName:''].filter(Boolean).join(' · ');
+      const title=(b.prompt||'').replace(/\s+/g,' ').trim()||`${KIND[b.kind]}任务`;
+      return `<article class="overview-task${isRunning?' is-running':' is-queued'}"><button type="button" class="ov-active-btn" data-act="task-info" data-id="${t.id}">${thumb}<span class="ov-active-body"><span class="ov-active-head"><span class="kind ${b.kind}">${KIND[b.kind]}</span><b class="ov-active-title">${esc(title)}</b></span><span class="ov-active-foot"><span class="ov-active-stage">${esc(taskLabel(t))}${metaParts?` · ${esc(metaParts)}`:''}</span>${taskBar(t)}</span></span></button>${t.up?`<div class="ov-active-up">${StudioProgress.html(t,{key:inline?'overview-m':'overview'})}</div>`:''}</article>`;
+    }).join('');
     const doneCards=done.map(({b,t})=>{
       const im=t.img&&img(t.img);
       const stamp=t.raw?.finished?fmtTime(t.raw.finished*1000):fmtTime(b.created);
