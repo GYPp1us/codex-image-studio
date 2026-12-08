@@ -22,21 +22,24 @@ const StudioDownloads=(()=>{
     layer.cleanup=dispose;current={id:image.id,layer,dispose};
     const label=$('.download-label',layer),bar=$('.download-progress',layer),detail=$('.download-detail',layer),actions=$('.download-actions',layer),error=$('.download-error',layer);
     const fail=e=>{if(!valid()||e.name==='AbortError')return;label.textContent='原图下载失败';error.hidden=false;error.textContent=e.message||'请检查网络后重试';actions.innerHTML='<button class="primary download-retry">重新下载</button>';$('.download-retry',layer).onclick=()=>{cancel();open(image);};};
-    StudioImages.original(image.url,{signal:controller.signal,onProgress:state=>{
-      if(!valid())return;const percent=state.total?Math.min(100,Math.floor(state.loaded/state.total*100)):null;
-      label.textContent=state.done?'原图已准备好':percent===null?'正在下载原图…':`正在下载原图 · ${percent}%`;
+    let fromCache=false;
+    StudioImages.original(image.url,{signal:controller.signal,preferCache:true,onProgress:state=>{
+      if(!valid())return;
+      if(state.cached)fromCache=true;
+      const percent=state.total?Math.min(100,Math.floor(state.loaded/state.total*100)):null;
+      label.textContent=state.done?(fromCache?'已复用本地缓存':'原图已准备好'):percent===null?'正在读取原图…':`正在下载原图 · ${percent}%`;
       if(percent===null)bar.removeAttribute('value');else bar.value=percent;
-      detail.textContent=state.total?`${size(state.loaded)} / ${size(state.total)}`:state.loaded?`已下载 ${size(state.loaded)}`:'正在读取…';
+      detail.textContent=state.total?`${size(state.loaded)} / ${size(state.total)}${fromCache?' · 本地缓存':''}`:state.loaded?`已读取 ${size(state.loaded)}`:'正在读取缓存…';
     }}).then(async blob=>{
       if(!valid())return;
       const info=await fileInfo(blob,image.name),filename=info.name;if(!valid())return;
       if(StudioNativeDownloads.isApp()){
-        label.textContent='正在保存到下载文件夹…';bar.value=0;
-        const saved=await StudioNativeDownloads.save(blob,filename,{mime:info.mime,signal:controller.signal,onProgress:state=>{if(!valid())return;bar.value=state.loaded/Math.max(1,state.total)*100;detail.textContent=`${size(state.loaded)} / ${size(state.total)} · 已缓存原图`;} });
-        if(!valid())return;bar.value=100;label.textContent='已保存到下载文件夹';detail.textContent=`Downloads / ImageStudio / ${saved}`;
+        label.textContent=fromCache?'正在保存已缓存原图…':'正在保存到下载文件夹…';bar.value=0;
+        const saved=await StudioNativeDownloads.save(blob,filename,{mime:info.mime,signal:controller.signal,onProgress:state=>{if(!valid())return;bar.value=state.loaded/Math.max(1,state.total)*100;detail.textContent=`${size(state.loaded)} / ${size(state.total)} · ${fromCache?'已复用本地缓存':'已缓存原图'}`;} });
+        if(!valid())return;bar.value=100;label.textContent='已保存到下载文件夹';detail.textContent=`Downloads / ImageStudio / ${saved}${fromCache?' · 未重新下载':''}`;
         const done=document.createElement('button');done.className='primary';done.textContent='完成';done.onclick=()=>back();actions.append(done);return;
       }
-      objectURL=URL.createObjectURL(blob);bar.value=100;label.textContent='原图已准备好';detail.textContent=`${size(blob.size)} · ${image.width||image.w} × ${image.height||image.h}`;
+      objectURL=URL.createObjectURL(blob);bar.value=100;label.textContent='原图已准备好';detail.textContent=`${size(blob.size)} · ${image.width||image.w} × ${image.height||image.h}${fromCache?' · 已复用本地缓存':''}`;
       const link=document.createElement('a');link.className='primary';link.href=objectURL;link.setAttribute('download',filename);link.textContent='下载原图';link.onclick=()=>{handedOff=true;};actions.append(link);
       let file=null;try{file=new File([blob],filename,{type:info.mime});}catch{}
       let canShare=false;try{canShare=!!file&&typeof navigator.share==='function'&&!!navigator.canShare?.({files:[file]});}catch{}

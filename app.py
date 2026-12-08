@@ -420,7 +420,7 @@ async def security(request, call_next):
     if request.url.path.startswith("/api/"):
         response.headers["Cache-Control"] = "no-store"
     elif request.url.path.startswith("/media/"):
-        if response.status_code == 200 and not request.query_params.get("download"):
+        if response.status_code == 200 and not request.query_params.get("download") and request.url.path != "/media/link-probe":
             response.headers.setdefault("Cache-Control", "private, max-age=31536000, immutable")
         else:
             response.headers["Cache-Control"] = "no-store"
@@ -1022,6 +1022,71 @@ def restore_asset(aid: str, session=Depends(require_user)):
     if not write("UPDATE assets SET deleted=0 WHERE id=?", (aid,)):
         raise HTTPException(404, "图片不存在")
     return {"ok": True}
+
+
+LINK_PROBE_LOCK = threading.Lock()
+LINK_PROBE_SPECS = {
+    "original": ("assets", "_link_probe_2m.bin", 2 * 1024 * 1024),
+    "thumbnail": ("thumbs", "_link_probe_128k.bin", 128 * 1024),
+}
+
+
+def _ensure_link_probe_file(profile: str) -> tuple[Path, int]:
+    subdir, filename, size = LINK_PROBE_SPECS[profile]
+    folder = DATA / subdir
+    target = folder / filename
+    try:
+        if target.is_file() and target.stat().st_size == size:
+            return target, size
+    except OSError:
+        pass
+    with LINK_PROBE_LOCK:
+        folder.mkdir(parents=True, exist_ok=True)
+        try:
+            if target.is_file() and target.stat().st_size == size:
+                return target, size
+        except OSError:
+            pass
+        import random
+        payload = random.Random(f"studio-link-probe-{profile}-v1").randbytes(size)
+        tmp = folder / f".{filename}.{uid()}.tmp"
+        try:
+            tmp.write_bytes(payload)
+            tmp.replace(target)
+        finally:
+            tmp.unlink(missing_ok=True)
+        return target, size
+
+
+@app.get("/api/network/ping")
+def network_ping(session=Depends(require_user)):
+    return JSONResponse(
+        {"ok": True, "accel": bool(MEDIA_ACCEL_PREFIX), "server_time": time.time()},
+        headers={"Cache-Control": "no-store, no-cache"},
+    )
+
+
+@app.get("/media/link-probe")
+def media_link_probe(profile: Literal["original", "thumbnail"] = "original", session=Depends(require_user)):
+    path, size = _ensure_link_probe_file(profile)
+    headers = {
+        "Cache-Control": "no-store, no-cache, must-revalidate",
+        "X-Studio-Link-Probe": "1",
+        "X-Studio-Probe-Profile": profile,
+        "X-Studio-Probe-Bytes": str(size),
+    }
+    if MEDIA_ACCEL_PREFIX and path.is_file():
+        try:
+            rel = path.resolve().relative_to(DATA.resolve()).as_posix()
+        except ValueError:
+            rel = ""
+        parts = rel.split("/") if rel else []
+        if len(parts) >= 2 and parts[0] in ("assets", "thumbs") and ".." not in parts:
+            headers["X-Accel-Redirect"] = f"{MEDIA_ACCEL_PREFIX}/{quote(rel)}"
+            headers["X-Studio-Data-Plane"] = "x-accel"
+            return Response(status_code=200, media_type="application/octet-stream", headers=headers)
+    headers["X-Studio-Data-Plane"] = "direct"
+    return FileResponse(path, media_type="application/octet-stream", headers=headers)
 
 
 @app.get("/media/{aid}")

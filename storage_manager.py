@@ -37,6 +37,8 @@ def tree_bytes(path,seen=None,on_file=None):
             dirs.sort()
             files.sort()
         for name in files:
+            if name.startswith('_link_probe_'):
+                continue
             item=Path(root)/name
             with contextlib.suppress(FileNotFoundError,PermissionError):
                 if not linked(item):

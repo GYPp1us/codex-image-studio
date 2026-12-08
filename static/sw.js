@@ -101,7 +101,7 @@ async function store(name,key,response,version,explicitBytes=0){
     }
     if(version!==epoch||identity!==name)return;
     const storedAt=Date.now();
-    const headers=new Headers(copy.headers);headers.set('x-studio-bytes',String(size));headers.set('x-studio-stored',String(storedAt));
+    const headers=new Headers(copy.headers);headers.delete('vary');headers.set('x-studio-bytes',String(size));headers.set('x-studio-stored',String(storedAt));
     await cache.put(key,new Response(copy.body,{status:copy.status,statusText:copy.statusText,headers}));
     if(version===epoch&&identity===name){
       idx.map.set(key,{request:key,size,time:storedAt,thumb});
@@ -131,6 +131,10 @@ async function fetchImage(request,shared=null){
   const body=response.body.pipeThrough(new TransformStream({transform(chunk,controller){reset();loaded+=chunk.byteLength;publish(false);controller.enqueue(chunk);},flush(){finish();publish(true);}}));
   return new Response(body,{status:response.status,statusText:response.statusText,headers:response.headers});
 }
+function cachedHit(response){
+  const headers=new Headers(response.headers);headers.set('x-studio-cache','hit');
+  return new Response(response.body,{status:response.status,statusText:response.statusText,headers});
+}
 async function image(request,event){
   const generation=revocation,key=request.url;let name,cached,version=null;
   const fallback=()=>generation===revocation&&(version===null||version===epoch)?fetchImage(request):new Response('',{status:401});
@@ -138,9 +142,9 @@ async function image(request,event){
   if(generation!==revocation)return new Response('',{status:401});
   version=epoch;
   if(!name)return fallback();
-  try{cached=await (await caches.open(name)).match(key);}catch{return fallback();}
+  try{cached=await (await caches.open(name)).match(key,{ignoreVary:true});}catch{return fallback();}
   if(version!==epoch)return new Response('',{status:401});
-  if(cached)return cached;
+  if(cached)return cachedHit(cached);
   const id=name+':'+key;
   if(!inflight.has(id)){
     const shared={consumers:new Set(),finished:false,cancel:null};const pending=fetchImage(request,shared);shared.promise=pending;inflight.set(id,shared);
@@ -237,9 +241,9 @@ async function viewerFrame(event,token){
     const name=await authorize().catch(()=>null),version=epoch;
     if(generation!==revocation)return new Response('',{status:401});
     if(name){
-      const cached=await caches.open(name).then(cache=>cache.match(request.url)).catch(()=>null);
+      const cached=await caches.open(name).then(cache=>cache.match(request.url,{ignoreVary:true})).catch(()=>null);
       if(version!==epoch)return new Response('',{status:401});
-      if(cached)return cached;
+      if(cached)return cachedHit(cached);
     }
     if(request.signal.aborted)cancel();
     const response=await fetch(request,{signal:transfer.signal});
