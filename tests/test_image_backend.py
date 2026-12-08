@@ -283,5 +283,55 @@ class BackendTests(unittest.IsolatedAsyncioTestCase):
                 yield piece
         self.assertEqual([json.loads(x) async for x in _sse(chunks())], [{'a':1}])
 
+    async def test_third_party_sse_completed_top_level_url_and_url_partial(self):
+        from image_provider import Channel
+        raw = png()
+        provider = Channel('https://relay.example/v1', 'gpt-image-2.6-sunburst', 'secret-key', capabilities={'stream': True})
+        sse_body = (
+            'event: image_generation.partial_image\n'
+            'data: ' + json.dumps({'type': 'image_generation.partial_image', 'partial_image_index': 0, 'url': 'https://oss.example/partial.png'}) + '\n\n'
+            'event: image_generation.completed\n'
+            'data: ' + json.dumps({
+                'type': 'image_generation.completed',
+                'model': 'gpt-image-2.6-sunburst',
+                'size': '1024x1024',
+                'quality': 'low',
+                'revised_prompt': 'Refined prompt',
+                'url': 'https://oss.example/final.png',
+            }) + '\n\n'
+            'data: [DONE]\n\n'
+        )
+        def respond(req):
+            if str(req.url) == 'https://oss.example/final.png':
+                return httpx.Response(200, content=raw, headers={'content-type': 'image/png'})
+            return httpx.Response(200, content=sse_body, headers={'content-type': 'text/event-stream'})
+        async def fake_public_target(address, via_proxy=False):
+            return address, {}, {}
+        backend = Backend(self.root, lambda **kw: httpx.AsyncClient(transport=httpx.MockTransport(respond)), provider=provider)
+        with mock.patch.object(image_backend, 'public_target', fake_public_target):
+            result = await backend.generate(ImageRequest('draw', partial_images=2), self.output, self.events.append)
+        self.assertEqual(self.output.read_bytes(), raw)
+        self.assertEqual(result.provider_reported.get('image_model'), 'gpt-image-2.6-sunburst')
+        self.assertEqual(result.revised_prompt, 'Refined prompt')
+
+    async def test_third_party_http_200_error_object_without_type_surfaces_detail(self):
+        from image_provider import Channel
+        provider = Channel('https://relay.example/v1', 'gpt-image-2.6-sunburst', 'secret-key')
+        async def fake_public_target(address, via_proxy=False):
+            return address, {}, {}
+        backend = Backend(
+            self.root,
+            lambda **kw: httpx.AsyncClient(transport=httpx.MockTransport(
+                lambda req: httpx.Response(200, json={'error': {'message': 'upstream rejected', 'code': 'content_filter'}})
+            )),
+            provider=provider,
+        )
+        with mock.patch.object(image_backend, 'public_target', fake_public_target):
+            with self.assertRaises(BackendError) as cm:
+                await backend.generate(ImageRequest('draw'), self.output)
+        self.assertEqual(cm.exception.code, 'generation_failed')
+        self.assertIn('upstream rejected', cm.exception.detail)
+        self.assertIn('content_filter', cm.exception.detail)
+
 if __name__ == '__main__':
     unittest.main()

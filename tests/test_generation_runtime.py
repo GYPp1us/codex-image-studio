@@ -76,6 +76,8 @@ class Studio:
         yield
     def require_user(self):
         return True
+    def setting(self, key, default=None):
+        return default
     def latest(self):
         return json.loads(self.query('SELECT detail FROM generation_calls ORDER BY rowid DESC LIMIT 1', (), True)['detail'])
 
@@ -173,7 +175,7 @@ class GenerationRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(any(size == len(image_bytes()) for size, _ in self.studio.STORAGE.requests))
         self.assertEqual(len(seen), 1)
 
-    async def test_safe_failure_falls_back_once_and_never_claims_provider_model(self):
+    async def test_direct_failure_never_auto_falls_back_and_explicit_cli_requires_both_subscriptions(self):
         counts = {'direct':0, 'legacy':0}
         class Backend:
             def __init__(self, *args, **kwargs): pass
@@ -184,12 +186,44 @@ class GenerationRuntimeTests(unittest.IsolatedAsyncioTestCase):
             counts['legacy'] += 1
             path = self.root / 'cli.png'; path.write_bytes(image_bytes()); return path
         with patch.object(runtime, 'Backend', Backend):
-            await self.generate(legacy)
+            with self.assertRaises(runtime.GenerationFailure):
+                await self.generate(legacy)
         row = self.studio.latest()
+        self.assertEqual(counts, {'direct':1, 'legacy':0})
+        self.assertEqual(row['status'], 'failed')
+        self.assertNotIn('fallback', row)
+
+        # Explicitly selecting CLI under dual subscription uses CLI directly without calling Backend
+        frozen = runtime.snapshot(self.studio, runtime.ImageSettings(source='subscription', transport='cli'))
+        self.assertEqual(frozen['image_backend']['transport'], 'cli')
+        self.studio.write('UPDATE jobs SET options=?', (json.dumps({'generation': frozen, 'ratio': 'auto', 'size': 'auto'}),))
+        with patch.object(runtime, 'Backend', Backend):
+            await self.generate(legacy)
         self.assertEqual(counts, {'direct':1, 'legacy':1})
-        self.assertEqual(row['fallback']['reason'], 'auth_unavailable')
-        self.assertEqual(row['provider_reported'], {})
-        self.assertEqual(row['status'], 'succeeded')
+        row2 = self.studio.latest()
+        self.assertEqual(row2['transport'], 'cli')
+        self.assertEqual(row2['provider_reported'], {})
+        self.assertEqual(row2['status'], 'succeeded')
+
+        # Enabling third-party text API disallows CLI transport and normalizes to 'images'
+        text_cfg = runtime.text_provider.TextProvider('https://text.example/v1', 'm1', 'secret-text', enabled=True)
+        with patch.object(runtime.text_provider, 'configured', return_value=text_cfg):
+            frozen_ext_text = runtime.snapshot(self.studio, runtime.ImageSettings(source='subscription', transport='cli'))
+        self.assertEqual(frozen_ext_text['image_backend']['transport'], 'images')
+
+    async def test_third_party_gateway_timeout_524_reports_actionable_message(self):
+        provider = runtime.image_provider.Channel('https://relay.example/v1', 'gpt-image-2.6-sunburst', 'fixture-secret')
+        frozen = {'schema': 1, 'image_backend': {'source': 'api', 'transport': 'images', 'image_model': 'gpt-image-2.6-sunburst', 'quality': 'max', 'partial_images': 0}, 'api': provider.frozen()}
+        self.studio.write('UPDATE jobs SET options=?', (json.dumps({'generation': frozen, 'ratio': '16:9', 'size': '4096'}),))
+
+        class Connection:
+            def __init__(self, home, provider): pass
+            async def generate(self, request, output, event):
+                raise BackendError('gateway_timeout', ambiguous=True, http_status=524, detail='Error 524')
+
+        with patch.object(runtime.image_provider, 'configured', return_value=provider), patch.object(runtime, 'Backend', Connection):
+            with self.assertRaisesRegex(runtime.GenerationFailure, 'HTTP 524.*流式显影'):
+                await self.generate()
 
     async def test_ambiguous_failure_never_retries_or_falls_back(self):
         calls = []
@@ -291,8 +325,8 @@ class GenerationRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn('polishing', [stage[0] for stage in stages])
         self.assertEqual(self.studio.query("SELECT polished_prompt FROM jobs WHERE id='job1'", (), True)['polished_prompt'], 'existing')
 
-    async def test_inspection_safe_fallback_once_and_ambiguous_never_falls_back(self):
-        for safe, ambiguous, expected in [(True, False, 1), (False, True, 0), (True, True, 0)]:
+    async def test_inspection_never_auto_falls_back_and_uses_cli_only_when_explicitly_selected(self):
+        for safe, ambiguous in [(True, False), (False, True), (True, True)]:
             with self.subTest(safe=safe, ambiguous=ambiguous):
                 calls = []
                 class Backend:
@@ -300,14 +334,20 @@ class GenerationRuntimeTests(unittest.IsolatedAsyncioTestCase):
                     async def polish(self, *args, **kwargs): raise BackendError('failure', safe_fallback=safe, ambiguous=ambiguous)
                 async def legacy(): calls.append('cli'); return '{"pass":true}'
                 with patch.object(runtime, 'Backend', Backend):
-                    if expected:
-                        self.assertEqual(await runtime.text_call(self.studio, 'job1', self.root / 'inspect', 'inspection', 'inspect', [], 'outer', 'low', legacy), '{"pass":true}')
-                        self.assertEqual(self.studio.latest()['provider_reported'], {})
-                    else:
-                        with self.assertRaises(runtime.GenerationFailure):
-                            await runtime.text_call(self.studio, 'job1', self.root / 'inspect', 'inspection', 'inspect', [], 'outer', 'low', legacy)
-                        self.assertEqual(self.studio.latest()['status'], 'failed')
-                self.assertEqual(len(calls), expected)
+                    with self.assertRaises(runtime.GenerationFailure):
+                        await runtime.text_call(self.studio, 'job1', self.root / 'inspect', 'inspection', 'inspect', [], 'outer', 'low', legacy)
+                    self.assertEqual(self.studio.latest()['status'], 'failed')
+                self.assertEqual(len(calls), 0)
+
+        # Explicit CLI transport under dual subscription uses legacy CLI directly
+        frozen = runtime.snapshot(self.studio, runtime.ImageSettings(source='subscription', transport='cli'))
+        self.studio.write('UPDATE jobs SET options=?', (json.dumps({'generation': frozen, 'ratio': 'auto', 'size': 'auto'}),))
+        cli_calls = []
+        async def legacy_ok(): cli_calls.append('cli'); return '{"pass":true}'
+        with patch.object(runtime, 'Backend', side_effect=AssertionError('direct backend should not be called in cli mode')):
+            self.assertEqual(await runtime.text_call(self.studio, 'job1', self.root / 'inspect', 'inspection', 'inspect', [], 'outer', 'low', legacy_ok), '{"pass":true}')
+        self.assertEqual(len(cli_calls), 1)
+        self.assertEqual(self.studio.latest()['transport'], 'cli')
 
     async def test_inspection_late_completion_cancelled_without_publishing(self):
         class Backend:

@@ -634,6 +634,8 @@ class Settings(BaseModel):
         models={'image_backend':generation_runtime.ImageSettings,'defaults':GenerationDefaults,'quick':QuickDefaults,
                 'upscale':UpscaleDefaults,'appearance':Appearance,'upscale_system_prompts':upscale_prompts.PromptPatch,
                 'outbound_proxy':OutboundProxyPatch}
+        if info.field_name == 'image_backend' and isinstance(value, dict) and 'fallback' in value:
+            value = {k: v for k, v in value.items() if k != 'fallback'}
         if isinstance(value,dict) and set(value)-set(models[info.field_name].model_fields):
             raise ValueError('含有未支持的设置')
         return value
@@ -680,9 +682,16 @@ def settings(body: Settings, session=Depends(require_user)):
                     upscale_prompts.validate_templates(upscale_prompts.DEFAULTS | value)
                 except ValueError as error:
                     raise HTTPException(400,str(error)) from None
-            if key == 'image_backend' and value.get('source') == 'api' and value.get('profile_id'):
-                if not conn.execute("SELECT 1 FROM provider_profiles WHERE kind='image' AND id=?",(value['profile_id'],)).fetchone():
-                    raise HTTPException(409,'选择的图片档位已移除，请重新选择')
+            if key == 'image_backend':
+                value.pop('fallback', None)
+                if value.get('source') == 'api' and value.get('profile_id'):
+                    if not conn.execute("SELECT 1 FROM provider_profiles WHERE kind='image' AND id=?",(value['profile_id'],)).fetchone():
+                        raise HTTPException(409,'选择的图片档位已移除，请重新选择')
+                if value.get('transport') == 'cli' and not generation_runtime.cli_allowed(sys.modules[__name__], value):
+                    explicit_cli = body.image_backend is not None and 'transport' in body.image_backend.model_fields_set and body.image_backend.transport == 'cli'
+                    if explicit_cli:
+                        raise HTTPException(400, 'CLI 兼容仅在图片渠道与语言模型均使用 ChatGPT 订阅时可用')
+                    value['transport'] = 'images'
             if key == 'outbound_proxy':
                 try:
                     resolved_proxy = outbound_proxy.parse_config(value, base=outbound_proxy.current())

@@ -478,6 +478,8 @@ class Backend:
                                     raise _error('api_parameters', detail=detail, http_status=response.status_code, request_id=req_id)
                                 if response.status_code == 403:
                                     raise _error('auth_rejected', detail=detail, http_status=403, request_id=req_id)
+                                if response.status_code == 524:
+                                    raise _error('gateway_timeout', ambiguous=True, detail=detail, http_status=524, request_id=req_id)
                                 if 300 <= response.status_code < 400:
                                     raise _error('api_redirect', detail=detail, http_status=response.status_code, request_id=req_id)
                             raise _status(response.status_code, detail=detail, request_id=req_id)
@@ -562,7 +564,10 @@ class Backend:
             return
         if len(seen) >= 3:
             raise _error('too_many_partial_images', ambiguous=True)
-        raw, _ = _decode(obj.get('partial_image_b64') if typ.startswith('response.') else obj.get('b64_json'))
+        b64_val = obj.get('partial_image_b64') if typ.startswith('response.') else obj.get('b64_json')
+        if self.provider and (not isinstance(b64_val, str) or not b64_val.strip()):
+            return
+        raw, _ = _decode(b64_val)
         seen.add(index)
         await _emit(callback, {'type': 'partial', 'data': raw, 'index': index})
 
@@ -731,6 +736,8 @@ class Backend:
                 payload = _deep_merge(payload, self.provider.parameters)
             if request.partial_images:
                 payload.update(stream=True, partial_images=request.partial_images)
+            elif is_channel and self.provider.normalized_capabilities().get('stream'):
+                payload['stream'] = True
 
             if uploads:
                 if edit_field == 'json':
@@ -770,9 +777,13 @@ class Backend:
             if isinstance(event.get('_request_id'), str):
                 ids.setdefault('request_id', event['_request_id'])
             typ = event.get('type', '')
-            if typ in ('error', 'response.failed', 'response.incomplete'):
+            if typ in ('error', 'response.failed', 'response.incomplete') or (not typ and event.get('error')):
                 err_obj = event.get('error') or (event.get('response') or {}).get('error') or {}
-                err_msg = err_obj.get('message', '') if isinstance(err_obj, dict) else str(err_obj)
+                if isinstance(err_obj, dict):
+                    parts = [p for p in (err_obj.get('message'), f"[{err_obj['code']}]" if err_obj.get('code') else '') if isinstance(p, str) and p.strip()]
+                    err_msg = ' '.join(parts)
+                else:
+                    err_msg = str(err_obj)
                 raise _error('generation_failed', ambiguous=True, detail=str(err_msg)[:360], request_id=ids.get('request_id', ''))
             response = event.get('response') if isinstance(event.get('response'), dict) else event
             usage.update(_clean_fields(response.get('usage'), ('input_tokens', 'output_tokens', 'total_tokens', 'prompt_tokens', 'completion_tokens')))
@@ -810,8 +821,23 @@ class Backend:
                 elif isinstance(response.get('output'), list):
                     candidates = response['output']
                 for item in candidates:
-                    if isinstance(item, dict) and item.get('type') == 'image_generation_call' and isinstance(item.get('result'), str):
-                        final = item['result']
+                    if isinstance(item, dict) and item.get('type') == 'image_generation_call':
+                        res_val = item.get('result')
+                        url_val = item.get('url') if self.provider else None
+                        if isinstance(res_val, str) and res_val:
+                            if self.provider and res_val.startswith('https://'):
+                                final_url = res_val
+                            elif m := DATA_URL_RE.search(res_val):
+                                final = m.group(1)
+                            else:
+                                final = res_val
+                        elif isinstance(url_val, str) and url_val:
+                            if m := DATA_URL_RE.search(url_val):
+                                final = m.group(1)
+                            else:
+                                final_url = url_val
+                        else:
+                            continue
                         info.update(_clean_fields(item, ('size', 'quality', 'background', 'output_format')))
                         if isinstance(item.get('model'), str) and len(item['model']) <= 256:
                             info['image_model'] = item['model']
@@ -821,15 +847,26 @@ class Backend:
                 info.update(_clean_fields(event, ('size', 'quality', 'background', 'output_format')))
                 if isinstance(event.get('model'), str) and len(event['model']) <= 256:
                     info['image_model'] = event['model']
-                if typ in ('image_generation.completed', 'image_edit.completed') and isinstance(event.get('b64_json'), str):
-                    final = event['b64_json']
+                if isinstance(event.get('revised_prompt'), str):
+                    revised = event['revised_prompt'][:100000]
+                if typ in ('image_generation.completed', 'image_edit.completed'):
+                    if isinstance(event.get('b64_json'), str) and event['b64_json']:
+                        final = event['b64_json']
+                    if self.provider and isinstance(event.get('url'), str) and event['url']:
+                        if m := DATA_URL_RE.search(event['url']):
+                            final = m.group(1)
+                        else:
+                            final_url = event['url']
                 if isinstance(event.get('data'), list) and event['data']:
                     item = event['data'][0]
                     if isinstance(item, dict):
-                        if isinstance(item.get('b64_json'), str):
+                        if isinstance(item.get('b64_json'), str) and item['b64_json']:
                             final = item['b64_json']
-                        if self.provider and isinstance(item.get('url'), str):
-                            final_url = item['url']
+                        if self.provider and isinstance(item.get('url'), str) and item['url']:
+                            if m := DATA_URL_RE.search(item['url']):
+                                final = m.group(1)
+                            else:
+                                final_url = item['url']
                         if isinstance(item.get('revised_prompt'), str):
                             revised = item['revised_prompt'][:100000]
         if final is not None:
@@ -839,6 +876,10 @@ class Backend:
             actual = _image(raw)
         else:
             note = ' '.join(chat_notes)[:240]
+            if not note and events:
+                ev_types = [str(e.get('type')) for e in events if e.get('type')][:4]
+                ev_keys = sorted({k for e in events[:3] for k in e.keys() if not str(k).startswith('_')})[:10]
+                note = f"events={len(events)} types={ev_types} keys={ev_keys}"[:240]
             raise _error('missing_final_image', ambiguous=True, detail=note, request_id=ids.get('request_id', ''))
         await _emit(on_event, {'type': 'stage', 'stage': 'receiving'})
         await _emit(on_event, {'type': 'metadata', 'provider_reported': info, 'actual_image': actual, 'usage': usage, 'ids': ids})

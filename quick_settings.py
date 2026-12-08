@@ -15,14 +15,14 @@ VALUES = {
     'image_model': IMAGE_MODELS,
     'transport': get_args(ImageSettings.model_fields['transport'].annotation),
     'source': get_args(ImageSettings.model_fields['source'].annotation),
-    'polish': ('toggle',), 'transparent': ('toggle',), 'fallback': ('toggle',),
+    'polish': ('toggle',), 'transparent': ('toggle',),
 }
 
 
 class QuickSetting(BaseModel):
     model_config = ConfigDict(extra='forbid')
     key: Literal['ratio', 'size', 'count', 'stitch', 'polish', 'transparent',
-                 'model', 'effort', 'image_model', 'api_model', 'profile_id', 'quality', 'source', 'transport', 'partial_images', 'fallback']
+                 'model', 'effort', 'image_model', 'api_model', 'profile_id', 'quality', 'source', 'transport', 'partial_images']
     value: StrictStr | StrictInt
     label: str = Field(default='', max_length=40)
 

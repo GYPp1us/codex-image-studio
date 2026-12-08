@@ -267,7 +267,7 @@ class ApiRegressions(unittest.TestCase):
         cls.fixture_class.tearDownClass()
 
     def test_partial_backend_override_inherits_current_server_settings(self):
-        baseline={'transport':'responses','fallback':False,'image_model':'gpt-image-2.6-sunburst',
+        baseline={'transport':'responses','image_model':'gpt-image-2.6-sunburst',
                   'quality':'high','partial_images':1}
         self.studio.set_setting('image_backend',baseline)
         for body,expected in [({},baseline),({'image_model':'gpt-image-2.6-flare'},dict(baseline,image_model='gpt-image-2.6-flare'))]:
@@ -277,7 +277,7 @@ class ApiRegressions(unittest.TestCase):
                 response=self.helper.post('/api/jobs',payload)
             self.assertEqual(response.status_code,200,response.text)
             jid=response.json()['ids'][0];job=self.client.get('/api/jobs/'+jid).json()
-            self.assertEqual(job['options']['generation']['image_backend'],{'source':'subscription',**expected})
+            self.assertEqual(job['options']['generation']['image_backend'],{'source':'subscription','subscription_id':'default',**expected})
             self.helper.post('/api/jobs/'+jid+'/cancel')
         self.assertEqual(self.studio.setting('image_backend',{}),baseline)
 
