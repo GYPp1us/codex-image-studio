@@ -710,7 +710,7 @@ test('failed avatar reset restores the trigger and does not change save availabi
 test('a quick backend choice persists only the selected key and inherits later global changes',async()=>{
  const f=await fixture();f.run(`StudioQuickSettings.apply({key:'image_model',value:'gpt-image-2.6-flare'});S.settings.imageBackend.quality='low';S.settings.imageBackend.transport='responses'`);
  assert.deepEqual(JSON.parse(f.run('JSON.stringify(S.composer.imageBackend)')),{image_model:'gpt-image-2.6-flare'});
- assert.deepEqual(JSON.parse(f.run('JSON.stringify(StudioQuickSettings.backend())')),{source:'subscription',transport:'responses',fallback:true,image_model:'gpt-image-2.6-flare',quality:'low',partial_images:2});
+ assert.deepEqual(JSON.parse(f.run('JSON.stringify(StudioQuickSettings.backend())')),{source:'subscription',transport:'responses',image_model:'gpt-image-2.6-flare',quality:'low',partial_images:2});
  f.run("S.composer.prompt='partial backend';document.querySelector('#gen').disabled=false");await f.service.generate();
  assert.deepEqual(f.requests.find(r=>r.path==='/api/jobs'&&r.method==='POST').body.image_backend,{image_model:'gpt-image-2.6-flare'});
 });
@@ -719,7 +719,19 @@ test('a generation without backend overrides lets the server select current sett
  const body=f.requests.find(r=>r.path==='/api/jobs'&&r.method==='POST').body;assert.equal(Object.hasOwn(body,'image_backend'),false);
 });
 test('reroll uses the original task frozen backend rather than current composer or global settings',async()=>{
- const original={transport:'responses',fallback:false,image_model:'gpt-image-2.6-sunburst',quality:'high',partial_images:1};
+ const original={transport:'responses',image_model:'gpt-image-2.6-sunburst',quality:'high',partial_images:1};
  const f=await fixture({rerollBackend:original});f.run("S.settings.imageBackend.image_model='gpt-image-2';S.composer.imageBackend={image_model:'gpt-image-2.6-flare'}");
  await f.service.reroll('asset');const req=f.requests.find(r=>r.path==='/api/jobs'&&r.method==='POST');assert.ok(req);assert.deepEqual(req.body.image_backend,{source:'subscription',...original});
+});
+test('settings removes CLI auto-fallback and only shows CLI compat when both image and text use subscription',async()=>{
+ const f=await fixture();
+ const htmlDualSub=f.service.settingsHTML();
+ assert.doesNotMatch(htmlDualSub,/imageBackend\.fallback/);
+ assert.match(htmlDualSub,/data-p="imageBackend\.transport" data-v="cli"/);
+ f.run("S.settings.textAPI={configured:true,enabled:true,model:'custom-text'}");
+ const htmlExtText=f.service.settingsHTML();
+ assert.doesNotMatch(htmlExtText,/data-p="imageBackend\.transport" data-v="cli"/);
+ f.run("S.settings.textAPI={configured:false,enabled:false};S.settings.imageBackend.source='api'");
+ const htmlExtImage=f.service.settingsHTML();
+ assert.doesNotMatch(htmlExtImage,/data-p="imageBackend\.transport" data-v="cli"/);
 });

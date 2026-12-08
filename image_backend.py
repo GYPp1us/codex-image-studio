@@ -478,6 +478,8 @@ class Backend:
                                     raise _error('api_parameters', detail=detail, http_status=response.status_code, request_id=req_id)
                                 if response.status_code == 403:
                                     raise _error('auth_rejected', detail=detail, http_status=403, request_id=req_id)
+                                if response.status_code == 524:
+                                    raise _error('gateway_timeout', ambiguous=True, detail=detail, http_status=524, request_id=req_id)
                                 if 300 <= response.status_code < 400:
                                     raise _error('api_redirect', detail=detail, http_status=response.status_code, request_id=req_id)
                             raise _status(response.status_code, detail=detail, request_id=req_id)
@@ -731,6 +733,8 @@ class Backend:
                 payload = _deep_merge(payload, self.provider.parameters)
             if request.partial_images:
                 payload.update(stream=True, partial_images=request.partial_images)
+            elif is_channel and self.provider.normalized_capabilities().get('stream'):
+                payload['stream'] = True
 
             if uploads:
                 if edit_field == 'json':

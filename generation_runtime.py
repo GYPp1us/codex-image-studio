@@ -14,7 +14,7 @@ from typing import Literal
 from fastapi import Depends, HTTPException
 from fastapi.responses import FileResponse, StreamingResponse
 from PIL import Image
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from image_backend import Backend, BackendError, ImageRequest
 import codex_accounts
@@ -36,12 +36,12 @@ Original brief:
 
 
 class ImageSettings(BaseModel):
+    model_config = ConfigDict(extra='ignore')
     source: Literal['subscription', 'api'] = 'subscription'
     subscription_id: str | None = Field(default=None, pattern=r'^(?:default|sub-[a-f0-9]{12})$')
     profile_id: str | None = Field(default=None, pattern=r'^(?:legacy-image|[a-f0-9]{32})$')
     api_model: str | None = Field(default=None, pattern=r'^[a-zA-Z0-9][a-zA-Z0-9._:/+@-]{0,127}$')
     transport: Literal['images', 'responses', 'cli'] = 'images'
-    fallback: bool = True
     image_model: Literal['gpt-image-2', 'gpt-image-2.5-sunburst', 'gpt-image-2.5-flare', 'gpt-image-2.6-sunburst', 'gpt-image-2.6-flare'] = 'gpt-image-2.5-sunburst'
     quality: Literal['auto', 'low', 'medium', 'high', 'xhigh', 'max'] = 'max'
     partial_images: int = Field(default=2, ge=0, le=3)
@@ -72,7 +72,16 @@ API_ERRORS = {
     'api_redirect': '供应商要求跳转，请填写最终 API 地址',
     'missing_final_image': '供应商未返回可用的图片结果',
     'image_download_failed': '供应商返回了图片链接，但工作台无法下载',
+    'gateway_timeout': '网关回源超时（HTTP 524，常见于 Cloudflare 120 秒非流式超时），建议在该渠道开启「流式显影」或降低尺寸/质量',
 }
+
+
+def cli_allowed(studio, backend_dict=None, text_cfg=None) -> bool:
+    source = (backend_dict or {}).get('source', 'subscription')
+    if source != 'subscription':
+        return False
+    text = text_cfg if text_cfg is not None else text_provider.configured(studio)
+    return not (text and text.enabled)
 
 
 def initialize(connection):
@@ -86,7 +95,10 @@ def initialize(connection):
 
 
 def generation_settings(studio):
-    return {'image_backend': ImageSettings(**studio.setting('image_backend', {})).model_dump(exclude_none=True),
+    ib = ImageSettings(**studio.setting('image_backend', {})).model_dump(exclude_none=True)
+    if ib.get('transport') == 'cli' and not cli_allowed(studio, ib):
+        ib['transport'] = 'images'
+    return {'image_backend': ib,
             'image_prompt': studio.setting('image_prompt', DEFAULT_IMAGE_PROMPT),
             'polish_text_prompt': studio.setting('polish_text_prompt', DEFAULT_POLISH_PROMPT),
             'default_image_prompt': DEFAULT_IMAGE_PROMPT, 'default_polish_text_prompt': DEFAULT_POLISH_PROMPT}
@@ -125,6 +137,8 @@ def snapshot(studio, overrides=None, reroll_from=None):
     text = text_provider.configured(studio)
     if text and text.enabled:
         result['text_api'] = text.frozen()
+    if result['image_backend'].get('transport') == 'cli' and not cli_allowed(studio, result['image_backend'], text_cfg=text):
+        result['image_backend']['transport'] = 'images'
     if result['image_backend']['source'] == 'api':
         ident = result['image_backend'].get('profile_id')
         previous = {}
@@ -329,8 +343,9 @@ async def generate(studio, jid, directory, scope, instruction, references, model
     config = ImageSettings(**frozen['image_backend'])
     external = config.source == 'api'
     snapshot_profile = frozen.get('api', {}) if external else {}
-    protocol = snapshot_profile.get('protocol', 'images') if external else config.transport
-    transport = ('responses' if protocol == 'responses' else 'images') if external else config.transport
+    use_cli = (not external) and (not frozen.get('text_api')) and config.transport == 'cli'
+    protocol = snapshot_profile.get('protocol', 'images') if external else ('cli' if use_cli else ('responses' if config.transport == 'responses' else 'images'))
+    transport = ('responses' if protocol == 'responses' else 'images') if external else protocol
     image_model = snapshot_profile.get('model') if external else config.image_model
     if external:
         caps = {**image_provider.Capabilities().model_dump(), **(snapshot_profile.get('capabilities') or {})}
@@ -408,27 +423,24 @@ async def generate(studio, jid, directory, scope, instruction, references, model
                 call.value['http_status'] = error.http_status
             if error.request_id:
                 call.value['request_id'] = error.request_id
-            if external or not (config.fallback and error.safe_fallback and not error.ambiguous and legacy):
-                call.failure(error)
-                message = (API_ERRORS.get(error.code) if external else None) or ERRORS.get(
-                    error.code, ('第三方图片 API 请求失败：' if external else '图片直连请求失败：') + error.code)
-                if error.http_status is not None and f'HTTP {error.http_status}' not in message:
-                    message += f'（HTTP {error.http_status}）'
-                if error.detail:
-                    message += '：' + error.detail
-                if error.request_id:
-                    message += f' [request_id: {error.request_id}]'
-                if error.ambiguous: message += '。服务端可能已生成，未自动重发；请检查后手动重试。'
-                raise GenerationFailure(message, ambiguous=error.ambiguous,
-                                        retryable=error.retryable and (external or error.safe_fallback)) from None
-            call.value['fallback'] = {'from': config.transport, 'to': 'cli', 'reason': error.code, 'image_model': None, 'quality': None}
-            call.value.update(transport='cli', stage='fallback'); call.persist()
+            call.failure(error)
+            message = (API_ERRORS.get(error.code) if external else None) or ERRORS.get(
+                error.code, ('第三方图片 API 请求失败：' if external else '图片直连请求失败：') + error.code)
+            if error.http_status is not None and f'HTTP {error.http_status}' not in message:
+                message += f'（HTTP {error.http_status}）'
+            if error.detail:
+                message += '：' + error.detail
+            if error.request_id:
+                message += f' [request_id: {error.request_id}]'
+            if error.ambiguous: message += '。服务端可能已生成，未自动重发；请检查后手动重试。'
+            raise GenerationFailure(message, ambiguous=error.ambiguous,
+                                    retryable=error.retryable and (external or error.safe_fallback)) from None
         except BaseException as error:
             call.failure(error)
             raise
     try:
         active(studio, jid)
-        if not legacy: raise GenerationFailure('没有可用的 CLI 降级通道')
+        if not legacy: raise GenerationFailure('没有可用的 CLI 兼容通道')
         result = await legacy()
         active(studio, jid)
         with Image.open(result) as image:
@@ -455,32 +467,33 @@ async def polish(studio, jid, directory, prompt, references, model, effort, lega
     frozen = json.loads(job['options'])['generation']
     config = ImageSettings(**frozen['image_backend'])
     profile = frozen.get('text_api')
+    use_cli = (not profile) and config.source == 'subscription' and config.transport == 'cli'
     instruction = render(frozen['polish_text_prompt'], {'prompt': prompt})
-    call = Call(studio, jid, directory, 'polish', 'polish', instruction, 'text_api' if profile else 'responses')
+    call = Call(studio, jid, directory, 'polish', 'polish', instruction, 'text_api' if profile else ('cli' if use_cli else 'responses'))
     requested = {'response_model': text_provider.model_for(profile, bool(references))} if profile else {'response_model': model, 'effort': effort}
     call.value.update(stage='polishing', requested=requested)
     call.persist(); studio.set_job_stage(jid, 'polishing', 'server')
     try:
-        try:
-            if profile:
-                result = await custom_text(studio, jid, 'polish', profile, instruction, prompt, references, call.event, 'polishing')
-            else:
-                if config.transport == 'cli': raise BackendError('cli_selected', safe_fallback=True)
-                async with studio.cli_slot(jid, 'polish'):
-                    codex_home = codex_accounts.home_for_options(studio, json.loads(job['options'])) if hasattr(studio, 'codex_accounts') else studio.CODEX_HOME
-                    result = await Backend(codex_home, deadline=180).polish(prompt, instruction,
-                        refs=tuple(references), model=model, effort=effort, on_event=call.event)
-            active(studio, jid)
-            text = result.text.strip(); call.result(result)
-            source = 'text_api' if profile else 'dedicated_responses'
-        except BackendError as error:
-            if profile:
+        if use_cli:
+            text = (await legacy(instruction)).strip()
+            source = 'dedicated_cli'
+        else:
+            try:
+                if profile:
+                    result = await custom_text(studio, jid, 'polish', profile, instruction, prompt, references, call.event, 'polishing')
+                else:
+                    async with studio.cli_slot(jid, 'polish'):
+                        codex_home = codex_accounts.home_for_options(studio, json.loads(job['options'])) if hasattr(studio, 'codex_accounts') else studio.CODEX_HOME
+                        result = await Backend(codex_home, deadline=180).polish(prompt, instruction,
+                            refs=tuple(references), model=model, effort=effort, on_event=call.event)
+                active(studio, jid)
+                text = result.text.strip(); call.result(result)
+                source = 'text_api' if profile else 'dedicated_responses'
+            except BackendError as error:
                 call.value.update(error=error.code, ambiguous=error.ambiguous)
-                raise GenerationFailure(text_provider.error_text(error), ambiguous=error.ambiguous) from None
-            if not ((config.fallback or config.transport == 'cli') and error.safe_fallback and not error.ambiguous):
+                if profile:
+                    raise GenerationFailure(text_provider.error_text(error), ambiguous=error.ambiguous) from None
                 raise GenerationFailure('独立润色失败：' + error.code, ambiguous=error.ambiguous) from None
-            call.value.update(transport='cli', fallback={'from': 'responses', 'to': 'cli', 'reason': error.code})
-            text = (await legacy(instruction)).strip(); source = 'dedicated_cli'
         active(studio, jid)
         if not text or len(text) > 24000: raise GenerationFailure('润色未返回有效的图片提示词')
         studio.write("UPDATE jobs SET polished_prompt=?,polish_source=? WHERE id=? AND status!='cancelled'", (text, source, jid))
@@ -498,7 +511,8 @@ async def text_call(studio, jid, directory, scope, instruction, references, mode
     frozen = json.loads(job['options'])['generation']
     config = ImageSettings(**frozen['image_backend'])
     profile = frozen.get('text_api')
-    call = Call(studio, jid, directory, scope, 'inspection', instruction, 'text_api' if profile else 'responses')
+    use_cli = (not profile) and config.source == 'subscription' and config.transport == 'cli'
+    call = Call(studio, jid, directory, scope, 'inspection', instruction, 'text_api' if profile else ('cli' if use_cli else 'responses'))
     requested = {'response_model': text_provider.model_for(profile, bool(references))} if profile else {'response_model': model, 'effort': effort}
     call.value.update(stage='inspecting', requested={**requested, 'reference_count': len(references)})
     call.persist()
@@ -514,32 +528,9 @@ async def text_call(studio, jid, directory, scope, instruction, references, mode
             await call.event(value, changed)
 
     try:
-        try:
-            instructions = 'Inspect the supplied references and follow the user instruction. Return only the requested text. Do not generate an image or use tools.'
-            if profile:
-                result = await custom_text(studio, jid, scope, profile, instructions, instruction, references, event, 'inspecting')
-            else:
-                if config.transport == 'cli':
-                    raise BackendError('cli_selected', safe_fallback=True)
-                async with studio.cli_slot(jid, scope):
-                    active(studio, jid)
-                    codex_home = codex_accounts.home_for_options(studio, json.loads(job['options'])) if hasattr(studio, 'codex_accounts') else studio.CODEX_HOME
-                    result = await Backend(codex_home, deadline=180).polish(
-                        instruction, instructions, refs=tuple(references), model=model, effort=effort, on_event=event)
-            active(studio, jid)
-            text = result.text.strip()
-            if not text or len(text) > 24000:
-                raise GenerationFailure('Inspection returned invalid text')
-            call.result(result, stage='inspecting')
-        except BackendError as error:
-            if profile:
-                call.value.update(error=error.code, ambiguous=error.ambiguous)
-                raise GenerationFailure(text_provider.error_text(error), ambiguous=error.ambiguous) from None
-            if not ((config.fallback or config.transport == 'cli') and error.safe_fallback and not error.ambiguous and legacy):
-                call.value.update(error=error.code, ambiguous=error.ambiguous)
-                raise GenerationFailure('Inspection failed: ' + error.code, ambiguous=error.ambiguous) from None
-            call.value.update(transport='cli', fallback={'from':'responses', 'to':'cli', 'reason':error.code})
-            call.persist()
+        if use_cli:
+            if not legacy:
+                raise GenerationFailure('没有可用的 CLI 兼容通道')
             active(studio, jid)
             text = (await legacy()).strip()
             active(studio, jid)
@@ -547,6 +538,27 @@ async def text_call(studio, jid, directory, scope, instruction, references, mode
                 raise GenerationFailure('Inspection returned invalid text')
             call.value.update(status='succeeded', stage='inspecting', provider_reported={})
             call.persist()
+        else:
+            try:
+                instructions = 'Inspect the supplied references and follow the user instruction. Return only the requested text. Do not generate an image or use tools.'
+                if profile:
+                    result = await custom_text(studio, jid, scope, profile, instructions, instruction, references, event, 'inspecting')
+                else:
+                    async with studio.cli_slot(jid, scope):
+                        active(studio, jid)
+                        codex_home = codex_accounts.home_for_options(studio, json.loads(job['options'])) if hasattr(studio, 'codex_accounts') else studio.CODEX_HOME
+                        result = await Backend(codex_home, deadline=180).polish(
+                            instruction, instructions, refs=tuple(references), model=model, effort=effort, on_event=event)
+                active(studio, jid)
+                text = result.text.strip()
+                if not text or len(text) > 24000:
+                    raise GenerationFailure('Inspection returned invalid text')
+                call.result(result, stage='inspecting')
+            except BackendError as error:
+                call.value.update(error=error.code, ambiguous=error.ambiguous)
+                if profile:
+                    raise GenerationFailure(text_provider.error_text(error), ambiguous=error.ambiguous) from None
+                raise GenerationFailure('Inspection failed: ' + error.code, ambiguous=error.ambiguous) from None
         return text
     except BaseException as error:
         call.failure(error)

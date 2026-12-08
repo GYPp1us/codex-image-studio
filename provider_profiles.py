@@ -146,6 +146,13 @@ def save(studio, kind, ident, name, value, revision=None):
                 raise HTTPException(409, '档位已在其他窗口更改，请重新打开后编辑')
             conn.execute('UPDATE provider_profiles SET name=?,config=?,revision=revision+1 WHERE id=?',
                          (name, json.dumps(config), ident))
+        if kind == 'text' and config.get('enabled', True):
+            srow = conn.execute("SELECT value FROM settings WHERE key='image_backend'").fetchone()
+            if srow:
+                backend = json.loads(srow[0])
+                if backend.get('transport') == 'cli':
+                    backend['transport'] = 'images'
+                    conn.execute("INSERT OR REPLACE INTO settings VALUES ('image_backend',?)", (json.dumps(backend),))
         return visible(conn.execute('SELECT * FROM provider_profiles WHERE id=?', (ident,)).fetchone())
 
 
@@ -216,7 +223,18 @@ def register(app, studio):
                 srow = conn.execute("SELECT value FROM settings WHERE key='image_backend'").fetchone()
                 backend = json.loads(srow[0]) if srow else {}
                 backend.update(source='api', profile_id=ident, api_model=cfg.get('model'))
+                if backend.get('transport') == 'cli':
+                    backend['transport'] = 'images'
                 conn.execute("INSERT OR REPLACE INTO settings VALUES ('image_backend',?)", (json.dumps(backend),))
+            elif kind == 'text':
+                cfg = json.loads(row[0])
+                if cfg.get('enabled', True):
+                    srow = conn.execute("SELECT value FROM settings WHERE key='image_backend'").fetchone()
+                    if srow:
+                        backend = json.loads(srow[0])
+                        if backend.get('transport') == 'cli':
+                            backend['transport'] = 'images'
+                            conn.execute("INSERT OR REPLACE INTO settings VALUES ('image_backend',?)", (json.dumps(backend),))
         return reply({'ok': True})
 
     @app.delete(base + '/{kind}/{ident}')

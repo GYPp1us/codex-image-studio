@@ -111,6 +111,9 @@ elif 'exec' in sys.argv:
         assert r.status_code == 200, r.text
         assert "HttpOnly" in r.headers["set-cookie"] and "Secure" in r.headers["set-cookie"]
         cls.headers = {"X-CSRF-Token": r.json()["csrf"], "Origin":"https://image.example.com"}
+        # Contract suite drives the local fake-codex CLI double under dual subscription.
+        cli_opt = cls.client.patch("/api/settings", json={"image_backend": {"transport": "cli"}}, headers=cls.headers)
+        assert cli_opt.status_code == 200, cli_opt.text
 
     @classmethod
     def tearDownClass(cls):
@@ -840,6 +843,43 @@ elif 'exec' in sys.argv:
         finally:
             if job_id:self.post('/api/jobs/'+job_id+'/cancel')
             self.client.patch('/api/settings',json={'paused':paused,'quick_settings':before.get('quick_settings',[])},headers=self.headers)
+
+    def test_36_cli_transport_requires_dual_subscription_and_drops_fallback(self):
+        before = self.client.get('/api/settings').json()
+        provider_id = None
+        try:
+            # Legacy fallback field in PATCH /api/settings is safely ignored and stripped
+            legacy = self.client.patch('/api/settings', json={'image_backend': {'source': 'subscription', 'transport': 'images', 'fallback': True}}, headers=self.headers)
+            self.assertEqual(legacy.status_code, 200, legacy.text)
+            self.assertNotIn('fallback', self.client.get('/api/settings').json()['image_backend'])
+            # Quick settings no longer accept obsolete 'fallback' key
+            self.assertEqual(self.client.patch('/api/settings', json={'quick_settings': [{'key': 'fallback', 'value': False}]}, headers=self.headers).status_code, 422)
+            # Dual subscription allows explicit CLI opt-in
+            dual_cli = self.client.patch('/api/settings', json={'image_backend': {'source': 'subscription', 'transport': 'cli'}}, headers=self.headers)
+            self.assertEqual(dual_cli.status_code, 200, dual_cli.text)
+            self.assertEqual(self.client.get('/api/settings').json()['image_backend']['transport'], 'cli')
+            # Third-party image source cannot use CLI transport
+            self.assertEqual(self.client.patch('/api/settings', json={'image_backend': {'source': 'api', 'transport': 'cli'}}, headers=self.headers).status_code, 400)
+            # Enabling a third-party text provider automatically resets CLI transport to images and blocks re-enabling CLI
+            created = self.client.post('/api/settings/providers/text', json={
+                'name': 'ExtText',
+                'base_url': 'https://api.example.com/v1',
+                'api_key': 'sk-test-1234',
+                'model': 'gpt-4o-mini',
+                'models': ['gpt-4o-mini'],
+                'enabled': True,
+            }, headers=self.headers)
+            self.assertEqual(created.status_code, 200, created.text)
+            provider_id = created.json()['id']
+            selected = self.client.post(f'/api/settings/providers/text/{provider_id}/select', json={}, headers=self.headers)
+            self.assertEqual(selected.status_code, 200, selected.text)
+            self.assertEqual(self.client.get('/api/settings').json()['image_backend']['transport'], 'images')
+            blocked = self.client.patch('/api/settings', json={'image_backend': {'source': 'subscription', 'transport': 'cli'}}, headers=self.headers)
+            self.assertEqual(blocked.status_code, 400, blocked.text)
+        finally:
+            if provider_id:
+                self.client.delete(f'/api/settings/providers/text/{provider_id}', headers=self.headers)
+            self.client.patch('/api/settings', json={'image_backend': before['image_backend']}, headers=self.headers)
 
 if __name__=="__main__":
     unittest.main()

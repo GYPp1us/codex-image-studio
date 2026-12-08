@@ -3,8 +3,8 @@
 const StudioQuickSettings=(()=>{
   const HOLD=420,SLOP=8,MAX=24;
   const imageModels=[['gpt-image-2','Image 2'],['gpt-image-2.5-sunburst','2.5 Sunburst'],['gpt-image-2.5-flare','2.5 Flare'],['gpt-image-2.6-sunburst','2.6 Sunburst'],['gpt-image-2.6-flare','2.6 Flare']];
-  const groups={ratio:'画幅',size:'尺寸',count:'数量',stitch:'生成后超分',polish:'帮我润色',transparent:'透明背景',model:'文本模型',effort:'思考强度',image_model:'图片模型',api_model:'渠道模型',profile_id:'图片渠道',quality:'图片质量',source:'图片模型来源',transport:'生成通道',partial_images:'显影帧',fallback:'允许 CLI 降级'};
-  const backendKeys=new Set(['image_model','api_model','profile_id','quality','source','transport','partial_images','fallback']);
+  const groups={ratio:'画幅',size:'尺寸',count:'数量',stitch:'生成后超分',polish:'帮我润色',transparent:'透明背景',model:'文本模型',effort:'思考强度',image_model:'图片模型',api_model:'渠道模型',profile_id:'图片渠道',quality:'图片质量',source:'图片模型来源',transport:'生成通道',partial_images:'显影帧'};
+  const backendKeys=new Set(['image_model','api_model','profile_id','quality','source','transport','partial_images']);
   const labels={auto:'自动',low:'低',medium:'中',high:'高',xhigh:'极高',max:'最大',images:'图片直连',responses:'Responses',cli:'CLI',subscription:'ChatGPT 订阅',api:'第三方 API'};
   const quantities={count:{min:1,max:20,unit:'张'},partial_images:{min:0,max:3,unit:'帧'}};
   let press=null,suppress=null,saving=false,frame=0,queue=Promise.resolve(),pending=0,sequence=0;
@@ -88,8 +88,12 @@ const StudioQuickSettings=(()=>{
     if(pin.key==='effort')return StudioService.models().find(model=>model.id===S.composer.model)?.efforts.includes(pin.value);
     if(pin.key==='profile_id')return pin.value==='subscription'||(S.settings.providers||[]).some(p=>p.kind==='image'&&p.id===pin.value);
     if(pin.key==='api_model')return source()==='api'&&!!profile&&StudioChannels.modelsOf(profile).includes(pin.value);
+    if(pin.key==='transport'){
+      if(source()!=='subscription')return false;
+      if(pin.value==='cli'&&S.settings.textAPI?.enabled)return false;
+    }
     if(source()==='api'){
-      if(['image_model','transport','fallback'].includes(pin.key))return false;
+      if(['image_model','transport'].includes(pin.key))return false;
       if(pin.key==='partial_images'&&!caps?.stream)return false;
       if(pin.key==='quality'&&!channelQualities().includes(pin.value))return false;
     }
