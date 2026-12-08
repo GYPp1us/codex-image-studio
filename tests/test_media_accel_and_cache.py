@@ -124,12 +124,57 @@ class MediaAccelAndCacheTests(unittest.TestCase):
             self.assertEqual(resp.status_code, 200)
             self.assertIsNone(resp.headers.get("x-accel-redirect"))
 
-    def test_04_logout_emits_clear_site_data_cache_and_blocks_media(self):
+    def test_04_link_probe_and_ping_match_media_data_plane_and_bypass_storage_quota(self):
+        before_usage = self.app_mod.STORAGE.usage(True)["bytes"]
+        with mock.patch.object(self.app_mod, "MEDIA_ACCEL_PREFIX", ""):
+            ping = self.client.get("/api/network/ping")
+            self.assertEqual(ping.status_code, 200)
+            self.assertEqual(ping.json()["ok"], True)
+            self.assertEqual(ping.json()["accel"], False)
+            self.assertIn("no-store", ping.headers.get("cache-control", ""))
+
+            thumb = self.client.get("/media/link-probe?profile=thumbnail")
+            self.assertEqual(thumb.status_code, 200)
+            self.assertEqual(len(thumb.content), 128 * 1024)
+            self.assertIn("no-store", thumb.headers.get("cache-control", ""))
+            self.assertEqual(thumb.headers.get("x-studio-data-plane"), "direct")
+            self.assertEqual(thumb.headers.get("x-studio-link-probe"), "1")
+
+            orig = self.client.get("/media/link-probe?profile=original")
+            self.assertEqual(orig.status_code, 200)
+            self.assertEqual(len(orig.content), 2 * 1024 * 1024)
+            self.assertIn("no-store", orig.headers.get("cache-control", ""))
+            self.assertEqual(orig.headers.get("x-studio-data-plane"), "direct")
+
+        with mock.patch.object(self.app_mod, "MEDIA_ACCEL_PREFIX", "/_internal_media"):
+            ping_accel = self.client.get("/api/network/ping")
+            self.assertEqual(ping_accel.json()["accel"], True)
+
+            orig_accel = self.client.get("/media/link-probe?profile=original")
+            self.assertEqual(orig_accel.status_code, 200)
+            self.assertEqual(orig_accel.content, b"")
+            self.assertEqual(orig_accel.headers.get("x-accel-redirect"), "/_internal_media/assets/_link_probe_2m.bin")
+            self.assertEqual(orig_accel.headers.get("x-studio-data-plane"), "x-accel")
+            self.assertIn("no-store", orig_accel.headers.get("cache-control", ""))
+
+            thumb_accel = self.client.get("/media/link-probe?profile=thumbnail")
+            self.assertEqual(thumb_accel.status_code, 200)
+            self.assertEqual(thumb_accel.content, b"")
+            self.assertEqual(thumb_accel.headers.get("x-accel-redirect"), "/_internal_media/thumbs/_link_probe_128k.bin")
+            self.assertEqual(thumb_accel.headers.get("x-studio-data-plane"), "x-accel")
+
+        # Link probe files must not inflate user storage accounting
+        after_usage = self.app_mod.STORAGE.usage(True)["bytes"]
+        self.assertEqual(after_usage, before_usage)
+
+    def test_05_logout_emits_clear_site_data_cache_and_blocks_media_and_probes(self):
         out = self.client.post("/api/auth/logout", headers={"X-CSRF-Token": self.csrf})
         self.assertEqual(out.status_code, 200)
         self.assertEqual(out.headers.get("clear-site-data"), '"cache"')
         blocked = self.client.get(f"/media/{self.asset_id}")
         self.assertEqual(blocked.status_code, 401)
+        self.assertEqual(self.client.get("/api/network/ping").status_code, 401)
+        self.assertEqual(self.client.get("/media/link-probe").status_code, 401)
 
 
 if __name__ == "__main__":

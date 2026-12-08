@@ -137,3 +137,13 @@ test('upstream error diagnostics render escaped http status, detail and request 
  assert.match(html,/invalid &lt;size&gt; 4096x2304/);
  assert.match(html,/Request ID: req-oneapi-42/);
 });
+
+test('direct and streaming calls display pure model duration while CLI calls omit it',()=>{
+ const f=fixture();
+ const directHtml=f.generation.comparison(call({status:'succeeded',transport:'images',model_duration_ms:21840,actual_image:{width:1024,height:1024,format:'png',bytes:900000}}));
+ assert.match(directHtml,/纯模型耗时.*21\.8 s/);
+ const fallbackMs=f.generation.callDurationMs({status:'succeeded',transport:'responses',created:100,updated:147.65});
+ assert.equal(fallbackMs,47650);
+ const cliHtml=f.generation.comparison(call({status:'succeeded',transport:'cli',created:100,updated:150,actual_image:{width:1024,height:1024,format:'png',bytes:900000}}));
+ assert.doesNotMatch(cliHtml,/纯模型耗时/);
+});

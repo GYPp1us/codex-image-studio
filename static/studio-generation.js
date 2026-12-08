@@ -4,7 +4,22 @@ const StudioGeneration=(()=>{
   const sessions=new Set(),names={images:'图片直连',responses:'Responses 直连',cli:'CLI 兼容',api:'第三方图片 API',chat_image:'Chat 生图',gemini:'Gemini 原生',text_api:'自定义语言模型 API'},states={running:'进行中',succeeded:'已完成',failed:'失败',cancelled:'已取消'};
   const val=v=>v===undefined||v===null||v===''?'未回显':String(v),wanted=v=>v===undefined||v===null||v===''?'未设置':String(v);
   const callTitle=call=>call.kind==='polish'?'独立润色':call.kind==='inspection'?'视觉验收':call.scope||'图片';
-  const callMeta=call=>[states[call.status]||call.status||'等待',names[call.transport]||call.transport].filter(Boolean).join(' · ');
+  const DIRECT_TRANSPORTS=new Set(['images','responses','api','chat_image','gemini','text_api']);
+  const callDurationMs=call=>{
+    if(!call||!DIRECT_TRANSPORTS.has(call.transport)||call.status==='running')return null;
+    if(Number.isFinite(call.model_duration_ms)&&call.model_duration_ms>0)return call.model_duration_ms;
+    if(Number.isFinite(call.created)&&Number.isFinite(call.updated)&&call.updated>call.created)return Math.round((call.updated-call.created)*1000);
+    return null;
+  };
+  const fmtDuration=ms=>{
+    if(!Number.isFinite(ms)||ms<=0)return '';
+    if(ms<1000)return Math.round(ms)+' ms';
+    const sec=ms/1000;
+    if(sec<60)return sec.toFixed(1)+' s';
+    const m=Math.floor(sec/60),rem=(sec-m*60).toFixed(1);
+    return `${m} 分 ${rem} 秒`;
+  };
+  const callMeta=call=>{const dur=callDurationMs(call);return [states[call.status]||call.status||'等待',names[call.transport]||call.transport,dur?fmtDuration(dur):''].filter(Boolean).join(' · ');};
   const callList=c=>[...c.calls.values()].sort((a,b)=>(b.created||b.updated||0)-(a.created||a.updated||0));
   function logSummary(call){
     const values=spec=>[spec?.image_model,spec?.response_model,spec?.quality&&'质量 '+spec.quality].filter(Boolean).join(' · ');
@@ -46,8 +61,9 @@ const StudioGeneration=(()=>{
     const r=call.requested||{},p=call.provider_reported||{},image=call.actual_image||{};
     const rows=call.kind==='image'?[['图片模型',r.image_model,p.image_model],['图片质量',r.quality,p.quality],['尺寸',r.size,p.size],['背景',r.background,p.background]]:[];
     if(r.response_model||p.response_model)rows.push([call.kind==='polish'?'润色文本模型':'派发 / 验收文本模型',r.response_model,p.response_model]);
+    const durMs=callDurationMs(call);
     return `<div class="generation-compare"><table><caption>本次请求与服务端回显</caption><thead><tr><th>参数</th><th>请求值</th><th>服务端回显</th></tr></thead><tbody>${rows.map(([k,a,b])=>`<tr><th>${k}</th><td>${esc(wanted(a))}</td><td${b!==undefined&&b!==null&&a!==undefined&&String(a)!==String(b)&&a!=='auto'?' class="generation-different"':''}>${esc(val(b))}</td></tr>`).join('')}</tbody></table></div>
-      ${image.width?`<p class="generation-native">实际图片 <b>${image.width} × ${image.height}</b>${image.format?' · '+esc(image.format.toUpperCase()):''}${image.bytes?' · '+fmtBytes(image.bytes):''}</p>`:''}
+      ${image.width?`<p class="generation-native">实际图片 <b>${image.width} × ${image.height}</b>${image.format?' · '+esc(image.format.toUpperCase()):''}${image.bytes?' · '+fmtBytes(image.bytes):''}${durMs?' · 纯模型耗时 <b>'+esc(fmtDuration(durMs))+'</b>':''}</p>`:(durMs?`<p class="generation-native">纯模型调用耗时 <b>${esc(fmtDuration(durMs))}</b></p>`:'')}
       <p class="note generation-source">服务端回显仅作参考，未返回字段保留为“未回显”；实际尺寸读取自图片文件。</p>
       ${call.error_detail||call.http_status||call.request_id?`<div class="generation-error-box"><b>上游返回诊断</b>${call.http_status?`<span class="err-code">HTTP ${esc(call.http_status)}</span>`:''}${call.error_detail?`<p>${esc(call.error_detail)}</p>`:''}${call.request_id?`<small>Request ID: ${esc(call.request_id)}</small>`:''}</div>`:''}
       ${call.fallback?`<p class="generation-warning">已从 ${esc(names[call.fallback.from]||call.fallback.from)} 降级为 ${esc(names[call.fallback.to]||call.fallback.to)} · ${esc(call.fallback.reason)}。原请求值保留，兼容通道不保证支持同一模型或质量。</p>`:''}
@@ -121,5 +137,5 @@ const StudioGeneration=(()=>{
   function mount(root,job,adapter,opts={}){if(!root)return;for(const c of sessions)if(c.root===root)close(c);return create(root,job,adapter,opts);}
   function update(root,job){for(const c of sessions)if(c.root===root&&!c.closed){c.job={...c.job,...job};if(job.generation?.id)accept(c,[job.generation]);paint(c);if(!['running','queued','retrying'].includes(job.status))disconnect(c);else connect(c);}}
   new MutationObserver(()=>{for(const c of sessions)if(!c.root.isConnected)close(c);}).observe(document.documentElement,{childList:true,subtree:true});
-  return {mount,update,close,comparison,logSummary};
+  return {mount,update,close,comparison,logSummary,callDurationMs,fmtDuration};
 })();

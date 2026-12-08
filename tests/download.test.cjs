@@ -28,3 +28,56 @@ test('the progress sheet shows byte counts, supports direct share activation and
 });
 test('closing the sheet aborts pending downloads and a late result cannot create an object URL',async()=>{const f=uiFixture();const layer=f.downloads.open(asset);layer.cleanup();f.resolve(new Blob([new Uint8Array([137,80,78,71,13,10,26,10])],{type:'image/png'}));await tick();assert.equal(f.options.signal.aborted,true);assert.equal(f.document.querySelector('.download-actions a'),null);assert.equal(f.clicks,0);});
 test('browsers without file sharing save the prepared blob instead of downloading a second URL',async()=>{const f=uiFixture();f.downloads.open(asset);f.resolve(new Blob([new Uint8Array([137,80,78,71,13,10,26,10])],{type:'image/png'}));await tick();assert.equal(f.clicks,1);assert.equal(f.document.querySelector('.download-actions a').getAttribute('download'),'山色.png');assert.match(f.document.body.textContent,/已交给浏览器保存/);});
+
+test('download reuses L1 memory cache and coalesces in-flight viewer loads without a second network request',async()=>{
+  let calls=0,release;
+  const gate=new Promise(resolve=>release=resolve);
+  const png=new Uint8Array([137,80,78,71,13,10,26,10,0,0,0,0]);
+  const f=originalFixture(async(url)=>{
+    calls++;
+    const body=new ReadableStream({start(c){c.enqueue(png.subarray(0,6));gate.then(()=>{c.enqueue(png.subarray(6));c.close();});}});
+    return new Response(body,{headers:{'content-type':'image/png','content-length':String(png.length)}});
+  });
+  const p1=f.images.original('/media/shared',{trackShared:true});
+  await tick();
+  const states=[];
+  const p2=f.images.original('/media/shared',{preferCache:true,onProgress:s=>states.push(s)});
+  release();
+  const [b1,b2]=await Promise.all([p1,p2]);
+  assert.equal(calls,1,'in-flight viewer and download must share one request');
+  assert.equal(b1.size,png.length);assert.equal(b2.size,png.length);
+  const cachedStates=[];
+  const b3=await f.images.original('/media/shared',{preferCache:true,onProgress:s=>cachedStates.push(s)});
+  assert.equal(calls,1,'subsequent download must hit L1 memory cache with zero fetch');
+  assert.equal(b3.size,png.length);
+  assert.equal(cachedStates.at(-1).cached,true);
+  await f.images.clear();
+  assert.equal(f.images.hasCached('/media/shared'),false);
+});
+
+test('StudioLinkTest runs ping, thumbnail, and original data-plane probes with no-store image-spec fetch',async()=>{
+  const seen=[];
+  let nowMs=100;
+  const ctx=vm.createContext({
+    console,URL,Date,Math,DOMException,AbortController,Promise,setTimeout,clearTimeout,
+    performance:{now:()=>{nowMs+=25;return nowMs;}},
+    fetch:async(url,opts)=>{
+      seen.push({url,opts});
+      if(url.startsWith('/api/network/ping'))return new Response(JSON.stringify({ok:true,accel:true}),{headers:{'content-type':'application/json'}});
+      const size=url.includes('profile=thumbnail')?131072:2097152;
+      const half=new Uint8Array(size/2);
+      const body=new ReadableStream({start(c){c.enqueue(half);c.enqueue(half);c.close();}});
+      return new Response(body,{headers:{'content-type':'application/octet-stream','content-length':String(size),'x-studio-data-plane':'x-accel'}});
+    },
+  });
+  vm.runInContext(fs.readFileSync('static/studio-network.js','utf8'),ctx);
+  const linkTest=vm.runInContext('StudioLinkTest',ctx);
+  const report=await linkTest.run();
+  assert.equal(seen.length,5);
+  assert.ok(seen.slice(0,3).every(s=>s.url.startsWith('/api/network/ping')&&s.opts.cache==='no-store'&&s.opts.credentials==='same-origin'));
+  assert.ok(seen[3].url.startsWith('/media/link-probe?profile=thumbnail')&&seen[3].opts.priority==='low'&&seen[3].opts.cache==='no-store');
+  assert.ok(seen[4].url.startsWith('/media/link-probe?profile=original')&&seen[4].opts.priority==='low'&&seen[4].opts.cache==='no-store');
+  assert.equal(report.orig.bytes,2097152);
+  assert.equal(report.orig.dataPlane,'x-accel');
+  assert.ok(report.verdict.grade);
+});

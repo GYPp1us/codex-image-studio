@@ -168,6 +168,16 @@ test('slow cache writes stay serialized beyond 25 seconds and clearing waits for
 });
 
 
+test('cached hits expose X-Studio-Cache header and /media/link-probe always bypasses SW cache',async()=>{
+  const state={},w=worker(state);
+  const first=await w.fetch(path);await w.settle();
+  assert.equal(first.headers.get('x-studio-cache'),null);
+  const second=await w.fetch(path);
+  assert.equal(second.headers.get('x-studio-cache'),'hit');
+  assert.equal(state.loads,1);
+  assert.equal(await w.fetch('/media/link-probe?profile=original'),undefined);
+});
+
 test('logout during account partition replacement cannot restore the stale identity',async()=>{
   const state={},storage=new CacheStorage(),w=worker(state,storage);
   await w.fetch(path);await w.settle();

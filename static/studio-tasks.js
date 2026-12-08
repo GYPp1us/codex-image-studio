@@ -14,15 +14,40 @@ const StudioTasks=(()=>{
     if(!message)return '';
     return message.length>140?`<div class="task-error"><p class="task-error-summary">${esc(message)}</p><details><summary>查看完整错误</summary><pre>${esc(message)}</pre></details></div>`:`<p class="task-error">${esc(message)}</p>`;
   }
+  const DIRECT_TRANSPORTS=new Set(['images','responses','api','chat_image','gemini','text_api']);
+  function fmtModelDuration(ms){
+    if(!Number.isFinite(ms)||ms<=0)return '';
+    if(ms<1000)return Math.round(ms)+' ms';
+    const sec=ms/1000;
+    if(sec<60)return sec.toFixed(1)+' 秒';
+    const m=Math.floor(sec/60),rem=(sec-m*60).toFixed(1);
+    return `${m} 分 ${rem} 秒`;
+  }
+  function directModelTiming(j){
+    const byId=new Map();
+    for(const item of j?.generation_calls?.items||[]){if(item?.id)byId.set(item.id,item);}
+    if(j?.generation?.id&&!byId.has(j.generation.id))byId.set(j.generation.id,j.generation);
+    let totalMs=0,count=0;
+    for(const call of byId.values()){
+      if(!DIRECT_TRANSPORTS.has(call.transport)||call.status==='running')continue;
+      const ms=(Number.isFinite(call.model_duration_ms)&&call.model_duration_ms>0)
+        ?call.model_duration_ms
+        :(Number.isFinite(call.created)&&Number.isFinite(call.updated)&&call.updated>call.created?Math.round((call.updated-call.created)*1000):0);
+      if(ms>0){totalMs+=ms;count++;}
+    }
+    return count?{totalMs,count}:null;
+  }
   function primaryImageCall(j){
     if(j?.generation?.kind==='image')return j.generation;
     return j?.generation_calls?.items?.find(call=>call.kind==='image')||null;
   }
   function quickAuditBadges(j,a){
     const call=primaryImageCall(j);
+    const timing=directModelTiming(j);
     const channel=a.imageChannelSummary?.(j.options)||j.options?.generation?.api?.name||(j.options?.generation?.image_backend?.source==='api'?'第三方 API':j.options?.generation?'ChatGPT 订阅':'');
     const pills=[];
     if(channel)pills.push(`<span class="task-badge">${esc(channel)}</span>`);
+    if(timing)pills.push(`<span class="task-badge">模型耗时 ${esc(fmtModelDuration(timing.totalMs))}</span>`);
     if(call){
       const rq=call.requested?.quality,pq=call.provider_reported?.quality;
       if(rq||pq){
@@ -49,6 +74,8 @@ const StudioTasks=(()=>{
     const showTextModel=a.textModelUsed?a.textModelUsed(j,imageCall):true;
     const textModelText=a.textModelSummary?a.textModelSummary(j):`${a.modelName(j.model)} · ${j.effort}`;
     const folderText=j.folder_name||(a.folderName?a.folderName(j.options?.folder_id||j.collection_id):'');
+    const timing=directModelTiming(j);
+    const timingText=timing?`${fmtModelDuration(timing.totalMs)}${timing.count>1?`（共 ${timing.count} 次调用）`:''}`:'';
     return `${header(fmtTime(j.created*1000))}<nav class="task-jumpbar" aria-label="任务详情分区"><div class="task-jumpbar-inner"><button type="button" data-task-jump="task-overview">概览</button><button type="button" data-task-jump="task-calls">参数回显</button><button type="button" data-task-jump="task-prompt">提示词</button><button type="button" data-task-jump="task-logs">日志</button></div></nav>
       <div class="scroll task-work-scroll"><main class="task-detail-main">
       <section class="task-section task-overview" id="task-overview">
@@ -68,7 +95,7 @@ const StudioTasks=(()=>{
       ${upscale&&j.status==='succeeded'&&plan?.stages?.some(s=>s.diagnostic_available)?`<section class="task-section"><h2>局部修复</h2>${StudioTilePlans.repairEntries(j.id,plan.stages)}</section>`:''}
       ${upscale&&!stopped?`<details class="task-section task-plan" id="task-plan"><summary>尺寸、切法与预算</summary>${preview?`<img class="up-check-image" src="${esc(preview)}" alt="本级输入与切图方案">`:''}${a.planHTML(source,j.options.stitch+'×',plan)}<p class="note">已调用 ${a.budget(plan?.calls)} · 缓存 ${a.bytes(j.cache_bytes||0)}</p></details>`:''}
       <section class="task-section" id="task-logs"><div class="task-sec-head"><h2>执行日志</h2><button type="button" class="ghost-btn task-copy-btn" data-log-refresh>${icon('refresh',14)}刷新</button></div><div class="task-log-panel" data-task-log><pre class="prompt-box task-log" data-log-content tabindex="0">正在读取日志…</pre><details class="task-disclosure"><summary>原始 JSONL</summary><pre class="prompt-box task-log" data-log-raw tabindex="0"></pre></details></div></section></main>
-      <aside class="task-detail-side"><section class="task-section"><h2>任务参数</h2><dl class="kv"><dt>图片渠道</dt><dd>${esc(channelText)}</dd>${specText&&!upscale?`<dt>生图规格</dt><dd>${esc(specText)}</dd>`:''}${upscale?`<dt>超分倍率</dt><dd>${esc(j.options.stitch)}× 超分</dd>`:''}${showTextModel?`<dt>文本模型</dt><dd>${esc(textModelText)}</dd>`:''}${folderText?`<dt>归入</dt><dd>${esc(folderText)}</dd>`:''}<dt>尝试</dt><dd>${j.attempt} / ${j.max_attempts}</dd><dt>创建</dt><dd>${fmtTime(j.created*1000)}</dd><dt>任务 ID</dt><dd><span class="task-id-row"><code class="task-id">${esc(j.id)}</code><button type="button" class="link-btn task-id-copy" data-task-copy="id">复制</button></span></dd></dl></section><section class="task-section" data-task-prompts></section></aside></div>`;
+      <aside class="task-detail-side"><section class="task-section"><h2>任务参数</h2><dl class="kv"><dt>图片渠道</dt><dd>${esc(channelText)}</dd>${timingText?`<dt>纯模型总耗时</dt><dd>${esc(timingText)}</dd>`:''}${specText&&!upscale?`<dt>生图规格</dt><dd>${esc(specText)}</dd>`:''}${upscale?`<dt>超分倍率</dt><dd>${esc(j.options.stitch)}× 超分</dd>`:''}${showTextModel?`<dt>文本模型</dt><dd>${esc(textModelText)}</dd>`:''}${folderText?`<dt>归入</dt><dd>${esc(folderText)}</dd>`:''}<dt>尝试</dt><dd>${j.attempt} / ${j.max_attempts}</dd><dt>创建</dt><dd>${fmtTime(j.created*1000)}</dd><dt>任务 ID</dt><dd><span class="task-id-row"><code class="task-id">${esc(j.id)}</code><button type="button" class="link-btn task-id-copy" data-task-copy="id">复制</button></span></dd></dl></section><section class="task-section" data-task-prompts></section></aside></div>`;
   }
   function formatLogLine(line){
     let event;

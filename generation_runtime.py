@@ -195,8 +195,8 @@ def active(studio, jid):
 
 
 def summary(value):
-    return {k: value[k] for k in ('schema', 'id', 'scope', 'kind', 'status', 'transport', 'stage', 'updated',
-        'requested', 'provider_reported', 'actual_image', 'fallback', 'preview', 'error', 'error_detail',
+    return {k: value[k] for k in ('schema', 'id', 'scope', 'kind', 'status', 'transport', 'stage', 'created', 'updated',
+        'model_duration_ms', 'requested', 'provider_reported', 'actual_image', 'fallback', 'preview', 'error', 'error_detail',
         'http_status', 'request_id', 'ambiguous') if k in value}
 
 
@@ -267,6 +267,7 @@ class Call:
                       'transport': transport, 'stage': 'sending', 'status': 'running', 'created': time.time(),
                       'requested': {}, 'provider_reported': {}, 'actual_image': {}}
         self.revision = 0
+        self._model_started = None
         self.preview_directory = studio.DATA / 'jobs' / jid / 'generation-previews' / self.value['id']
         self.preview_directory.mkdir(parents=True, exist_ok=True, mode=0o700)
         studio.write('INSERT INTO generation_calls(id,job_id,attempt,scope,kind,status,created,updated,detail,prompt) VALUES(?,?,?,?,?,?,?,?,?,?)',
@@ -284,6 +285,11 @@ class Call:
         active(self.studio, self.jid)
         if event['type'] == 'stage':
             stage = event.get('stage', 'sending')
+            if self.value.get('transport') != 'cli':
+                if stage in ('sending', 'polishing', 'dispatching', 'generating') and self._model_started is None:
+                    self._model_started = time.monotonic()
+                elif stage == 'receiving' and self._model_started is not None and 'model_duration_ms' not in self.value:
+                    self.value['model_duration_ms'] = max(1, round((time.monotonic() - self._model_started) * 1000))
             self.value['stage'] = stage
             if changed:
                 changed(stage, True, 'backend')
@@ -306,7 +312,12 @@ class Call:
                 self.studio.STORAGE.require(event['actual_image']['bytes'], '图片结果')
         self.persist()
 
+    def _finish_model_timer(self):
+        if self._model_started is not None and 'model_duration_ms' not in self.value and self.value.get('transport') != 'cli':
+            self.value['model_duration_ms'] = max(1, round((time.monotonic() - self._model_started) * 1000))
+
     def failure(self, error):
+        self._finish_model_timer()
         self.value['status'] = 'cancelled' if isinstance(error, asyncio.CancelledError) or self.studio.job_cancelled(self.jid) else 'failed'
         if self.value.get('preview'):
             self.value['preview']['retained'] = True
@@ -314,6 +325,7 @@ class Call:
         self.persist()
 
     def result(self, result, stage='receiving'):
+        self._finish_model_timer()
         value = asdict(result)
         value.pop('output_path', None)
         value.pop('text', None)
