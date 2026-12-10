@@ -366,10 +366,12 @@ const StudioPipeline = (() => {
   }
 
   function closeRefPopover(repaintBtn = true) {
+    const trigger = refPopoverAnchor;
     refMenuOpen = false;
     refPopoverAnchor = null;
     if (refPopoverEl) {
-      refPopoverEl.remove();
+      if (globalThis.StudioCardDisclosures) StudioCardDisclosures.exitPopover(refPopoverEl, repaintBtn ? trigger : null);
+      else refPopoverEl.remove();
       refPopoverEl = null;
     }
     if (repaintBtn) {
@@ -442,6 +444,7 @@ const StudioPipeline = (() => {
       refPopoverEl.setAttribute("role", "dialog");
       refPopoverEl.setAttribute("aria-label", "添加参考图或前置步骤");
       app.append(refPopoverEl);
+      globalThis.StudioCardDisclosures?.enterPopover(refPopoverEl);
     }
     refPopoverEl.innerHTML = inner;
     hydrateIcons(refPopoverEl);
@@ -997,7 +1000,7 @@ const StudioPipeline = (() => {
     openSheet({ stack: true, title: `步骤 ${s.id} · 参数覆写`, html });
   }
 
-  function runLocked(key, triggerEl, fn, { cooldown = 0, flyToQueue = false } = {}) {
+  function runLocked(key, triggerEl, fn, { flyToQueue = false } = {}) {
     if (typeof StudioFeedback !== "undefined") {
       if (StudioFeedback.busy(key)) return Promise.resolve();
       const target = triggerEl instanceof Element ? triggerEl : null;
@@ -1009,11 +1012,8 @@ const StudioPipeline = (() => {
           if (origin && queueTab) flyDot(origin, queueTab);
           if (typeof holdBadge === "function") holdBadge();
         }
-        if (cooldown > 0 && res !== false) {
-          await new Promise(r => setTimeout(r, cooldown));
-        }
         return res;
-      });
+      }, {receipt: result => flyToQueue && result === true ? "已加入任务队列" : ""});
     }
     return Promise.resolve().then(fn);
   }
@@ -1391,7 +1391,7 @@ const StudioPipeline = (() => {
           StudioService.refreshTasks?.().catch(() => {});
           toast(`步骤 ${id} 已提交到任务队列`);
           return true;
-        }, { cooldown: 450, flyToQueue: true });
+        }, { flyToQueue: true });
         break;
       }
       case "run-stale": {
@@ -1412,7 +1412,7 @@ const StudioPipeline = (() => {
             toast(res.skipped[0].reason || "当前没有可直接运行的步骤");
           }
           return false;
-        }, { cooldown: 450, flyToQueue: true });
+        }, { flyToQueue: true });
         break;
       }
       case "projects":

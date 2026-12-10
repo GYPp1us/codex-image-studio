@@ -106,11 +106,13 @@ html[data-theme="dark"] #prompt::placeholder,html[data-theme="dark"] .input::pla
 .pk-folder-cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
 .pk-folder-card{display:flex;align-items:center;gap:9px;min-width:0;padding:7px 9px 7px 7px;border-radius:13px;border:1px solid var(--line);background:var(--surface);text-align:left;transition:background var(--d1),border-color var(--d1),transform var(--d1)}
 .pk-folder-card:active{transform:scale(.98);background:var(--surface-2)}
-.pk-folder-cover{flex:none;width:44px;height:44px;border-radius:9px;overflow:hidden;background:var(--surface-2);display:grid;place-items:center;color:var(--ink-3)}
-.pk-folder-cover.n2,.pk-folder-cover.n3{grid-template-columns:1.5fr 1fr;grid-template-rows:1fr 1fr;gap:1.5px}
-.pk-folder-cover img{width:100%;height:100%;object-fit:cover;display:block;min-height:0}
-.pk-folder-cover.n2 img:first-child,.pk-folder-cover.n3 img:first-child{grid-row:1/3}
-.pk-folder-cover.n2 img:nth-child(2){grid-row:1/3}
+/* The design-proposal backdrop is a two-column grid. Actual collection covers are single frames. */
+.coll .cover{position:relative;grid-template:1fr / 1fr;gap:0;place-items:center;color:var(--ink-3)}
+.coll .cover>img{position:absolute;inset:0;grid-area:auto}
+.cover img+svg,.pk-folder-cover img+svg{visibility:hidden}
+.pk-folder-cover{flex:none;width:44px;height:44px;border-radius:9px;overflow:hidden;background:var(--surface-2);display:grid;grid-template:minmax(0,1fr) / minmax(0,1fr);place-items:center;color:var(--ink-3)}
+.pk-folder-cover>*{grid-area:1/1}
+.pk-folder-cover img{width:100%;height:100%;object-fit:cover;display:block;min-width:0;min-height:0}
 .pk-folder-info{min-width:0;flex:1;display:grid;gap:2px}
 .pk-folder-info b{font-size:13px;font-weight:600;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .pk-folder-info small{font-size:11px;color:var(--ink-3)}

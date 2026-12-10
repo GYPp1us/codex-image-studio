@@ -220,10 +220,12 @@ const StudioTileEditor = (() => {
         if(action==='fix'){mutate(ts=>G.fix(ts,size,limit));return;}
         if(action==='apply'){
           if(!issue.ok)return;
-          pending=true;screen.setAttribute('aria-busy','true');q('[data-tile=apply]').disabled=true;
+          pending=true;screen.setAttribute('aria-busy','true');
           try{
-            await submit(tiles.map(normalized),[...force]);
-            if(!closed){save(key,null);await back();await options.onApplied?.();}
+            await StudioFeedback.runButton(b,async()=>{
+              await submit(tiles.map(normalized),[...force]);
+              if(!closed){save(key,null);await back();await options.onApplied?.();}
+            });
           }
           finally{pending=false;if(!closed){screen.removeAttribute('aria-busy');render();}}
           return;

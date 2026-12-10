@@ -28,8 +28,8 @@ globalThis.StudioFolderActions=(function folderActions(){
   function form(title,html,submit,focus){
     const l=openSheet({title,html:`<form class="dir-form">${html}<p class="dir-feedback" role="alert"></p><div class="dir-tools"><button class="icon-btn dir-icon" type="submit" title="确认" aria-label="确认">${icon('check')}</button></div></form>`});
     const f=$('form',l);
-    f.onsubmit=e=>{e.preventDefault();const b=$('[type=submit]',f);if(b.disabled)return;b.disabled=true;
-      submit(l).catch(error=>reportError(l,error)).finally(()=>{b.disabled=false;});};
+    f.onsubmit=e=>{e.preventDefault();const b=$('[type=submit]',f);if(b.disabled)return;
+      return StudioFeedback.runButton(b,()=>submit(l)).catch(error=>reportError(l,error));};
     if(focus)$(focus,l)?.focus();
     return l;
   }
@@ -130,12 +130,16 @@ globalThis.StudioFolderActions=(function folderActions(){
       if(!ready&&['new','go','more'].includes(b.dataset.pick)&&list.contains(b))return;
       try{
         switch(b.dataset.pick){
-          case 'go':at=b.dataset.id;query='';$('input',l).value='';await render();break;
-          case 'retry':await render();break;
-          case 'more':await render(true);break;
+          case 'go':at=b.dataset.id;query='';$('input',l).value='';await StudioFeedback.runButton(b,()=>render());break;
+          case 'retry':await StudioFeedback.runButton(b,()=>render());break;
+          case 'more':await StudioFeedback.runButton(b,()=>render(true));break;
           case 'new':newGroup(at);break;
-          case 'default':busy=true;ok.disabled=true;await confirm(null,l);break;
-          case 'confirm':if(!ok.disabled){busy=true;ok.disabled=true;await confirm(at,l);}break;
+          case 'default':case 'confirm':{
+            if(b.dataset.pick==='confirm'&&ok.disabled)break;
+            busy=true;
+            await StudioFeedback.runButton(b,()=>{ok.disabled=true;return confirm(b.dataset.pick==='default'?null:at,l);});
+            break;
+          }
         }
       }catch(error){if(list.isConnected)reportError(l,error);}finally{
         if(b.dataset.pick==='default'||b.dataset.pick==='confirm')busy=false;

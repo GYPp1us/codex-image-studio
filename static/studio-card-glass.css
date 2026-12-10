@@ -1,0 +1,157 @@
+/* The working object leads; independently usable peers have one surface each.
+   Controls, rows and thumbnails retain their own hit areas without a second pane. */
+html[data-material="glass"] {
+  --card-gap:clamp(12px,1.3vw,20px);
+  --card-radius:var(--g-radius,24px); --card-inset:clamp(12px,1.45vw,20px);
+}
+html[data-material="glass"] #page :is(.section-h,.dir-section) {
+  align-items:baseline;min-width:0;margin-block:24px 9px;
+}
+html[data-material="glass"] #page :is(.section-h,.dir-section)>h2,
+html[data-material="glass"] #screens .g-title {
+  font-weight:680;letter-spacing:-.025em;line-height:1.35;margin-block:0;
+}
+html[data-material="glass"] #page :is(.section-h,.dir-section) :is(small,.small),
+html[data-material="glass"] #screens .g-foot {color:var(--g-note)}
+html[data-material="glass"] #page :is(.dir-scroll,.queue-scroll) {scroll-padding-block:12px}
+html[data-material="glass"] #page #prompt-card .prompt-head {
+  align-items:center;min-width:0;margin-block-end:12px;
+}
+html[data-material="glass"] #page :is(#prompt-card,#cu-card) .card-head>.label {
+  font-size:clamp(15px,1.45vw,19px);font-weight:680;letter-spacing:-.025em;
+}
+html[data-material="glass"] #page :is(.quick-settings,.landscape-parameters) .field-label{
+  font-size:13px;font-weight:580;color:var(--g-note);
+}
+html[data-material="glass"] .app[data-page="create"][data-mode="up"] #scroll {
+  display:flex;flex-direction:column;align-items:stretch;gap:var(--card-gap);
+}
+html[data-material="glass"] .app[data-page="create"][data-mode="up"] #scroll>.card {
+  flex:none;min-width:0;margin:0;padding:var(--card-inset);
+}
+html[data-material="glass"] #page .quick-settings {margin:0}
+html[data-material="glass"] #page .quick-save-state:empty {display:none}
+html[data-material="glass"] #page .ov-mobile-summary {min-height:52px}
+html[data-material="glass"] #page :is(.ov-block,.task-chain) {border-radius:0;background:none;box-shadow:none}
+html[data-material="glass"] #page :is(.ov-block-head,.landscape-panel-heading) {align-items:baseline}
+html[data-material="glass"] #page .batch .b-main {align-items:center}
+html[data-material="glass"] #page .batch .b-text,
+html[data-material="glass"] #page .tpl .tpl-body {min-width:0}
+html[data-material="glass"] #page .batch .b-prompt {font-weight:610}
+html[data-material="glass"] #page .tpl .ex {color:var(--g-note)}
+html[data-material="glass"] #screens .group {margin-block:0 var(--card-gap)}
+html[data-material="glass"] #screens .g-title {padding:0 4px;margin:0 0 8px;font-size:14px}
+html[data-material="glass"] #screens .g-foot {margin:7px 4px 0;line-height:1.55}
+html[data-material="glass"] #screens .task-section {margin:0}
+html[data-material="glass"] #screens .task-sheet {display:grid;gap:var(--card-gap)}
+html[data-material="glass"] #screens .task-section :is(.task-record,.task-fold,.task-error) {box-shadow:none}
+@media(min-width:800px) and (min-aspect-ratio:4/3) {
+  html[data-material="glass"] .app[data-page="create"][data-mode="up"] #scroll {
+    display:grid;grid-template-columns:minmax(0,1.28fr) minmax(0,1fr);align-content:start;align-items:start;
+  }
+  html[data-material="glass"] .app[data-page="create"][data-mode="up"] #cu-card {grid-column:1;grid-row:1 / span 2;align-self:stretch}
+  html[data-material="glass"] .app[data-page="create"][data-mode="up"] #scroll>.note {grid-column:1 / -1}
+  html[data-material="glass"] #page .pipe-shell {gap:var(--card-gap)}
+  html[data-material="glass"] #page .queue-workspace {column-gap:var(--card-gap)}
+}
+
+/* Backing image and device-local controls. The same crop is used by the optical sampler. */
+html[data-material="glass"] {
+  --card-tone:247,250,247;--card-veil:rgba(242,248,244,.32);
+  --card-skin:.73;--card-edge:rgba(46,86,70,.27);--card-shine:rgba(255,255,255,.81);
+}
+html[data-material="glass"][data-theme="dark"] {
+  --card-tone:28,38,36;--card-veil:rgba(14,26,26,.58);
+  --card-skin:.82;--card-edge:rgba(216,240,228,.28);--card-shine:rgba(238,255,249,.33);
+}
+html[data-material="glass"][data-card-wall] .glass-scenes {
+  display:block;position:absolute;inset:0;pointer-events:none;
+  background-image:linear-gradient(var(--card-veil),var(--card-veil)),var(--card-wall-image);
+  background-size:cover;background-position:center;
+}
+html[data-material="glass"][data-card-wall] #screens>.screen {
+  background-color:rgb(var(--card-tone));background-image:linear-gradient(var(--card-veil),var(--card-veil)),var(--card-wall-image);
+  background-size:cover;background-position:center;
+}
+html[data-material="glass"] :is(#app #page,#app #screens) [data-card-plane] {
+  --plate-radius:var(--card-radius);min-width:0;border:1px solid var(--card-edge);
+  border-radius:var(--plate-radius);background:rgb(var(--card-tone));color:var(--g-fg);
+  box-shadow:inset 0 1px 0 var(--card-shine),0 4px 14px rgba(30,50,43,.09);
+}
+html[data-material="glass"] :is(#app #page,#app #screens) [data-card-plane="item"] {--plate-radius:18px}
+html[data-material="glass"] :is(#app #page,#app #screens) [data-card-plane="support"] {--plate-radius:18px}
+html[data-material="glass"] #app #page .dir-side[data-card-plane] {border-radius:0 var(--plate-radius) var(--plate-radius) 0}
+html[data-material="glass"] #page .dir-card[data-card-plane] :is(.dir-card-sample,.dir-card-mark) {border-radius:calc(var(--plate-radius) - 10px)}
+html[data-material="glass"] #page .batch.open[data-card-plane],
+html[data-material="glass"] #page .tpl.inspected[data-card-plane] {border-inline-start:3px solid var(--g-intense)}
+html[data-material="glass"] #page #prompt-card[data-card-plane]:focus-within {outline:2px solid var(--g-focus);outline-offset:-2px}
+/* Plain ink inside one glass plane: no refracting the same words twice. */
+html[data-material="glass"] #page [data-card-plane] :is(.ov-block,.queue-metrics,.pipe-insp-head,.pipe-stage-head,.pipe-mini-ribbon) {background:transparent;box-shadow:none}
+html[data-material="glass"] .card-wall-modes {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;border-radius:14px;background:var(--g-muted);padding:4px}
+html[data-material="glass"] .card-wall-modes button,
+html[data-material="glass"] .card-wall-tools button {min-height:44px;border-radius:10px;font-size:13px;color:var(--g-fg)}
+html[data-material="glass"] .card-wall-tools {display:flex;gap:8px;flex-wrap:wrap}
+html[data-material="glass"] .card-wall-tools button {padding-inline:12px;border:1px solid var(--card-edge)}
+html[data-material="glass"] .card-wall-modes button[aria-pressed="true"] {background:rgb(var(--card-tone));font-weight:700;box-shadow:inset 0 -2px 0 var(--g-intense)}
+html[data-material="glass"] .card-wall-modes button:disabled {opacity:.55}
+.card-wall-controls[hidden],.card-wall-tools [hidden],html:not([data-material="glass"]) .card-wall-controls {display:none!important}
+.card-wall-status {color:var(--g-note);line-height:1.4}.card-wall-status:empty{display:none}
+.field-save-state[data-save-phase="pending"]{font-variant-numeric:tabular-nums;text-decoration:underline;text-underline-offset:.3em}
+.card-optics {display:none;position:absolute;pointer-events:none;z-index:26;border:0}
+html[data-material="glass"] .card-optics[data-drawn] {display:block}
+@supports ((backdrop-filter:blur(5px)) or (-webkit-backdrop-filter:blur(5px))) {
+  html[data-material="glass"] :is(#app #page,#app #screens) [data-card-plane] {
+    background:rgba(var(--card-tone),var(--card-skin));backdrop-filter:blur(5px) saturate(1.12);
+    -webkit-backdrop-filter:blur(5px) saturate(1.12);
+  }
+  /* Under an overlay, the lower page stops sampling until it is visible again. */
+  html[data-material="glass"]:not([data-material-layer="page"]) #app #page [data-card-plane] {
+    backdrop-filter:none;-webkit-backdrop-filter:none;
+  }
+}
+@media(prefers-reduced-motion:no-preference){
+  html[data-material="glass"]:not(.rm) [data-card-feel] {
+    transform:perspective(980px) translateX(var(--card-x,0px)) rotateX(var(--card-ax,0deg)) rotateY(var(--card-ay,0deg)) scale(var(--card-sx,1),var(--card-sy,1));
+    transform-origin:center;transition:transform 105ms ease-out;
+  }
+  html[data-material="glass"]:not(.rm) [data-card-feel="stretch"] {transition-duration:45ms}
+  html[data-material="glass"]:not(.rm) [data-card-feel="return"] {transition:transform 320ms cubic-bezier(.18,1.42,.4,1)}
+}
+@media(prefers-reduced-transparency:reduce),(prefers-contrast:more),(forced-colors:active) {
+  html[data-material="glass"][data-card-wall] .glass-scenes,html[data-material="glass"] .card-optics[data-drawn] {display:none}
+  html[data-material="glass"][data-card-wall] #screens>.screen {background-image:none}
+  html[data-material="glass"] :is(#app #page,#app #screens) [data-card-plane] {
+    background:rgb(var(--card-tone));backdrop-filter:none;-webkit-backdrop-filter:none;box-shadow:none;
+  }
+}
+@media(forced-colors:active){
+  html[data-material="glass"] :is(#app #page,#app #screens) [data-card-plane] {background:Canvas;color:CanvasText;border-color:ButtonBorder}
+  html[data-material="glass"] .card-wall-modes button[aria-pressed=true] {outline:2px solid Highlight}
+}
+
+/* Real state changes immediately. Only its geometric echo animates. */
+html[data-material="glass"] [data-card-folding] {box-sizing:border-box;overflow:hidden!important;min-height:0}
+html[data-material="glass"][data-card-folds] .batch .b-more {transition:none}
+html[data-material="glass"] .field-save-state[data-save-phase="pending"] {text-decoration-color:var(--g-intense)}
+@media(prefers-reduced-motion:no-preference){
+  html[data-material="glass"]:not(.rm) summary svg:last-child {transition:transform 190ms var(--e-std)}
+  @supports (interpolate-size:allow-keywords) and (transition-behavior:allow-discrete) and selector(::details-content) {
+    html[data-material="glass"]:not(.rm) details::details-content {
+      interpolate-size:allow-keywords;block-size:0;overflow:clip;
+      transition:block-size 205ms cubic-bezier(.22,.78,.24,1),opacity 150ms ease,content-visibility 205ms allow-discrete;
+      opacity:0;
+    }
+    html[data-material="glass"]:not(.rm) details[open]::details-content {block-size:auto;opacity:1}
+  }
+}
+@media(prefers-reduced-motion:no-preference) {
+  /* Claim only the otherwise unused horizontal axis on non-action card frames.
+     Vertical scroll/pinch remain native. Scrollable inner strips keep their own gesture surfaces. */
+  html[data-material="glass"]:not(.rm) [data-card-plane]:not(button):not(a) {touch-action:pan-y pinch-zoom}
+}
+html[data-card-wall="photo"] {--card-veil:rgba(242,248,244,.58)}
+html[data-card-wall="photo"][data-theme="dark"] {--card-veil:rgba(14,26,26,.69)}
+@media not all and (min-width:600px) and (min-aspect-ratio:4/3) {
+  html[data-material="glass"] .app[data-card-dock-press][data-page="create"]>#page {--work-bottom:var(--safe-bottom)}
+  html[data-material="glass"] .app[data-card-dock-press] #tabbar {transform:translateY(100%)}
+}

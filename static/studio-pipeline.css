@@ -227,10 +227,6 @@ html[data-theme="dark"] .pipe-ctl-btn.amber{color:#211909}
 .pipe-ctl-btn.subtle{flex:0 0 auto;background:var(--bg);color:var(--ink-2);border:1px solid var(--line)}
 .pipe-ctl-btn.subtle:hover{border-color:var(--sage-ink);color:var(--ink)}
 .pipe-ctl-btn.done{background:var(--surface-2);color:var(--ink-3)}
-.pipe-state[data-pending="1"]>.action-spinner{width:12px;height:12px;margin:-6px 0 0 -6px;border-width:1.6px}
-.pipe-chip-btn[data-pending="1"]>.action-spinner,.send-pipe-btn[data-pending="1"]>.action-spinner{width:13px;height:13px;margin:-6.5px 0 0 -6.5px;border-width:1.6px}
-.pipe-ctl-btn[data-pending="1"]>.action-spinner{width:14px;height:14px;margin:-7px 0 0 -7px;border-width:1.7px}
-.pipe-ctl-btn[data-pending="1"],.pipe-state[data-pending="1"],.pipe-chip-btn[data-pending="1"]{transform:scale(.98)}
 
 /* Desktop right inspector (hidden on mobile; mobile uses openSheet with identical inner markup!) */
 .pipe-inspector{display:none}

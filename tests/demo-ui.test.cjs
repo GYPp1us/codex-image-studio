@@ -68,6 +68,46 @@ const previewTick=()=>new Promise(resolve=>setImmediate(resolve));
 function actionButton(f,dataset={}){const b=f.document.createElement('button');Object.assign(b.dataset,dataset);return b;}
 async function clickPersonal(f,selector){const el=f.document.querySelector(selector);assert.ok(el,selector);el.dispatchEvent(new f.context.window.Event('click',{bubbles:true,cancelable:true}));await previewTick();await f.run('historyQueue');await previewTick();}
 
+test('reference folders use only the first receipt, retain their name on image failure and still navigate',async()=>{
+ const f=await fixture();
+ const folders=[
+   {id:'template',name:'作品模板',template_id:'t',image_count:17,covers:['z first','a-second','b-third']},
+   {id:'empty',name:'空文件夹',image_count:0,covers:[]}
+ ];
+ f.context.coverStore={
+   api:async uri=>{
+     const q=new URL(uri,'https://fixture.invalid').searchParams,opened=q.get('folder');
+     if(q.get('part')==='folders')return {folders:opened?[]:folders,path:opened?[folders[0]]:[]};
+     return {items:[],assets:[],asset_total:0,total:0};
+   },
+   asset(){},remember(){},project(){},report(error){throw error;}
+ };
+ await f.run('StudioPicker.open({single:true},coverStore)');
+ const first=f.document.querySelector('#pk-folder-cards [data-id="template"]'),empty=f.document.querySelector('#pk-folder-cards [data-id="empty"]');
+ const art=first.querySelector('img');
+ assert.equal(first.querySelectorAll('img').length,1);assert.equal(art.getAttribute('src'),'/media/z%20first?thumbnail=1');
+ assert.equal(art.getAttribute('alt'),'');assert.equal(art.getAttribute('loading'),'lazy');
+ assert.equal(empty.querySelector('img'),null);assert.ok(empty.querySelector('.pk-folder-cover svg'));
+ assert.match(first.textContent,/作品模板.*17 张/s);assert.match(empty.textContent,/空文件夹.*0 张/s);
+ art.dispatchEvent(new f.document.defaultView.Event('error',{bubbles:true}));
+ assert.equal(first.querySelector('img'),null);assert.ok(first.querySelector('.pk-folder-cover svg'));
+ first.click();await new Promise(resolve=>setImmediate(resolve));
+ assert.match(f.document.querySelector('#pk-crumbs').textContent,/作品模板/);
+ assert.equal(f.document.querySelector('#pk-folders-sec').hidden,true);
+});
+test('legacy works cover uses the first returned asset only; unrelated suffix updates preserve its decoded node',async()=>{
+ const f=await fixture();
+ f.run(`S.tab='works';S.worksTab='generated';S.coll=null;S.images=[];
+   S.collections=[{id:'c',name:'模板目录',template:'t',image_count:12,active:2,covers:[{thumbnail:'/first'},{thumbnail:'/second'},{thumbnail:'/third'}]},
+     {id:'e',name:'空目录',image_count:0,covers:[]}];renderPage();`);
+ const root=f.document.querySelector('#colls'),card=root.querySelector('[data-id="c"]'),art=card.querySelector('img');
+ assert.equal(root.querySelectorAll('img').length,1);assert.equal(art.getAttribute('src'),'/first');
+ assert.match(card.textContent,/模板目录.*12 张.*2 生成中/s);assert.ok(root.querySelector('[data-id="e"] .cover svg'));
+ f.run(`S.collections[0].covers[1]={thumbnail:'/replacement'};updateWorks();`);
+ assert.equal(card.querySelector('img'),art);
+ art.dispatchEvent(new f.document.defaultView.Event('error',{bubbles:true}));
+ assert.equal(card.querySelector('img'),null);assert.ok(card.querySelector('.cover svg'));
+});
 test('reference picker appends pages without replacing decoded images or losing selection',async()=>{
  const f=await fixture({gallery:true,paginated:true});await f.service.pickerSheet();assert.equal(f.document.querySelectorAll('#pk-grid .pick').length,40);
  const image=f.document.querySelector('#pk-grid img');await clickPersonal(f,'[data-pk="select"][data-id="reference"]');assert.equal(f.document.querySelector('#pk-grid img'),image);
@@ -554,7 +594,7 @@ test('failed task load places retry feedback on the button the user clicked',asy
  const f=await fixture(),realFetch=f.context.fetch;let calls=0,release;const gate=new Promise(resolve=>release=resolve);
  f.context.fetch=async(path,opt={})=>{if(path==='/api/jobs/job'){if(++calls===1)return {ok:false,status:503,json:async()=>({detail:'fixture fail'})};await gate;return {ok:true,json:async()=>makeJob('job')};}return realFetch(path,opt);};
  await f.service.taskInfo('job');const retry=f.document.querySelector('[data-task-retry]');assert.ok(retry);retry.click();await previewTick();
- assert.equal(retry.getAttribute('aria-busy'),'true');assert.ok(retry.querySelector('.action-spinner'));const header=f.document.querySelector('[data-task-refresh]');assert.notEqual(header?.getAttribute('aria-busy'),'true');
+ assert.equal(retry.getAttribute('aria-busy'),'true');assert.equal(retry.textContent,'重新读取');assert.equal(retry.dataset.actionPhase,'press');f.advance(180);assert.equal(retry.dataset.actionPhase,'hold');assert.ok(retry.querySelector('.action-signal'));const header=f.document.querySelector('[data-task-refresh]');assert.notEqual(header?.getAttribute('aria-busy'),'true');
  release();for(let i=0;i<5;i++)await previewTick();assert.equal(calls,2);assert.ok(f.document.querySelector('[data-task-refresh]'));
 });
 test('successful login while backgrounded resumes boot without returning to login',async()=>{
@@ -579,4 +619,13 @@ test('session expiration and relogin reset batch pagination before loading more'
  await assert.rejects(f.service.api('/api/expired'));assert.ok(f.document.querySelector('#login-form'));
  f.document.querySelector('#login-form').dispatchEvent(new f.context.window.Event('submit',{bubbles:true,cancelable:true}));for(let i=0;i<15;i++)await previewTick();assert.equal(f.document.querySelector('#login-form'),null);
  await f.service.action('batch-more',b);assert.deepEqual(batchOffsets.slice(-2),[0,30]);
+});
+
+test('a generation receipt is visual only: a new intentional request can be sent immediately',async()=>{
+  const f=await fixture();f.run('S.composer.prompt="山谷"');
+  const button=f.document.querySelector('#gen');
+  await f.service.generate();assert.equal(button.classList.contains('done'),true);
+  await f.service.generate();
+  assert.equal(f.requests.filter(r=>r.path==='/api/jobs'&&r.method==='POST').length,2);
+  assert.equal(f.flushTimers(1700),1,'only the latest acknowledgement may clear the visual');
 });

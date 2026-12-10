@@ -81,7 +81,7 @@ globalThis.StudioFolders=(function folders(){
   function card(id){
     const f=node(id),cover=f.covers?.[0],kind=f.template_id?'book':'folder';
     const meta=[f.child_count?`${f.child_count} 个子目录`:'',`${f.image_count??0} 张作品`].filter(Boolean).join(' · ');
-    return `<button type="button" class="coll dir-card" data-dir="open" data-id="${esc(id)}"><span class="dir-card-mark" aria-hidden="true">${icon(kind,23)}</span><span class="dir-card-text"><span class="coll-name" title="${esc(f.name)}">${esc(f.name)}</span><span class="coll-meta" title="作品数包含子目录">${esc(meta)}</span></span>${cover?`<img class="dir-card-sample" src="/media/${encodeURIComponent(cover)}?thumbnail=1" loading="lazy" decoding="async" alt="">`:''}</button>`;
+    return `<button type="button" class="coll dir-card" data-dir="open" data-id="${esc(id)}"><span class="dir-card-mark" aria-hidden="true">${icon(kind,23)}</span><span class="dir-card-text"><span class="coll-name" title="${esc(f.name)}">${esc(f.name)}</span><span class="coll-meta" title="作品数包含子目录">${esc(meta)}</span></span>${folderCoverImage(cover,'dir-card-sample')}</button>`;
   }
   function layout(){
     const k=key(),normal=!flow(k);

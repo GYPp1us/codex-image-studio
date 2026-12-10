@@ -7,7 +7,7 @@ const root=path.join(__dirname,'..');
 const port=Number(process.env.STUDIO_QA_PORT||18788),base='http://127.0.0.1:'+port;
 const pause=ms=>new Promise(r=>setTimeout(r,ms));
 async function run(){
-  const index=process.argv.includes('--index');
+  const index=process.argv.includes('--index'),covers=process.argv.includes('--covers');
   const rc2=process.argv.some(arg=>arg==='--rc2'||arg==='--rc3')?require('./rc2-browser.cjs'):null;
   const server=cp.spawn(process.env.STUDIO_QA_PYTHON||'python',['tests/library_browser_fixture.py','--port',String(port),...(rc2?['--rc2']:[]),...(index?['--index']:[])],{cwd:root,windowsHide:true,stdio:['ignore','ignore','inherit']});
   let browser;
@@ -16,7 +16,7 @@ async function run(){
     const safari=process.argv.includes('--webkit');
     browser=await(safari?webkit:chromium).launch(safari?{}:{channel:'chrome',args:['--disable-background-timer-throttling','--disable-renderer-backgrounding']});
     const startup=process.argv.includes('--startup');
-    const context=await browser.newContext({viewport:{width:390,height:844},deviceScaleFactor:1,isMobile:true,hasTouch:true,serviceWorkers:startup?'allow':'block'});
+    const context=await browser.newContext({viewport:covers?{width:480,height:820}:{width:390,height:844},deviceScaleFactor:covers?3:1,isMobile:true,hasTouch:true,serviceWorkers:startup?'allow':'block'});
     await context.addCookies([{name:'studio_session',value:'fixture-local-session',url:base}]);
     if(rc2)await rc2.seed(context,base);
     const page=await context.newPage(),errors=[],posts=[],reads=[];
@@ -51,6 +51,7 @@ async function run(){
     }
     await page.goto(base);await page.locator('#prompt').waitFor();
     assert.ok(!reads.includes('/api/collections')&&!reads.includes('/api/library'),'composer fetched library at startup');
+    if(covers){await require('./library-covers.cjs')(page,base);assert.deepEqual(errors,[]);console.log('Single-cover requests and fallback passed on all four surfaces.');return;}
     if(index){
       const exercise=require('./library-index.cjs'),ids={first:'tpl-A',second:'g196',current:'g195',leaf:'g194',rootLeaf:'g193',paged:'g192'};
       for(const [width,height,reduce] of [[1176,796,false],[390,844,true]]){

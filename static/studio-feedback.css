@@ -1,9 +1,31 @@
-/* Preserve layout and names: replace text at the center, or only the visible icon. */
-[data-pending="1"]{position:relative;cursor:wait!important;opacity:1!important}
-[data-pending="1"]>.action-spinner{position:absolute;left:var(--action-x,50%);top:var(--action-y,50%);width:16px;height:16px;box-sizing:border-box;margin:-8px 0 0 -8px;border:1.8px solid currentColor;border-right-color:transparent;border-radius:50%;animation:action-spin .85s linear infinite;pointer-events:none}
-[data-pending="1"] [data-pending-icon],[data-pending="1"] [data-pending-content]{visibility:hidden!important}
-@keyframes action-spin{to{transform:rotate(360deg)}}
-html.rm .action-spinner,html[data-motion="reduce"] .action-spinner{animation:none;border-style:dotted;opacity:1}
+/* A contact shadow, then a breathing glass seam, not a progress bar.
+   Nothing replaces the label or icon, and the decorative tail never holds the lock. */
+[data-action-anchor]{position:relative}
+:where(button[data-act],button[data-pipe],button[data-pending-key],button.primary,button.secondary):active:where(:not(:disabled):not(:focus-visible)){outline:1px solid color-mix(in srgb,currentColor 28%,transparent);outline-offset:-2px}
+[data-pending="1"]{cursor:progress!important;opacity:1!important}
+.action-signal{position:absolute;inset:0;z-index:1;border-radius:inherit;pointer-events:none!important;color:inherit}
+[data-action-phase="press"]>.action-signal{box-shadow:inset 0 1px 5px currentColor;box-shadow:inset 0 1px 5px color-mix(in srgb,currentColor 18%,transparent)}
+.action-signal::before,.action-signal::after{content:"";position:absolute;bottom:3px;left:50%;transform:translateX(-50%);border-radius:8px;pointer-events:none}
+[data-action-phase="hold"]>.action-signal::before{width:clamp(10px,52%,64px);height:3px;border:1px solid currentColor;opacity:.72}
+[data-action-phase="hold"]>.action-signal::after{width:clamp(5px,20%,23px);height:3px;background:currentColor}
+[data-action-phase="release"]>.action-signal::after,[data-action-phase="accepted"]>.action-signal::after{width:clamp(8px,38%,44px);height:2px;background:currentColor}
+[data-action-phase="accepted"]>.action-signal::after{height:4px;background:none;border-block:1.5px solid currentColor;border-radius:1px}
+[data-action-phase="error"]>.action-signal::after{width:clamp(10px,45%,48px);height:0;border-bottom:3px dashed currentColor;border-radius:0}
+.action-sr,.action-status:not([data-caption]){position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.action-status{pointer-events:none}
+.action-status[data-caption]{position:fixed;z-index:95;padding:4px 9px;white-space:nowrap;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--ink);font-size:12px;font-weight:550;line-height:1.4;box-shadow:0 2px 6px rgb(0 0 0 / .14)}
+@media(prefers-reduced-motion:no-preference){
+  html:not(.rm):not([data-motion="reduce"]) [data-action-phase="hold"]>.action-signal::after{animation:action-breathe 1.25s ease-in-out infinite alternate}
+  html:not(.rm):not([data-motion="reduce"]) :is([data-action-phase="release"],[data-action-phase="accepted"])>.action-signal{animation:action-release .3s var(--e-exit,ease-out) both}
+}
+@keyframes action-breathe{from{transform:translateX(-50%) scaleX(.68);opacity:.65}to{transform:translateX(-50%) scaleX(1.26);opacity:1}}
+@keyframes action-release{from{opacity:.85}to{opacity:0}}
+@media(forced-colors:active){
+  [data-pending="1"]{color:ButtonText}
+  [data-action-phase="press"]>.action-signal{outline:1px solid ButtonText;outline-offset:-2px}
+  .action-signal::after{forced-color-adjust:none;color:ButtonText}
+  .action-status[data-caption]{background:Canvas;color:CanvasText;border-color:CanvasText}
+}
 .switch.on,.pick.on .ck,.pill-btn.strong,.primary,.gen-btn,.qe-sheet .qe-send,.fx-row.on .fx-ck,.hit.on .hc{background:var(--sage-ink);color:var(--on-accent,#fffefa)}
 .switch.on::after{background:var(--on-accent,#fffefa)}
 .opt.on{border-color:var(--sage-ink);box-shadow:inset 0 0 0 1px var(--sage-ink);color:var(--sage-ink)}

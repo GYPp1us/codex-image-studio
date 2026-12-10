@@ -363,10 +363,12 @@ const StudioService=(()=>{
     try{result=await post(path,body);}
     catch(error){if(tracked){if(error.status&&error.status<500)pendingGeneration=null;else network.check(true);}throw error;}
     if(tracked)pendingGeneration=null;holdBadge();onAccepted?.(result);try{await refreshData();}catch(error){syncFailed();toast('任务已提交，等待更新状态');}return result;}
-  async function generate(){if(!S.composer.prompt.trim()){toast('先写下画面要求');$('#prompt')?.focus();return;}const btn=$('#gen');if(btn?.disabled||btn?.classList.contains('done')||StudioFeedback.busy('generate'))return;
+  let generateReceiptTimer;
+  async function generate(){if(!S.composer.prompt.trim()){toast('先写下画面要求');$('#prompt')?.focus();return;}const btn=$('#gen');if(btn?.disabled||StudioFeedback.busy('generate'))return;
     if(StudioQuickSettings.source()==='api'&&!StudioChannels.selected()&&!StudioImageProvider.current().configured){StudioImageProvider.open();return;}
+    clearTimeout(generateReceiptTimer);btn?.classList.remove('done');
     const input=jobInput();
-    return StudioFeedback.run('generate',btn,()=>submit('/api/jobs',input,()=>{if(!btn.isConnected)return;$('#gen-done').textContent=`已加入 ${input.count} 张`;btn.classList.add('done');flyDot(btn,$('.tab[data-tab="queue"] .ti'));setTimeout(()=>btn.classList.remove('done'),1700);}));}
+    return StudioFeedback.run('generate',btn,()=>submit('/api/jobs',input,()=>{if(!btn.isConnected)return;$('#gen-done').textContent=`已加入 ${input.count} 张`;btn.classList.add('done');flyDot(btn,$('.tab[data-tab="queue"] .ti'));generateReceiptTimer=setTimeout(()=>btn.classList.remove('done'),1700);}));}
   async function sendQuick(id,text){if(!text?.trim()||StudioFeedback.busy('quick:'+id))return false;return StudioFeedback.run('quick:'+id,null,async()=>{const result=await submit(`/api/assets/${id}/quick-edit`,{prompt:text.trim(),...(S.composer.imageBackend?{image_backend:S.composer.imageBackend}:{}),spec:{ratio:ratio(S.composer.ratio),size:size(S.composer.size)}});toast('速改已加入任务',{action:'查看任务',run:()=>goBatch(result.batch_id)});return true;});}
   function reroll(id,button=null){const key='reroll:'+id;if(StudioFeedback.busy(key))return false;return StudioFeedback.run(key,button,async()=>{await rerollRequest(id);return true;});}
   async function rerollRequest(id){const im=assets.get(id),data=await api('/api/assets/'+id+'/info'),j=data.job;if(!j)throw new Error('这张图片没有生成记录，请用作参考图创作');
@@ -393,14 +395,14 @@ const StudioService=(()=>{
     const revision=++state.revision;state.value=value;state.inputs.add(input);input.setAttribute('aria-busy','true');
     let status=fieldStatus.get(input);
     if(!status){status=document.createElement('button');status.type='button';status.className='field-save-state';status.setAttribute('aria-live','polite');input.insertAdjacentElement('afterend',status);fieldStatus.set(input,status);status.onclick=()=>editImage(input).catch(report);}
-    status.disabled=true;status.classList.remove('error');status.innerHTML='<span class="spin"></span>正在保存…';
+    status.disabled=true;status.classList.remove('error');status.dataset.savePhase='pending';status.textContent='正在保存…';
     const request=state.tail.catch(()=>{}).then(async()=>{
       try{
         const result=await api('/api/assets/'+id,{method:'PATCH',body:{[field]:value}}),asset=assets.get(id);if(asset)asset[field]=result[field];projectImages();
-        if(revision===state.revision){for(const element of state.inputs){const current=element.value===value,indicator=fieldStatus.get(element);if(indicator){indicator.textContent=current?'已保存':'尚有修改 · 点击保存';indicator.classList.remove('error');indicator.disabled=current;}if(current)element.value=result[field];}}
+        if(revision===state.revision){for(const element of state.inputs){const current=element.value===value,indicator=fieldStatus.get(element);if(indicator){indicator.dataset.savePhase=current?'saved':'unsaved';indicator.textContent=current?'已保存':'尚有修改 · 点击保存';indicator.classList.remove('error');indicator.disabled=current;}if(current)element.value=result[field];}}
         return result;
       }catch(error){
-        if(revision===state.revision){for(const element of state.inputs){const indicator=fieldStatus.get(element);if(indicator){indicator.textContent='保存失败 · 点击重试';indicator.classList.add('error');indicator.disabled=false;}}throw error;}
+        if(revision===state.revision){for(const element of state.inputs){const indicator=fieldStatus.get(element);if(indicator){indicator.dataset.savePhase='error';indicator.textContent='保存失败 · 点击重试';indicator.classList.add('error');indicator.disabled=false;}}throw error;}
       }finally{
         if(revision===state.revision){for(const element of state.inputs)element.setAttribute('aria-busy','false');if(fieldWrites.get(key)===state)fieldWrites.delete(key);}
       }
@@ -629,7 +631,7 @@ const StudioService=(()=>{
   function appearanceHTML(){return `<div class="s-row col">${lbl('主题色','选中项、开关与强调色')}<div class="accent-options">${['#5d7350','#3973bf','#8362b1','#bb5277','#b16b2d','#26807b'].map(color=>`<button class="accent-swatch" data-act="accent-set" data-color="${color}" data-layout="--swatch:${color}" aria-label="主题色 ${color}" aria-pressed="${S.settings.appearance.accent.toLowerCase()===color}">${icon('check',16)}</button>`).join('')}<label class="accent-custom">自定义<input type="color" id="accent-custom" aria-label="自定义主题色" value="${S.settings.appearance.accent}"></label></div><span class="accent-sample">已选择 · <span id="accent-value">${S.settings.appearance.accent}</span></span></div>`;}
   function materialHTML(){
     const mode=globalThis.StudioGlassDesign?.mode();
-    return mode ? `<div class="s-row col">${lbl('材质预览','只影响当前地址；实体模式立即停用折射。')}<div class="material-mode" role="group" aria-label="材质预览">${[['glass','玻璃'],['solid','实体']].map(([key,label])=>`<button type="button" data-act="material-mode" data-mode="${key}" aria-pressed="${key===mode}">${label}</button>`).join('')}</div></div>` : '';
+    return mode ? `<div class="s-row col">${lbl('材质预览','只影响当前地址；实体模式立即停用折射。')}<div class="material-mode" role="group" aria-label="材质预览">${[['glass','玻璃'],['solid','实体']].map(([key,label])=>`<button type="button" data-act="material-mode" data-mode="${key}" aria-pressed="${key===mode}">${label}</button>`).join('')}</div></div>`+(globalThis.StudioCardWallpaper?.controlsHTML()||'') : '';
   }
   function paintAccent(){for(const el of $$('[data-act="accent-set"]'))el.setAttribute('aria-pressed',String(el.dataset.color===S.settings.appearance.accent));const input=$('#accent-custom');if(input)input.value=S.settings.appearance.accent;const label=$('#accent-value');if(label)label.textContent=S.settings.appearance.accent;}
   function settingsHTML(){const st=S.settings,ef=(models.find(m=>m.id===config.model)?.efforts||[config.effort]).map(v=>[v,v]),qef=(models.find(m=>m.id===(st.quick.model||config.model))?.efforts||[st.quick.effort]).map(v=>[v,v]);
