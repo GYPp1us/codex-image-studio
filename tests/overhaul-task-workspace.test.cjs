@@ -570,7 +570,7 @@ test('avatar reset provides a real pending label and prevents repeat actions',as
   const editor=f.document.querySelector('.avatar-editor'),button=editor.querySelector('.avatar-remove'),save=editor.querySelector('.avatar-save');button.click();await tick();button.click();await tick();
   const calls=f.requests.filter(r=>r.path==='/api/account/avatar'&&r.method==='DELETE').length;
   assert.equal(button.disabled,true);assert.equal(button.dataset.pending,'1');assert.equal(button.textContent,'恢复默认头像');
-  assert.equal(button.querySelectorAll('.action-signal').length,1);assert.equal(save.textContent,'保存头像');assert.equal(save.disabled,true);
+  assert.equal(button.querySelectorAll('.action-signal').length,0);assert.equal(save.textContent,'保存头像');assert.equal(save.disabled,true);
   release();await tick();await tick();assert.equal(calls,1);assert.equal(button.hasAttribute('data-pending'),false);assert.equal(save.disabled,true);
 });
 

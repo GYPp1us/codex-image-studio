@@ -416,7 +416,7 @@ const StudioPicker=(()=>{
           const image=store.remember(data.asset);store.project();count++;if(single){await choose(image.id);return;}if(selected.size<cap)selected.add(image.id);
         }
         if(!disposed&&count){tab='lib';pages.lib={ids:[],offset:0,total:0,ready:false,busy:false,error:false,filter:'all'};scroll.scrollTop=0;await load('lib');toast(`已上传 ${count} 张，可预览后加入`);}
-      });}catch(error){if(!disposed)store.report(error);}finally{uploading=false;uploadController=null;file.value='';paint();}
+      },{pendingText:'正在上传参考图…'});}catch(error){if(!disposed)store.report(error);}finally{uploading=false;uploadController=null;file.value='';paint();}
     });
     if(typeof IntersectionObserver!=='undefined'){observer=new IntersectionObserver(entries=>{if(entries.some(x=>x.isIntersecting)&&!pages[tab].error)load();},{root:scroll,rootMargin:'160px'});observer.observe(more);}
     const visibility=()=>{if(!document.hidden&&pages[tab].error)load();};document.addEventListener('visibilitychange',visibility);

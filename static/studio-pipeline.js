@@ -1013,7 +1013,7 @@ const StudioPipeline = (() => {
           if (typeof holdBadge === "function") holdBadge();
         }
         return res;
-      }, {receipt: result => flyToQueue && result === true ? "已加入任务队列" : ""});
+      }, {pendingText: flyToQueue ? "正在提交编排…" : undefined, receipt: result => flyToQueue && result === true ? "已加入任务队列" : ""});
     }
     return Promise.resolve().then(fn);
   }

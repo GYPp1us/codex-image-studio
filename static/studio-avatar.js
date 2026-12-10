@@ -12,7 +12,7 @@ const StudioAvatar=(()=>{
       Object.assign(preview.style,{width:image.naturalWidth*scale+'px',height:image.naturalHeight*scale+'px',transform:`translate(-50%,-50%) translate3d(${x}px,${y}px,0)`});
     }
     function pending(value){busy=value;save.disabled=value||!image;$('.avatar-choose',L).disabled=value;const remove=$('.avatar-remove',L);if(remove)remove.disabled=value;}
-    const run=(button,work)=>typeof StudioFeedback!=='undefined'?StudioFeedback.run(key,button,work,{immediate:true}):work();
+    const run=(button,work)=>typeof StudioFeedback!=='undefined'?StudioFeedback.run(key,button,work,{immediate:true,pendingText:button===save?'正在保存头像…':'正在恢复默认头像…'}):work();
     $('.avatar-choose',L).onclick=()=>file.click();
     file.onchange=()=>{
       const chosen=file.files?.[0];if(!chosen)return;file.value='';error.textContent='';

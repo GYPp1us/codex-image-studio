@@ -107,7 +107,7 @@ const StudioTasks=(()=>{
       const log=await c.adapter.api(`/api/jobs/${c.id}/log`);if(!alive(c))return;
       c.logLoaded=true;const raw=String(log.text||'');c.el.querySelector('[data-log-raw]').textContent=raw;
       c.el.querySelector('[data-log-content]').textContent=raw.trim()?raw.split('\n').map(formatLogLine).join('\n'):'暂无日志';
-    });}catch(error){
+    },{pendingText:'正在读取日志…'});}catch(error){
       if(!alive(c))return;
       const missing=error?.status===404||/not found|不存在/i.test(String(error?.message||''));
       c.el.querySelector('[data-log-content]').textContent=missing?'本次任务未产生独立 CLI 日志。可展开「调用参数」查看请求与回显。':error.message;
@@ -164,7 +164,7 @@ const StudioTasks=(()=>{
     return StudioFeedback.run('task-refresh:'+c.id,button||c.el.querySelector('[data-task-refresh]'),async()=>{
       const job=await fetchJob(c);if(!alive(c))return;
       c.job=job;c.adapter.accept(job);const position=c.el.querySelector('.scroll')?.scrollTop||0;mount(c,false);c.el.querySelector('.scroll').scrollTop=position;
-    });
+    },{pendingText:'正在读取任务…'});
   }
   async function open(id,adapter,{showLog=false}={}){
     if(current&&alive(current)&&current.id===id){if(showLog)jump(current,'task-logs');return current.el;}

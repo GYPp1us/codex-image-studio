@@ -269,7 +269,7 @@ function upModeHTML(){const u=S.upc;return `${topBar("创作",modeSeg())}
   <section class="card" id="up-requirements-card"><div class="card-head"><span class="label">任务统一要求</span><span class="muted small">各级一致</span></div><textarea class="input" id="cu-inj" rows="2" maxlength="12000" placeholder="统一细节、材质与画风，留空按原图保真增强">${esc(u.inj)}</textarea>${StudioUpscalePrompts.entry('upscale')}</section>
   <p class="note" data-layout="margin:0 4px">每级逐块补绘并行进行，通过验收才进入下一级；失败会保留已完成的块，可在任务里选块重绘。</p>
 </div>
-<div class="gen-bar"><button class="bp hide" id="bp" data-act="bp"></button>${glassDesignOn()?'<div class="glass-compose-dock">':''}<div class="sum static"><span class="st"><b id="sum1"></b><span id="sum2"></span></span></div><button class="gen-btn" id="gen" data-act="up-start"><span class="lab a">开始超分${icon("arrow",18)}</span><span class="lab b" aria-hidden="true">${icon("check",18)}<span id="gen-done">已加入</span></span></button>${glassDesignOn()?'</div>':''}</div>`;}
+<div class="gen-bar">${composerReportHTML()}${glassDesignOn()?'<div class="glass-compose-dock">':''}<div class="sum static"><span class="st"><b id="sum1"></b><span id="sum2"></span></span></div>${composerSubmitHTML('up-start','开始超分')}${glassDesignOn()?'</div>':''}</div>`;}
 function planHTML(...args){return StudioService.planHTML(...args);}
 function setHTML(el,h){if(el&&el.dataset.h!==h){if(typeof StudioProgress!=='undefined')StudioProgress.preserve(el,()=>{el.innerHTML=h;});else el.innerHTML=h;el.dataset.h=h;}}
 function syncChannelSlot(){
@@ -285,8 +285,9 @@ function updateUpCreate(){
     :`<button class="cu-empty" data-act="cu-pick">${icon("imgplus",26)}<b>选择要超分的图片</b><span>作品、参考图库，或从相册上传</span></button><div class="cu-recent-h">最近作品 · 点一下即可选中</div><div class="cu-recent">${S.images.slice(0,10).map(i=>`<button data-act="cu-src" data-id="${i.id}" aria-label="${esc(i.name)}"><img src="${src(i)}" alt=""></button>`).join("")}</div>`);
   setHTML($("#cu-change"),im?`${icon("refresh",16)}更换`:`${icon("imgplus",16)}选择`);
   setHTML($("#cu-plan"),im?planHTML(im,u.factor):`<div class="up-plan"><div><span class="muted">选好原图后，这里显示每级尺寸与调用预算</span></div></div>`);
-  if(im){const m=makeUp(im,u.factor,"");$("#gen").disabled=!m;$("#sum1").textContent=`${u.factor} · ${FACTORS[u.factor]} 级`;$("#sum2").textContent=m?`→ ${m.levels.at(-1).to.join("×")} · ${m.calls} 次调用`:"正在计算切图预算…";}
-  else{$("#sum1").textContent=`${u.factor} 超分`;$("#sum2").textContent="尚未选择原图";}
+  const busy=StudioFeedback.busy("action:up-start:");
+  if(im){const m=makeUp(im,u.factor,"");$("#gen").disabled=busy||!m;$("#sum1").textContent=`${u.factor} · ${FACTORS[u.factor]} 级`;$("#sum2").textContent=m?`→ ${m.levels.at(-1).to.join("×")} · ${m.calls} 次调用`:"正在计算切图预算…";}
+  else{$("#gen").disabled=true;$("#sum1").textContent=`${u.factor} 超分`;$("#sum2").textContent="尚未选择原图";}
   const seg=$("#mode-seg");if(seg&&!seg.dataset.ready){placeInd(seg,true);seg.dataset.ready=1;}
   updBp();
 }
@@ -313,10 +314,10 @@ function genHTML(){const c=S.composer;return `${topBar("创作",modeSeg())}
 </div>
 <aside class="landscape-only landscape-parameters" id="landscape-parameters"></aside>
 <div class="gen-bar">
-  <button class="bp hide" id="bp" data-act="bp"></button>
+  ${composerReportHTML()}
   ${glassDesignOn()?'<div class="glass-compose-dock">':''}
   <button class="sum" data-act="params"><span class="st"><b id="sum1"></b><span id="sum2"></span></span>${icon("sliders",18)}</button>
-  <button class="gen-btn" id="gen" data-act="generate"><span class="lab a">生成${icon("arrow",18)}</span><span class="lab b" aria-hidden="true">${icon("check",18)}<span id="gen-done">已加入</span></span></button>
+  ${composerSubmitHTML('generate','生成')}
   ${glassDesignOn()?'</div>':''}
 </div>`;}
 function bigrams(s){s=s.replace(/[\s，。,.、·]/g,"");const o=new Set();for(let i=0;i<s.length-1;i++)o.add(s.slice(i,i+2));return o;}
@@ -377,12 +378,59 @@ function updateCreate(){
   updBp();
   if(typeof StudioQuickSettings!=='undefined')StudioQuickSettings.render();
 }
+const composerOutcomes={gen:null,up:null};
+function composerSubmitHTML(action,label){
+  return `<button type="button" class="gen-btn" id="gen" data-act="${action}" data-wait-copy="提交中…"><span class="lab">${label}${icon("arrow",18)}</span></button>`;
+}
+function composerReportHTML(){
+  return `<div class="composer-report bp hide" id="bp" aria-label="提交与任务状态">
+    <div class="composer-report-row" id="composer-receipt" hidden>
+      <span class="composer-report-copy"><b class="composer-report-title"></b><small class="composer-report-detail"></small></span>
+      <button type="button" class="link-btn" data-act="compose-receipt" aria-label="查看本批任务" hidden>看这批${icon("chevr",14)}</button>
+    </div>
+    <div class="composer-report-row" id="composer-queue" hidden>
+      <span class="composer-report-copy"><b class="composer-report-title"></b></span>
+      <button type="button" class="link-btn" data-act="bp" aria-label="打开任务队列">全部任务${icon("chevr",14)}</button>
+    </div>
+  </div>`;
+}
+function setComposerOutcome(mode,outcome){
+  composerOutcomes[mode]=outcome;
+  const announcement=$("#composer-announcement");
+  if(announcement)announcement.textContent=outcome?[mode==="up"?"超分":"生图",outcome.title,outcome.detail].filter(Boolean).join("："):"";
+  updBp();
+}
 function updBp(){
-  const act=S.batches.filter(b=>b.tasks.some(t=>t.status==="queued"||t.status==="running")),bp=$("#bp");
-  if(act.length){const n=act.reduce((s,b)=>s+b.tasks.filter(t=>t.status==="queued"||t.status==="running").length,0),b=act[0];
-    const h=`<span class="spin"></span><span><b>${n} 项进行中</b>${act.length>1?` · ${act.length} 批`:""}</span>${segBar(act.flatMap(x=>x.tasks.flatMap(units)),48)}<span class="to">${esc(coll(b.coll)?.name||"")}${icon("chevr",14)}</span>`;
-    if(bp.dataset.h!==h){bp.innerHTML=h;bp.dataset.h=h;}bp.dataset.coll=b.coll;bp.classList.remove("hide");}
-  else bp.classList.add("hide");
+  const bp=$("#bp");if(!bp)return;
+  const receipt=$("#composer-receipt",bp),queue=$("#composer-queue",bp),outcome=composerOutcomes[S.mode];
+  const subtitle=$(".composer-report-detail",receipt),link=$("button",receipt);
+  const busy=StudioFeedback.busy(S.mode==="up"?"action:up-start:":"generate");
+  const title=outcome?(busy?"上次 · ":"")+outcome.title:"";
+  if($("b",receipt).textContent!==title)$("b",receipt).textContent=title;
+  if(subtitle.textContent!==(outcome?.detail||""))subtitle.textContent=outcome?.detail||"";
+  subtitle.hidden=!outcome?.detail;
+  link.hidden=!outcome?.batchId;
+  receipt.dataset.tone=outcome?.tone||"";
+  receipt.hidden=!outcome;
+  const counts={running:0,queued:0,retrying:0};
+  for(const b of S.batches)for(const t of b.tasks){
+    const state=t.raw?.status||t.status;
+    if(Object.hasOwn(counts,state))counts[state]++;
+  }
+  const text=[[counts.running,"运行中"],[counts.queued,"排队"],[counts.retrying,"待重试"]]
+    .filter(([n])=>n).map(([n,label])=>`${n} ${label}`).join(" · ");
+  if($("b",queue).textContent!==text)$("b",queue).textContent=text;
+  queue.hidden=!text;
+  bp.classList.toggle("hide",receipt.hidden&&queue.hidden);
+}
+async function openComposerReceipt(){
+  const id=composerOutcomes[S.mode]?.batchId;
+  if(!id)return;
+  if(S.batches.some(b=>b.id===id))return goBatch(id);
+  S.filter="active";await go("queue");
+  // A write receipt can arrive before the first list snapshot that contains its batch.
+  try{await StudioService.refreshTasks();}catch{return;}
+  if(S.tab==="queue"&&S.batches.some(b=>b.id===id))return goBatch(id);
 }
 
 /* ---------- works ---------- */
@@ -1261,7 +1309,8 @@ app.addEventListener("click",async e=>{
     case"dv-keep":S.composer.ack=true;updateInto();break;
     case"pick-refs":pickerSheet();break;
     case"rm-ref":{const el=a.closest(".ref");await el.animate([{opacity:1,transform:"scale(1)"},{opacity:0,transform:"scale(.7)"}],{duration:D(180),easing:E.exit,fill:"forwards"}).finished;S.composer.refs=S.composer.refs.filter(x=>x!==id);refresh();break;}
-    case"bp":openColl(a.dataset.coll);break;
+    case"bp":S.filter="active";go("queue");break;
+    case"compose-receipt":openComposerReceipt();break;
     case"coll":openColl(id);break;
     case"coll-back":back();break;
     case"open-coll":await closeOverlays();if(S.coll===id&&S.tab==="works")break;if(S.coll){S.coll=null;}openColl(id);break;

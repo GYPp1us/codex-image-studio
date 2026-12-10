@@ -9,16 +9,19 @@
   const selector=roles.map(([,s])=>s).join(',');
   const actionable='button,a[href],input,select,textarea,summary,label,[role=button],[role=slider],[contenteditable=true],[data-act],[data-pipe],[data-dir],[data-pk],[data-task-jump]';
   const clamp=(n,min,max)=>Math.min(max,Math.max(min,n));
-  let app,overlay,context,active,press,queued=0,latest,blockClick;
+  let app,rim,active,press,blockClick;
   const returns=new WeakMap();
   const enabled=()=>root.dataset.material==='glass'&&!root.classList.contains('rm')&&!media.matches;
   function mark(n){
     if(n.nodeType!==1)return;
-    const set=el=>{if(!el.hasAttribute('data-card-plane')&&!el.parentElement?.closest('[data-card-plane]'))el.dataset.cardPlane=roles.find(([,s])=>el.matches(s))[0];};
+    const set=el=>{
+      if(!el.hasAttribute('data-card-plane')&&!el.parentElement?.closest('[data-card-plane]'))el.dataset.cardPlane=roles.find(([,s])=>el.matches(s))[0];
+      if(el.hasAttribute('data-card-plane'))rim?.observe(el);
+    };
     if(n.matches(selector))set(n);n.querySelectorAll(selector).forEach(set);
   }
   function installMark(){
-    const obs=new MutationObserver(rs=>{for(const r of rs)for(const n of r.addedNodes)mark(n);});
+    const obs=new MutationObserver(rs=>{for(const r of rs)for(const n of r.addedNodes)mark(n);rim?.sync();});
     for(const id of ['page','screens']){const n=document.getElementById(id);if(n){mark(n);obs.observe(n,{childList:true,subtree:true});}}
   }
   const cardAt=e=>e.target.closest?.('[data-card-plane]');
@@ -29,8 +32,8 @@
     clearTimeout(returns.get(card));card.dataset.cardFeel=phase;returns.set(card,setTimeout(()=>{if(card.dataset.cardFeel===phase)delete card.dataset.cardFeel;returns.delete(card);},350));
   }
   function stop(){
-    if(queued)cancelAnimationFrame(queued);queued=0;latest=null;press=null;
-    neutral(active);active=null;overlay?.removeAttribute('data-drawn');
+    press=null;
+    if(active){neutral(active);active=null;rim?.pose(null,335);}
   }
   function coordinates(card,e){
     const r=card.getBoundingClientRect();
@@ -47,46 +50,11 @@
     card.style.setProperty('--card-ax',((.5-v)*1.6*amount).toFixed(2)+'deg');
     card.style.setProperty('--card-sx',(size+stretch).toFixed(4));card.style.setProperty('--card-sy',(size-stretch*.30).toFixed(4));
     card.dataset.cardFeel=type;
-    latest={card,type,u,v};if(!queued)queued=requestAnimationFrame(draw);
-  }
-  // The backing bitmap is sampled in viewport coordinates, bent toward the
-  // surface normal at the rounded rim. No canvas per row; no readback of UI or API images.
-  function draw(){
-    queued=0;const f=latest;if(!f||!enabled()||!f.card.isConnected)return stop();
-    const im=globalThis.StudioCardWallpaper?.source(),r=f.card.getBoundingClientRect(),frame=(f.card.closest('#screens>.screen')||app).getBoundingClientRect(),ar=app.getBoundingClientRect();
-    if(!im||r.width<8||r.height<8||!ar.width||!ar.height){overlay?.removeAttribute('data-drawn');return;}
-    if(!overlay){overlay=document.createElement('canvas');overlay.className='card-optics';overlay.setAttribute('aria-hidden','true');app.append(overlay);try{context=overlay.getContext('2d');}catch{}}
-    if(!context)return;
-    const k=Math.min(1,396/r.width,226/r.height),w=Math.max(2,Math.round(r.width*k)),h=Math.max(2,Math.round(r.height*k));
-    if(overlay.width!==w)overlay.width=w;if(overlay.height!==h)overlay.height=h;
-    const appScale=ar.width/app.offsetWidth||1;
-    overlay.style.width=r.width/appScale+'px';overlay.style.height=r.height/appScale+'px';
-    overlay.style.left=(r.left-ar.left)/appScale+'px';overlay.style.top=(r.top-ar.top)/appScale+'px';
-    const radius=Math.min(r.width/2,r.height/2,parseFloat(getComputedStyle(f.card).borderTopLeftRadius)||18);
-    const s=Math.max(frame.width/im.width,frame.height/im.height),ox=(frame.width-s*im.width)/2,oy=(frame.height-s*im.height)/2;
-    const force={hover:4,action:8,blank:12,stretch:22}[f.type],width=Math.min(17,radius*.72);
-    const pic=context.createImageData(w,h),out=pic.data,d=im.data,cx=r.width/2,cy=r.height/2;
-    const dark=root.dataset.theme==='dark',base=dark?[23,34,32]:[242,247,241],tone=dark?.48:.30;
-    for(let y=0;y<h;y++)for(let x=0;x<w;x++){
-      const px=(x+.5)*r.width/w,py=(y+.5)*r.height/h;
-      // Skip the interior before evaluating the rounded-rect distance or sampling pixels.
-      if(px>radius+width&&px<r.width-radius-width&&py>width&&py<r.height-width)continue;
-      const dx=Math.abs(px-cx)-(cx-radius),dy=Math.abs(py-cy)-(cy-radius),ax=Math.max(0,dx),ay=Math.max(0,dy);
-      const n=Math.hypot(ax,ay),sd=n+Math.min(Math.max(dx,dy),0)-radius;
-      if(sd>0||sd < -width)continue;
-      const edge=1+sd/width,near=1-Math.min(1,Math.hypot(px/r.width-f.u,py/r.height-f.v));
-      const lift=Math.sin(edge*Math.PI*.78)*force*(.4+.6*near);
-      const nx=n?ax/n:dx>dy?1:0,ny=n?ay/n:dy>=dx?1:0;
-      const ix=clamp(Math.round((r.left-frame.left+px-ox-Math.sign(px-cx)*nx*lift)/s),0,im.width-1),
-            iy=clamp(Math.round((r.top-frame.top+py-oy-Math.sign(py-cy)*ny*lift)/s),0,im.height-1);
-      const a=(iy*im.width+ix)*4,b=(y*w+x)*4;
-      for(let c=0;c<3;c++)out[b+c]=d[a+c]*(1-tone)+base[c]*tone;
-      out[b+3]=Math.round(235*edge*(.5+.5*near));
-    }
-    context.putImageData(pic,0,0);overlay.dataset.drawn=f.type;
+    rim?.pose({card,type,u,v},isStretch?65:130);
   }
   function start(){
-    app=document.getElementById('app');if(!app||!root.dataset.material)return;installMark();
+    app=document.getElementById('app');if(!app||!root.dataset.material)return;
+    rim=globalThis.StudioCardRim?.create(app);installMark();
     // Blurring the composer normally restores one full tab-bar of bottom space.
     // Hold that geometry from the press until the native click hits its original dock button.
     let dockPointer=null,dockTimer;

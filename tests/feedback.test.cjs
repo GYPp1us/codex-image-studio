@@ -26,7 +26,7 @@ test('immediate single flight: starts synchronously during activation and restor
   const task=f.feedback.run('share',b,()=>{calls++; reentrant=f.feedback.run('share',b,()=>calls++);throw Error('failed');},{immediate:true});
   assert.strictEqual(reentrant,task);assert.equal(calls,1);assert.equal(b.dataset.actionPhase,'press');assert.equal(b.getAttribute('aria-busy'),'true');
   await assert.rejects(task,/failed/);assert.equal(f.feedback.busy('share'),false);assert.equal(b.disabled,true);assert.equal(b.getAttribute('aria-busy'),'false');
-  assert.equal(b.dataset.actionPhase,'error');assert.match(f.status.textContent,/分享：未能完成/);f.advance(1100);assert.equal(b.dataset.actionPhase,undefined);
+  assert.equal(b.dataset.actionPhase,undefined);assert.match(f.status.textContent,/分享：未能完成/);f.advance(1100);assert.equal(b.dataset.actionPhase,undefined);
 });
 test('cached response settles immediately: no hold, flash, delayed unlock or stale timer',async()=>{
   const f=fixture('<button>保存</button>'),b=f.button;let calls=0;
@@ -44,9 +44,9 @@ test('very common intermediate delay: same label, same SVG and children, just th
     f.advance(179);assert.equal(b.dataset.actionPhase,'press');f.advance(1);assert.equal(b.dataset.actionPhase,'hold');
     assert.deepEqual([...b.childNodes].filter(n=>!n.classList?.contains('action-signal')),children);
     assert.equal(b.getAttribute('aria-label'),'保存文件');assert.equal(b.querySelector('[data-pending-icon],[data-pending-content],.action-spinner'),null);
-    assert.equal(b.querySelectorAll(':scope > .action-signal').length,1);assert.equal(b.lastElementChild.getAttribute('aria-hidden'),'true');
+    assert.equal(b.querySelectorAll(':scope > .action-signal').length,0);
     assert.equal(f.document.querySelectorAll('[aria-busy=true]').length,1);assert.equal(f.status.textContent,'');
-    g.resolve();await task;assert.equal(b.disabled,false);assert.equal(b.dataset.actionPhase,'release');listeners.dispatchEvent(new f.window.Event('click'));assert.equal(clicks,1);
+    g.resolve();await task;assert.equal(b.disabled,false);assert.equal(b.dataset.actionPhase,undefined);listeners.dispatchEvent(new f.window.Event('click'));assert.equal(clicks,1);
     f.advance(300);assert.equal(b.dataset.actionPhase,undefined);assert.equal(b.querySelector('.action-signal'),null);
   }
 });
@@ -55,23 +55,23 @@ test('long hold: label stays editable, screen-reader status lives outside the co
   const task=f.feedback.run('generate',b,()=>g.promise);await tick();
   f.advance(1099);assert.equal(f.status.textContent,'');f.advance(1);assert.equal(f.status.textContent,'生成：正在处理…');
   assert.equal(b.contains(f.status),false);assert.equal(b.getAttribute('aria-label'),null);
-  b.innerHTML='<b>新的状态</b>';f.notify(b,[b.firstChild]);assert.equal(b.querySelector('b').textContent,'新的状态');assert.ok(b.querySelector('.action-signal'));
-  g.resolve(undefined);await task;assert.equal(f.status.textContent,'生成：等待结束');assert.equal(b.disabled,false);assert.equal(b.dataset.actionPhase,'release');
+  b.innerHTML='<b>新的状态</b>';f.notify(b,[b.firstChild]);assert.equal(b.querySelector('b').textContent,'新的状态');assert.equal(b.querySelector('.action-signal'),null);
+  g.resolve(undefined);await task;assert.equal(f.status.textContent,'生成：等待结束');assert.equal(b.disabled,false);assert.equal(b.dataset.actionPhase,undefined);
 });
 test('only confirmed business receipts produce affirmative feedback; false, null, swallowed error and abort never do',async()=>{
-  for(const [value,expect] of [[{batch_id:'1'},'accepted'],[false,undefined],[null,'release'],[undefined,'release'],[{},'release'],['abort',undefined]]){
+  for(const value of [{batch_id:'1'},false,null,undefined,{},'abort']){
     const f=fixture('<button>生成</button>'),g=gate(),b=f.button;
     const task=f.feedback.run('send',b,()=>g.promise,{receipt:r=>r?.batch_id?'已加入任务队列':''});await tick();f.advance(1100);
     if(value==='abort'){const failed=assert.rejects(task,{name:'AbortError'});g.reject(Object.assign(Error('cancel'),{name:'AbortError'}));await failed;}
     else{g.resolve(value);assert.equal(await task,value);}
-    assert.equal(b.disabled,false);assert.equal(b.dataset.actionPhase,expect);
-    assert.equal(f.status.textContent.includes('已加入任务队列'),expect==='accepted');assert.doesNotMatch(f.status.textContent,/生成成功|生成完成/);
+    assert.equal(b.disabled,false);assert.equal(b.dataset.actionPhase,undefined);
+    assert.equal(f.status.textContent.includes('已加入任务队列'),!!value?.batch_id);assert.doesNotMatch(f.status.textContent,/生成成功|生成完成/);
   }
 });
-test('failure unlocks immediately, permits retry without waiting for decoration, and a stale tail cannot clear retry',async()=>{
+test('failure unlocks immediately, permits retry and cannot leave an old outcome decorating the new wait',async()=>{
   const f=fixture('<button>重试</button>'),b=f.button,g=gate();
   await assert.rejects(f.feedback.run('retry',b,()=>Promise.reject(Error('503'))),/503/);
-  assert.equal(b.dataset.actionPhase,'error');assert.equal(b.disabled,false);
+  assert.equal(b.dataset.actionPhase,undefined);assert.equal(b.disabled,false);
   const second=f.feedback.run('retry',b,()=>g.promise);f.advance(1200);
   assert.equal(b.dataset.actionPhase,'hold');assert.equal(b.disabled,true);assert.equal(f.status.textContent,'重试：正在处理…');
   g.resolve(false);await second;assert.equal(b.disabled,false);assert.equal(b.dataset.actionPhase,undefined);
@@ -81,7 +81,7 @@ test('a keyed rerender paints the current phase, keeps its own original accessib
   const task=f.feedback.run('action:save:one',old,()=>g.promise);f.advance(180);
   old.outerHTML='<button data-act="save" data-id="one" disabled aria-busy="false" aria-label="再次保存">保存</button>';
   const replacement=f.document.querySelector('button');f.notify(f.document.body,[replacement]);assert.equal(replacement.dataset.actionPhase,'hold');
-  assert.equal(replacement.getAttribute('aria-busy'),'true');assert.ok(replacement.querySelector('.action-signal'));
+  assert.equal(replacement.getAttribute('aria-busy'),'true');assert.equal(replacement.querySelector('.action-signal'),null);
   g.resolve();await task;assert.equal(replacement.disabled,true);assert.equal(replacement.getAttribute('aria-busy'),'false');assert.equal(replacement.getAttribute('aria-label'),'再次保存');
   assert.equal(old.dataset.pending,undefined);
 });
@@ -89,7 +89,7 @@ test('keyed rebind: an old operation cannot steal the later button, even while b
   const f=fixture('<button data-act="more">加载更多</button>'),b=f.button,a=gate(),c=gate();
   const pa=f.feedback.run('page:a',b,()=>a.promise),pb=f.feedback.run('page:b',b,()=>c.promise);
   f.advance(180);a.resolve(true);await pa;assert.equal(b.dataset.pendingKey,'page:b');assert.equal(b.dataset.actionPhase,'hold');assert.equal(b.disabled,true);
-  c.resolve();await pb;assert.equal(b.disabled,false);assert.equal(b.hasAttribute('aria-busy'),false);assert.equal(b.dataset.actionPhase,'release');
+  c.resolve();await pb;assert.equal(b.disabled,false);assert.equal(b.hasAttribute('aria-busy'),false);assert.equal(b.dataset.actionPhase,undefined);
 });
 test('business reuses the same node for another idle page or item: old busy and outcome are removed',async()=>{
   for(const attr of ['pendingKey','id']){
@@ -126,7 +126,7 @@ test('a provider default selection acts once, displays hold only for the initiat
   vm.runInContext(fs.readFileSync('static/studio-image-provider.js','utf8'),f.context);
   b.click();b.click();f.advance(180);assert.deepEqual(paths,['/api/settings/providers/text/text-one/select']);
   assert.equal(b.dataset.actionPhase,'hold');assert.equal(b.textContent,'设为默认');g.reject(Error('服务不可用'));await tick();
-  assert.equal(b.disabled,false);assert.equal(b.dataset.actionPhase,'error');assert.deepEqual(errors,['服务不可用']);
+  assert.equal(b.disabled,false);assert.equal(b.dataset.actionPhase,undefined);assert.deepEqual(errors,['服务不可用']);
 });
 test('the scale and level form part of a tile budget read key; one repeat does not send another read',async()=>{
   const f=fixture('<div id="tile-fixture"></div>');Object.assign(f.context,{esc:String,addEventListener(){}});
@@ -138,7 +138,7 @@ test('the scale and level form part of a tile budget read key; one repeat does n
   assert.equal(one.disabled,true);assert.equal(two.disabled,false);assert.notEqual(one.dataset.pendingKey,two.dataset.pendingKey);
   f.advance(200);assert.equal(one.dataset.actionPhase,'hold');assert.equal(two.dataset.actionPhase,undefined);
   const rejected=assert.rejects(task,/fixture/);g.reject(Error('fixture'));await rejected;
-  assert.equal(reads.length,1);assert.equal(one.disabled,false);assert.equal(one.dataset.actionPhase,'error');
+  assert.equal(reads.length,1);assert.equal(one.disabled,false);assert.equal(one.dataset.actionPhase,undefined);
 });
 test('a folder submit keeps the named confirm button and its inline failure and retry',async()=>{
   const f=fixture('<button data-dir="create">新建</button>'),app=f.document.querySelector('main'),g=gate();let calls=0;
@@ -149,6 +149,19 @@ test('a folder submit keeps the named confirm button and its inline failure and 
   f.button.click();const form=app.querySelector('.dir-form');assert.ok(form);form.querySelector('input').value='folder';
   const confirm=form.querySelector('button[type=submit]'),post=()=>form.onsubmit(new f.window.Event('submit'));
   const pending=post();post();f.advance(200);assert.equal(confirm.dataset.actionPhase,'hold');assert.equal(confirm.getAttribute('aria-label'),'确认');
-  g.reject(Error('未保存'));await pending;assert.equal(confirm.disabled,false);assert.equal(calls,1);assert.equal(confirm.dataset.actionPhase,'error');
+  g.reject(Error('未保存'));await pending;assert.equal(confirm.disabled,false);assert.equal(calls,1);assert.equal(confirm.dataset.actionPhase,undefined);
   assert.equal(form.querySelector('.dir-feedback').textContent,'未保存');
+});
+
+test('inline waiting copy belongs to a keyed button only while the underlying request is still pending',async()=>{
+  const f=fixture('<button data-act="generate" data-wait-copy="提交中…"><span>生成</span></button>'),old=f.button,g=gate();
+  const p=f.feedback.run('action:generate:',old,()=>g.promise,{localStatus:true});
+  f.advance(179);assert.equal(old.querySelector('.action-signal'),null);
+  f.advance(1);assert.equal(old.querySelector('.action-signal').textContent,'提交中…');
+  assert.equal(old.querySelector('.action-signal').getAttribute('aria-hidden'),'true');
+  old.outerHTML='<button data-act="generate" data-wait-copy="提交中…"><span>生成</span></button>';
+  const replacement=f.document.querySelector('button');f.notify(f.document.body,[replacement]);
+  f.advance(1000);assert.equal(f.status.textContent,'生成：提交中…');assert.equal(f.status.hasAttribute('data-caption'),false);
+  g.resolve({batch_id:'1'});await p;assert.equal(replacement.disabled,false);
+  assert.equal(replacement.textContent,'生成');assert.equal(replacement.hasAttribute('data-action-phase'),false);assert.equal(f.status.textContent,'');
 });

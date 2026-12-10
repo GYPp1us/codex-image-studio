@@ -520,6 +520,26 @@ elif 'exec' in sys.argv:
             self.client.patch('/api/settings',json={'paused':False},headers=self.headers)
 
 
+    def test_22_upscale_submission_receipt_reuses_the_same_jobs(self):
+        fixture=io.BytesIO()
+        Image.new('RGB',(64,48),'white').save(fixture,'PNG')
+        source=self.client.post('/api/assets',files={'file':('receipt.png',fixture.getvalue(),'image/png')},headers=self.headers).json()['asset']
+        path=f"/api/assets/{source['id']}/upscale"
+        body={'factor':4,'operation_id':'upscale-qa-receipt'}
+        previous=self.appmod.setting('paused',False)
+        self.client.patch('/api/settings',json={'paused':True},headers=self.headers)
+        try:
+            first=self.post(path,body)
+            self.assertEqual(first.status_code,200,first.text)
+            receipt=first.json()
+            self.assertEqual(len(receipt['ids']),1)
+            self.assertEqual(self.post(path,body).json(),receipt)
+            self.assertEqual(self.client.get('/api/jobs/receipts/'+body['operation_id']).json(),receipt)
+            self.assertEqual(self.post(path,{**body,'factor':16}).status_code,409)
+            self.post('/api/jobs/'+receipt['ids'][0]+'/cancel')
+        finally:
+            self.client.patch('/api/settings',json={'paused':previous},headers=self.headers)
+
     def test_22_stitch_pipeline_and_asset_send_to_upscale(self):
         import cv2
         from test_stitch_engine import texture

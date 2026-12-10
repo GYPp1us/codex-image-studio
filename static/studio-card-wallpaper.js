@@ -24,13 +24,13 @@ globalThis.StudioCardWallpaper = (() => {
     if(message!==undefined)f.querySelector('[role=status]').textContent=message;
   }
   function source(){
-    if(!image||!image.naturalWidth)return null;
+    if(!image||!image.naturalWidth||pixels===false)return null;
     if(!pixels){try{
-      const w=image.naturalWidth,h=image.naturalHeight,k=Math.min(1,840/Math.max(w,h)),c=document.createElement('canvas');
+      const w=image.naturalWidth,h=image.naturalHeight,k=Math.min(1,1280/Math.max(w,h)),c=document.createElement('canvas');
       c.width=Math.max(1,Math.round(w*k));c.height=Math.max(1,Math.round(h*k));
-      const ctx=c.getContext('2d',{willReadFrequently:true});if(!ctx)return null;ctx.drawImage(image,0,0,c.width,c.height);
+      const ctx=c.getContext('2d',{willReadFrequently:true});if(!ctx){pixels=false;return null;}ctx.drawImage(image,0,0,c.width,c.height);
       pixels=ctx.getImageData(0,0,c.width,c.height);
-    }catch{return null;}}
+    }catch{pixels=false;return null;}}
     return pixels;
   }
   function apply(){

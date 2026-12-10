@@ -1,29 +1,31 @@
-/* A contact shadow, then a breathing glass seam, not a progress bar.
-   Nothing replaces the label or icon, and the decorative tail never holds the lock. */
-[data-action-anchor]{position:relative}
+/* The request is a control state, never a progress badge or a result. */
 :where(button[data-act],button[data-pipe],button[data-pending-key],button.primary,button.secondary):active:where(:not(:disabled):not(:focus-visible)){outline:1px solid color-mix(in srgb,currentColor 28%,transparent);outline-offset:-2px}
 [data-pending="1"]{cursor:progress!important;opacity:1!important}
-.action-signal{position:absolute;inset:0;z-index:1;border-radius:inherit;pointer-events:none!important;color:inherit}
-[data-action-phase="press"]>.action-signal{box-shadow:inset 0 1px 5px currentColor;box-shadow:inset 0 1px 5px color-mix(in srgb,currentColor 18%,transparent)}
-.action-signal::before,.action-signal::after{content:"";position:absolute;bottom:3px;left:50%;transform:translateX(-50%);border-radius:8px;pointer-events:none}
-[data-action-phase="hold"]>.action-signal::before{width:clamp(10px,52%,64px);height:3px;border:1px solid currentColor;opacity:.72}
-[data-action-phase="hold"]>.action-signal::after{width:clamp(5px,20%,23px);height:3px;background:currentColor}
-[data-action-phase="release"]>.action-signal::after,[data-action-phase="accepted"]>.action-signal::after{width:clamp(8px,38%,44px);height:2px;background:currentColor}
-[data-action-phase="accepted"]>.action-signal::after{height:4px;background:none;border-block:1.5px solid currentColor;border-radius:1px}
-[data-action-phase="error"]>.action-signal::after{width:clamp(10px,45%,48px);height:0;border-bottom:3px dashed currentColor;border-radius:0}
+button[data-pending="1"]:not([data-wait-copy]){outline:1px solid color-mix(in srgb,currentColor 38%,transparent);outline-offset:-2px}
+button[data-pending="1"]:focus-visible{outline:2px solid var(--g-focus,currentColor);outline-offset:2px}
+.gen-btn[data-wait-copy][data-pending="1"],html[data-material] .glass-compose-dock .gen-btn[data-wait-copy][data-pending="1"]{
+  background:transparent;color:var(--g-fg,var(--ink));box-shadow:inset 0 0 0 1px var(--g-rim,var(--ink-3));filter:none;transition-property:transform
+}
+.gen-btn[data-wait-copy]>.lab{transition:none}
+.gen-btn[data-wait-copy][data-action-phase="hold"]>.lab{opacity:0}
+.action-signal{position:absolute;inset:0;display:grid;place-items:center;padding-inline:5px;pointer-events:none;color:inherit;white-space:nowrap}
 .action-sr,.action-status:not([data-caption]){position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 .action-status{pointer-events:none}
-.action-status[data-caption]{position:fixed;z-index:95;padding:4px 9px;white-space:nowrap;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--ink);font-size:12px;font-weight:550;line-height:1.4;box-shadow:0 2px 6px rgb(0 0 0 / .14)}
-@media(prefers-reduced-motion:no-preference){
-  html:not(.rm):not([data-motion="reduce"]) [data-action-phase="hold"]>.action-signal::after{animation:action-breathe 1.25s ease-in-out infinite alternate}
-  html:not(.rm):not([data-motion="reduce"]) :is([data-action-phase="release"],[data-action-phase="accepted"])>.action-signal{animation:action-release .3s var(--e-exit,ease-out) both}
-}
-@keyframes action-breathe{from{transform:translateX(-50%) scaleX(.68);opacity:.65}to{transform:translateX(-50%) scaleX(1.26);opacity:1}}
-@keyframes action-release{from{opacity:.85}to{opacity:0}}
+.action-status[data-caption]{position:fixed;z-index:95;padding:4px 9px;white-space:nowrap;border:1px solid var(--g-rim,var(--line));border-radius:8px;background:var(--g-raised,var(--surface));color:var(--ink);font-size:12px;font-weight:550;line-height:1.4}
+/* Receipt and scheduler are different rows; only the receipt has a dedicated live announcement. */
+#page .gen-bar>.composer-report{box-sizing:border-box;display:grid;grid-template-columns:minmax(0,1fr);height:auto;max-height:none;min-height:30px;padding-block:4px 5px;gap:0;text-align:start}
+#page .gen-bar>.composer-report.hide{display:none}
+.composer-report-row{min-width:0;display:flex;align-items:center;gap:8px}
+.composer-report-row[hidden],.composer-report-row button[hidden],.composer-report-detail[hidden]{display:none}
+.composer-report-row:not([hidden])+.composer-report-row:not([hidden]){margin-top:3px;padding-top:3px;border-top:1px solid var(--g-rim,var(--line))}
+.composer-report-copy{min-width:0;flex:1;display:flex;flex-wrap:wrap;column-gap:6px;align-items:baseline}
+.composer-report-title{font-size:12px;font-weight:650;color:var(--g-fg,var(--ink))}
+.composer-report-detail{min-width:0;color:var(--g-note,var(--ink-2));font-size:11px;overflow-wrap:anywhere}
+.composer-report-row[data-tone="error"] .composer-report-title{color:var(--red)}
+.composer-report-row button{flex:none;display:inline-flex;align-items:center;gap:3px;min-height:32px;padding:3px 8px;white-space:nowrap;touch-action:manipulation}
+html:not([data-material]) #page .gen-bar>.composer-report{position:absolute;inset:auto 16px calc(100% - 5px);max-height:none;border-radius:12px}
 @media(forced-colors:active){
-  [data-pending="1"]{color:ButtonText}
-  [data-action-phase="press"]>.action-signal{outline:1px solid ButtonText;outline-offset:-2px}
-  .action-signal::after{forced-color-adjust:none;color:ButtonText}
+  .gen-btn[data-wait-copy][data-pending="1"]{color:ButtonText;outline:1px solid ButtonText;outline-offset:-2px}
   .action-status[data-caption]{background:Canvas;color:CanvasText;border-color:CanvasText}
 }
 .switch.on,.pick.on .ck,.pill-btn.strong,.primary,.gen-btn,.qe-sheet .qe-send,.fx-row.on .fx-ck,.hit.on .hc{background:var(--sage-ink);color:var(--on-accent,#fffefa)}

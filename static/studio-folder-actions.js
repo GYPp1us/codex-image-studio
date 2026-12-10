@@ -29,7 +29,7 @@ globalThis.StudioFolderActions=(function folderActions(){
     const l=openSheet({title,html:`<form class="dir-form">${html}<p class="dir-feedback" role="alert"></p><div class="dir-tools"><button class="icon-btn dir-icon" type="submit" title="确认" aria-label="确认">${icon('check')}</button></div></form>`});
     const f=$('form',l);
     f.onsubmit=e=>{e.preventDefault();const b=$('[type=submit]',f);if(b.disabled)return;
-      return StudioFeedback.runButton(b,()=>submit(l)).catch(error=>reportError(l,error));};
+      return StudioFeedback.runButton(b,()=>submit(l),{pendingText:title==='重命名'?'正在重命名…':title==='移到最近删除'?'正在移到最近删除…':'正在保存文件夹…'}).catch(error=>reportError(l,error));};
     if(focus)$(focus,l)?.focus();
     return l;
   }
@@ -130,14 +130,14 @@ globalThis.StudioFolderActions=(function folderActions(){
       if(!ready&&['new','go','more'].includes(b.dataset.pick)&&list.contains(b))return;
       try{
         switch(b.dataset.pick){
-          case 'go':at=b.dataset.id;query='';$('input',l).value='';await StudioFeedback.runButton(b,()=>render());break;
-          case 'retry':await StudioFeedback.runButton(b,()=>render());break;
-          case 'more':await StudioFeedback.runButton(b,()=>render(true));break;
+          case 'go':at=b.dataset.id;query='';$('input',l).value='';await StudioFeedback.runButton(b,()=>render(),{pendingText:'正在读取位置…'});break;
+          case 'retry':await StudioFeedback.runButton(b,()=>render(),{pendingText:'正在读取位置…'});break;
+          case 'more':await StudioFeedback.runButton(b,()=>render(true),{pendingText:'正在读取更多位置…'});break;
           case 'new':newGroup(at);break;
           case 'default':case 'confirm':{
             if(b.dataset.pick==='confirm'&&ok.disabled)break;
             busy=true;
-            await StudioFeedback.runButton(b,()=>{ok.disabled=true;return confirm(b.dataset.pick==='default'?null:at,l);});
+            await StudioFeedback.runButton(b,()=>{ok.disabled=true;return confirm(b.dataset.pick==='default'?null:at,l);},{pendingText:title==='作品保存位置'?'正在设置保存位置…':'正在移动作品…'});
             break;
           }
         }

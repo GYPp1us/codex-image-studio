@@ -53,7 +53,7 @@ async function fixture({unauth=false,failQuick=false,huge=false,delayInfo=null,r
  window.HTMLElement.prototype.getAnimations=function(){return [];};window.HTMLElement.prototype.animate=function(){return {finished:Promise.resolve({cancel(){}}),cancel(){}};};window.HTMLElement.prototype.scrollIntoView=function(){};window.HTMLElement.prototype.scrollTo=function(){};
  window.HTMLElement.prototype.setPointerCapture=function(){};window.HTMLElement.prototype.blur=function(){};
  const mediaListeners=[],media={matches:systemReduce,addEventListener:(type,listener)=>{if(type==='change')mediaListeners.push(listener);}};
- const context=vm.createContext({document,window,console,Headers,FormData,AbortController,DOMException,fetch,history,location:{href:'http://fixture/'},navigator:{clipboard:{writeText:async()=>{}},vibrate(){}},localStorage:{getItem:key=>stored.get(key)??(key==='studio_draft'&&legacyDraft?JSON.stringify(legacyDraft):null),setItem:(key,value)=>stored.set(key,value)},matchMedia:query=>query.includes('color-scheme')?{matches:systemDark,addEventListener(){}}:query.includes('min-aspect-ratio')?{matches:false,addEventListener(){}}:media,performance,addEventListener,requestAnimationFrame:fn=>setImmediate(()=>fn(performance.now())),cancelAnimationFrame:clearImmediate,setTimeout(fn,ms){timers.set(++timerId,{fn,ms,at:clock+ms});return timerId;},clearTimeout:id=>timers.delete(id),MutationObserver:window.MutationObserver,getComputedStyle:()=>({opacity:'1',getPropertyValue:()=> '0px'}),StudioImages:{status:async()=>({bytes:0,count:0}),clear:async()=>{}},Image:function(){const image=document.createElement("img");Object.defineProperty(image,"src",{get(){return image.getAttribute("src")||"";},set(value){image.setAttribute("src",value);queueMicrotask(()=>image.onload?.());}});Object.defineProperty(image,"naturalWidth",{value:512});Object.defineProperty(image,"naturalHeight",{value:512});image.decode=()=>Promise.resolve();return image;},devicePixelRatio:1,visualViewport:null});
+ const context=vm.createContext({document,window,console,Headers,FormData,AbortController,DOMException,crypto:require('node:crypto').webcrypto,fetch,history,location:{href:'http://fixture/'},navigator:{clipboard:{writeText:async()=>{}},vibrate(){}},localStorage:{getItem:key=>stored.get(key)??(key==='studio_draft'&&legacyDraft?JSON.stringify(legacyDraft):null),setItem:(key,value)=>stored.set(key,value)},matchMedia:query=>query.includes('color-scheme')?{matches:systemDark,addEventListener(){}}:query.includes('min-aspect-ratio')?{matches:false,addEventListener(){}}:media,performance,addEventListener,requestAnimationFrame:fn=>setImmediate(()=>fn(performance.now())),cancelAnimationFrame:clearImmediate,setTimeout(fn,ms){timers.set(++timerId,{fn,ms,at:clock+ms});return timerId;},clearTimeout:id=>timers.delete(id),MutationObserver:window.MutationObserver,getComputedStyle:()=>({opacity:'1',getPropertyValue:()=> '0px'}),StudioImages:{status:async()=>({bytes:0,count:0}),clear:async()=>{}},Image:function(){const image=document.createElement("img");Object.defineProperty(image,"src",{get(){return image.getAttribute("src")||"";},set(value){image.setAttribute("src",value);queueMicrotask(()=>image.onload?.());}});Object.defineProperty(image,"naturalWidth",{value:512});Object.defineProperty(image,"naturalHeight",{value:512});image.decode=()=>Promise.resolve();return image;},devicePixelRatio:1,visualViewport:null});
  for(const file of ['tile-geometry.js','studio-tile-editor.js','studio-tile-plans.js','studio-theme.js','studio-layout.js','studio-feedback.js','studio-progress.js','studio-ui.js','studio-chrome.js','studio-zoom.js','studio-native-download.js','studio-download.js','studio-references.js','studio-picker.js','studio-avatar.js','studio-selection.js','studio-tasks.js','studio-upscale-prompts.js','studio-landscape.js','studio-failure-map.js','studio-recovery.js','studio-quick-settings.js','studio-image-provider.js','studio-service.js'])vm.runInContext(fs.readFileSync('static/'+file,'utf8'),context,{filename:file});
  if(skipReady){for(let i=0;i<8;i++)await new Promise(resolve=>setImmediate(resolve));}else await vm.runInContext('studioReady',context);
  return {context,document,requests,stored,emit(name,event={}){eventListeners[name]?.forEach(fn=>fn(event));},advance(ms){clock+=ms;for(const [id,t] of [...timers])if(t.at<=clock){timers.delete(id);t.fn();}},setSystemReduce(value){media.matches=value;mediaListeners.forEach(fn=>fn({matches:value}));},flushTimers(ms){let count=0;for(const [id,t] of [...timers])if(t.ms===ms){count++;timers.delete(id);t.fn();}return count;},run:code=>vm.runInContext(code,context),service:vm.runInContext('StudioService',context),prefs,plan};
@@ -169,11 +169,12 @@ test('failure workspace uses diagnostic images, stable adaptive tile IDs and nat
 test('settings persist demo quick switches and all three motion modes',async()=>{const f=await fixture();f.run('S.settings.quick.keepSpec=false;S.settings.quick.useRef=false;S.settings.motion="full"');await f.service.settingChanged('motion');const req=f.requests.find(r=>r.path==='/api/settings'&&r.method==='PATCH');assert.equal(req.body.motion_mode,'full');assert.equal(req.body.quick.keep_spec,false);assert.equal(req.body.quick.use_ref,false);assert.equal(req.body.paused,undefined);});
 test('unauthenticated boot shows login and hides workspace navigation',async()=>{const f=await fixture({unauth:true});assert.ok(f.document.querySelector('#login-form'));assert.equal(f.document.querySelector('#tabbar').hidden,true);assert.equal(f.requests.some(r=>r.path==='/api/assets?kind=all&limit=200'),false);});
 
-test('demo component rules are retained except viewport, motion and overlay stacking rules',()=>{
+test('demo component rules are retained except viewport, motion, overlay stacking and superseded button receipts',()=>{
  const demo=fs.readFileSync('docs/ui-proposal/index.html','utf8'),css=fs.readFileSync('static/studio.css','utf8');
  const start='/* ---------- page chrome ---------- */';
  const withoutMotion=text=>text.replace(/^html\.rm .*$/gm,'').replace(/@media \(prefers-reduced-motion:reduce\)\{[\s\S]*?\n\}/g,'');
  const unchanged=text=>text.replace(/#prompt\{[\s\S]*?(?=@keyframes flash)/,'')
+   .replace(/^\.gen-btn (?:\.lab\.b|done)[^\n]*\n|^\.gen-btn\.done[^\n]*\n/gm,'')
    .replace(/^#(?:overlays|layers|screens)[^{]*\{[^\n]+\}\n/gm,'')
    .replace(/^\.viewer\{([^\n]+)\}/m,(_,rules)=>'.viewer{'+rules.replace('z-index:50;','').replace(';pointer-events:auto','')+'}');
  const source=unchanged(withoutMotion(demo.slice(demo.indexOf(start),demo.indexOf('</style>')))).split('\n').filter(line=>!line.startsWith('.cmp-l.out.')).join('\n').replace(/\s+/g,' ').trim();
@@ -265,7 +266,13 @@ test('a late redraw response leaves a newly opened viewer sheet in place',async(
 test('native-pixel view loads only visible bounded DZI tiles and returns to fit',async()=>{const f=await fixture({huge:true});f.run('openViewer("asset","recent");StudioZoom.toggleNative()');await new Promise(resolve=>setImmediate(resolve));const surface=f.document.querySelector('.zoom-plane');assert.ok(surface);assert.ok(Math.abs(Number(surface.style.transform.match(/scale\(([^)]+)\)/)[1])*390-12000)<.001);const tiles=f.document.querySelectorAll('.native-tiles img');assert.ok(tiles.length>0&&tiles.length<=56);for(const image of tiles)assert.match(image.src,/\/tiles\/14\//);f.run('StudioZoom.fit()');assert.equal(f.document.querySelector('.slide img').style.width,'390px');assert.equal(f.document.querySelectorAll('.native-tiles img').length,0);});
 
 test('late image info cannot replace a panel opened while the request was pending',async()=>{let release;const waiting=new Promise(resolve=>release=resolve),f=await fixture({delayInfo:waiting});const pending=f.service.infoSheet('asset');await new Promise(resolve=>setImmediate(resolve));f.run('openSheet({title:"新的操作",html:"保留当前面板"})');release();await pending;assert.equal(f.document.querySelector('.sheet-head h2').textContent,'新的操作');assert.match(f.document.querySelector('.sheet-body').textContent,/保留当前面板/);});
-test('an accepted generation stays accepted when the subsequent status poll fails',async()=>{const f=await fixture({failSync:true});f.run('S.composer.prompt="山谷"');await f.service.generate();assert.equal(f.requests.filter(r=>r.path==='/api/jobs'&&r.method==='POST').length,1);assert.equal(f.document.querySelector('#gen').classList.contains('done'),true);assert.match(f.document.querySelector('#toast').textContent,/任务已提交/);});
+test('an accepted generation stays accepted when background task synchronization fails',async()=>{
+ const f=await fixture({failSync:true});f.run('S.composer.prompt="山谷"');
+ await f.service.generate();await previewTick();
+ assert.equal(f.requests.filter(r=>r.path==='/api/jobs'&&r.method==='POST').length,1);
+ assert.equal(f.document.querySelector('#composer-receipt b').textContent,'已入队 · 1 项任务');
+ assert.equal(f.document.querySelector('#gen').textContent,'生成');
+});
 
 test('the previous UI draft migrates into the demo composer without losing template or options',async()=>{const f=await fixture({legacyDraft:{prompt:"保留的长草稿",refs:['asset'],ratio:'auto',count:4,size:'2048',stitch:16,transparent:true,polish:true,template:{id:'template'}}});assert.equal(f.run('S.composer.prompt'),'保留的长草稿');assert.equal(f.run('S.composer.ratio'),'自动');assert.equal(f.run('S.composer.stitch'),'16×');assert.equal(f.run('S.composer.template'),'template');assert.equal(f.run('S.composer.refs[0]'),'asset');assert.equal(f.run('S.composer.size'),'2K');assert.equal(f.run('S.composer.effort'),'high');});
 
@@ -577,13 +584,14 @@ test('reopening a viewer before close completes restarts a paused preview',async
  f.run('closeViewer()');assert.equal(first.dataset.loading,'paused');f.run('openViewer("asset","recent")');
  assert.ok(loads.length>=2);assert.equal(f.document.querySelector('.slide[data-o="0"] img').dataset.loading,'1');finish?.();
 });
-test('accepted generation waits for older sync then requests a fresh post-write state',async()=>{
+test('accepted generation unlocks before an older sync finishes and still requests a fresh post-write state',async()=>{
  const f=await fixture(),realFetch=f.context.fetch;let release,reads=0;const gate=new Promise(resolve=>release=resolve);
  f.context.fetch=async(path,opt={})=>{if(path==='/api/state?compact=1'&&++reads===1)await gate;return realFetch(path,opt);};
  f.flushTimers(2500);await previewTick();assert.equal(reads,1);
  f.run("S.composer.prompt='fresh sync';document.querySelector('#gen').disabled=false");const generate=f.service.generate();for(let i=0;i<3;i++)await previewTick();
  assert.equal(f.requests.filter(r=>r.path==='/api/jobs'&&r.method==='POST').length,1);assert.equal(reads,1);
- release();await generate;assert.ok(reads>=2,'must fetch state after the accepted write');
+ await generate;assert.equal(f.document.querySelector('#gen').disabled,false);assert.equal(reads,1);
+ release();for(let i=0;i<5;i++)await previewTick();assert.ok(reads>=2,'must fetch state after the accepted write');
 });
 test('missing draft reference metadata retries after a temporary read failure',async()=>{
  const path='/api/assets/missing-draft/info',savedDraft={composer:{prompt:'保留草稿',refs:['missing-draft']},mode:'gen'},f=await fixture({savedDraft,failOncePaths:[path]});
@@ -594,7 +602,7 @@ test('failed task load places retry feedback on the button the user clicked',asy
  const f=await fixture(),realFetch=f.context.fetch;let calls=0,release;const gate=new Promise(resolve=>release=resolve);
  f.context.fetch=async(path,opt={})=>{if(path==='/api/jobs/job'){if(++calls===1)return {ok:false,status:503,json:async()=>({detail:'fixture fail'})};await gate;return {ok:true,json:async()=>makeJob('job')};}return realFetch(path,opt);};
  await f.service.taskInfo('job');const retry=f.document.querySelector('[data-task-retry]');assert.ok(retry);retry.click();await previewTick();
- assert.equal(retry.getAttribute('aria-busy'),'true');assert.equal(retry.textContent,'重新读取');assert.equal(retry.dataset.actionPhase,'press');f.advance(180);assert.equal(retry.dataset.actionPhase,'hold');assert.ok(retry.querySelector('.action-signal'));const header=f.document.querySelector('[data-task-refresh]');assert.notEqual(header?.getAttribute('aria-busy'),'true');
+ assert.equal(retry.getAttribute('aria-busy'),'true');assert.equal(retry.textContent,'重新读取');assert.equal(retry.dataset.actionPhase,'press');f.advance(180);assert.equal(retry.dataset.actionPhase,'hold');assert.equal(retry.querySelector('.action-signal'),null);f.advance(920);assert.match(f.document.querySelector('.action-status').textContent,/正在读取任务/);const header=f.document.querySelector('[data-task-refresh]');assert.notEqual(header?.getAttribute('aria-busy'),'true');
  release();for(let i=0;i<5;i++)await previewTick();assert.equal(calls,2);assert.ok(f.document.querySelector('[data-task-refresh]'));
 });
 test('successful login while backgrounded resumes boot without returning to login',async()=>{
@@ -621,28 +629,73 @@ test('session expiration and relogin reset batch pagination before loading more'
  await f.service.action('batch-more',b);assert.deepEqual(batchOffsets.slice(-2),[0,30]);
 });
 
-test('a generation receipt is visual only: a new intentional request can be sent immediately',async()=>{
+test('two intentional submissions each have their own id, the button never displays a task result',async()=>{
   const f=await fixture();f.run('S.composer.prompt="山谷"');
   const button=f.document.querySelector('#gen');
-  await f.service.generate();assert.equal(button.classList.contains('done'),true);
+  await f.service.generate();assert.equal(button.disabled,false);
   await f.service.generate();
-  assert.equal(f.requests.filter(r=>r.path==='/api/jobs'&&r.method==='POST').length,2);
-  assert.equal(f.flushTimers(1700),1,'only the latest acknowledgement may clear the visual');
+  const sends=f.requests.filter(r=>r.path==='/api/jobs'&&r.method==='POST');
+  assert.equal(sends.length,2);assert.ok(sends[0].body.operation_id);assert.notEqual(sends[0].body.operation_id,sends[1].body.operation_id);
+  assert.equal(button.textContent,'生成');assert.equal(button.hasAttribute('data-action-phase'),false);
+  assert.match(f.document.querySelector('#composer-announcement').textContent,/已入队 · 1 项任务/);
+  assert.equal(f.flushTimers(1700),0,'submission must not have a cosmetic lock');
 });
 
-test('generation announces the real queue receipt after a failed attempt, never merely an HTTP 200',async()=>{
-  const f=await fixture(),fetch=f.context.fetch,status=f.document.querySelector('.action-status'),button=f.document.querySelector('#gen');
-  f.run('S.composer.prompt="重试生成"');let sends=0;
+test('503 retry is idempotent, only a real batch receipt supplies its actual count, and 200 alone says unconfirmed',async()=>{
+  const f=await fixture(),fetch=f.context.fetch,status=f.document.querySelector('#composer-announcement'),button=f.document.querySelector('#gen');
+  const notice=f.document.querySelector('#composer-receipt'),sends=[];let release;
+  const holding=new Promise(resolve=>release=resolve);
+  f.run('Object.assign(S.composer,{prompt:"重试生成",count:4})');
   f.context.fetch=async(path,opt={})=>{
     if(path==='/api/jobs'&&opt.method==='POST'){
-      sends++;
-      if(sends===1)return {ok:false,status:503,json:async()=>({detail:'暂不可用'})};
-      if(sends===3)return {ok:true,status:200,json:async()=>({ok:true})};
+      sends.push(JSON.parse(opt.body));
+      if(sends.length===1){await holding;return {ok:false,status:503,json:async()=>({detail:'暂不可用'})};}
+      if(sends.length===2)return {ok:true,status:200,json:async()=>({batch_id:'real',ids:['one','two','three']})};
+      return {ok:true,status:200,json:async()=>({ok:true})};
     }
     return fetch(path,opt);
   };
-  await f.service.generate();assert.equal(sends,1);assert.match(status.textContent,/未能完成/);
-  await f.service.generate();assert.equal(sends,2);assert.equal(status.textContent,'生成：已加入任务队列');
-  assert.equal(button.querySelector('.lab.b').getAttribute('aria-hidden'),'true');assert.equal(button.classList.contains('done'),true);
-  await f.service.generate();assert.equal(sends,3);assert.equal(button.classList.contains('done'),false);assert.notEqual(button.dataset.actionPhase,'accepted');
+  const first=f.service.generate();await previewTick();await f.service.generate();assert.equal(sends.length,1);
+  f.advance(180);assert.equal(button.querySelector('.action-signal').textContent,'提交中…');assert.ok(notice.hidden);
+  release();await first;assert.equal(button.disabled,false);assert.match(status.textContent,/提交未确认/);
+  assert.ok(notice.querySelector('button').hidden);assert.equal(button.textContent,'生成');
+  await f.service.generate();assert.equal(sends.length,2);assert.equal(sends[0].operation_id,sends[1].operation_id);
+  assert.equal(status.textContent,'生图：已入队 · 3 项任务');assert.equal(notice.querySelector('button').hidden,false);
+  assert.equal(button.textContent,'生成');assert.equal(button.hasAttribute('data-action-phase'),false);
+  await f.service.generate();assert.equal(sends.length,3);assert.notEqual(sends[1].operation_id,sends[2].operation_id);
+  assert.match(status.textContent,/提交未确认/);assert.ok(notice.querySelector('button').hidden);
+});
+
+test('a definitive rejected submission is not called queued and leaves the draft ready to correct',async()=>{
+  const f=await fixture(),fetch=f.context.fetch,button=f.document.querySelector('#gen');
+  f.run('S.composer.prompt="保留此草稿"');
+  f.context.fetch=(path,opt={})=>path==='/api/jobs'&&opt.method==='POST'
+    ?Promise.resolve({ok:false,status:409,json:async()=>({detail:'请先授权'})}):fetch(path,opt);
+  await f.service.generate();
+  assert.match(f.document.querySelector('#composer-receipt').textContent,/未能提交.*请先授权/s);
+  assert.match(f.document.querySelector('#composer-announcement').textContent,/未能提交：请先授权/);
+  assert.equal(button.disabled,false);assert.equal(button.textContent,'生成');assert.equal(f.run('S.composer.prompt'),'保留此草稿');
+});
+
+test('a mounted upscale submission is independent of generation and uses the same request/receipt boundary',async()=>{
+  const f=await fixture(),fetch=f.context.fetch;
+  f.run('S.upc.src="asset";S.mode="up";renderPage()');
+  for(let i=0;i<5;i++)await previewTick();
+  const button=f.document.querySelector('#gen');assert.equal(button.disabled,false);
+  let release;const holding=new Promise(resolve=>release=resolve),writes=[];
+  f.context.fetch=async(path,opt={})=>{
+    if(path==='/api/assets/asset/upscale'&&opt.method==='POST'){
+      writes.push(JSON.parse(opt.body));await holding;return {ok:true,status:200,json:async()=>({batch_id:'up-receipt',ids:['up01']})};
+    }
+    return fetch(path,opt);
+  };
+  const up=f.service.action('up-start',button);await previewTick();
+  await f.service.action('up-start',button);assert.equal(writes.length,1);assert.ok(writes[0].operation_id);
+  f.advance(180);assert.equal(button.querySelector('.action-signal').textContent,'提交中…');
+  f.run('S.composer.prompt="同时生图";S.mode="gen";renderPage()');await f.service.generate();
+  release();await up;
+  assert.equal(f.document.querySelector('#composer-receipt b').textContent,'已入队 · 1 项任务');
+  assert.equal(f.run('composerOutcomes.gen.batchId'),'batch');
+  f.run('S.mode="up";renderPage()');assert.equal(f.run('composerOutcomes.up.batchId'),'up-receipt');
+  assert.equal(f.document.querySelector('#gen').disabled,false);assert.equal(f.document.querySelector('#gen').textContent,'开始超分');
 });
