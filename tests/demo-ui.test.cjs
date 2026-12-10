@@ -629,3 +629,20 @@ test('a generation receipt is visual only: a new intentional request can be sent
   assert.equal(f.requests.filter(r=>r.path==='/api/jobs'&&r.method==='POST').length,2);
   assert.equal(f.flushTimers(1700),1,'only the latest acknowledgement may clear the visual');
 });
+
+test('generation announces the real queue receipt after a failed attempt, never merely an HTTP 200',async()=>{
+  const f=await fixture(),fetch=f.context.fetch,status=f.document.querySelector('.action-status'),button=f.document.querySelector('#gen');
+  f.run('S.composer.prompt="重试生成"');let sends=0;
+  f.context.fetch=async(path,opt={})=>{
+    if(path==='/api/jobs'&&opt.method==='POST'){
+      sends++;
+      if(sends===1)return {ok:false,status:503,json:async()=>({detail:'暂不可用'})};
+      if(sends===3)return {ok:true,status:200,json:async()=>({ok:true})};
+    }
+    return fetch(path,opt);
+  };
+  await f.service.generate();assert.equal(sends,1);assert.match(status.textContent,/未能完成/);
+  await f.service.generate();assert.equal(sends,2);assert.equal(status.textContent,'生成：已加入任务队列');
+  assert.equal(button.querySelector('.lab.b').getAttribute('aria-hidden'),'true');assert.equal(button.classList.contains('done'),true);
+  await f.service.generate();assert.equal(sends,3);assert.equal(button.classList.contains('done'),false);assert.notEqual(button.dataset.actionPhase,'accepted');
+});

@@ -368,7 +368,12 @@ const StudioService=(()=>{
     if(StudioQuickSettings.source()==='api'&&!StudioChannels.selected()&&!StudioImageProvider.current().configured){StudioImageProvider.open();return;}
     clearTimeout(generateReceiptTimer);btn?.classList.remove('done');
     const input=jobInput();
-    return StudioFeedback.run('generate',btn,()=>submit('/api/jobs',input,()=>{if(!btn.isConnected)return;$('#gen-done').textContent=`已加入 ${input.count} 张`;btn.classList.add('done');flyDot(btn,$('.tab[data-tab="queue"] .ti'));generateReceiptTimer=setTimeout(()=>btn.classList.remove('done'),1700);}));}
+    const queued=result=>typeof result?.batch_id==='string'&&result.batch_id.trim()?'已加入任务队列':'';
+    return StudioFeedback.run('generate',btn,()=>submit('/api/jobs',input,result=>{
+      if(!queued(result)||!btn.isConnected)return;
+      $('#gen-done').textContent=`已加入 ${input.count} 张`;btn.classList.add('done');flyDot(btn,$('.tab[data-tab="queue"] .ti'));
+      generateReceiptTimer=setTimeout(()=>btn.classList.remove('done'),1700);
+    }),{receipt:queued});}
   async function sendQuick(id,text){if(!text?.trim()||StudioFeedback.busy('quick:'+id))return false;return StudioFeedback.run('quick:'+id,null,async()=>{const result=await submit(`/api/assets/${id}/quick-edit`,{prompt:text.trim(),...(S.composer.imageBackend?{image_backend:S.composer.imageBackend}:{}),spec:{ratio:ratio(S.composer.ratio),size:size(S.composer.size)}});toast('速改已加入任务',{action:'查看任务',run:()=>goBatch(result.batch_id)});return true;});}
   function reroll(id,button=null){const key='reroll:'+id;if(StudioFeedback.busy(key))return false;return StudioFeedback.run(key,button,async()=>{await rerollRequest(id);return true;});}
   async function rerollRequest(id){const im=assets.get(id),data=await api('/api/assets/'+id+'/info'),j=data.job;if(!j)throw new Error('这张图片没有生成记录，请用作参考图创作');
