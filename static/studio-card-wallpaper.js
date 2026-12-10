@@ -2,7 +2,7 @@
 // Store a re-encoded local image only. Never pass it to the service, preferences sync or a URL input.
 globalThis.StudioCardWallpaper = (() => {
   const KEY='studio.card-wallpaper.v1', PRESET='/static/studio-glass-estuary.svg', root=document.documentElement;
-  const LIMIT=12*1024*1024, LONG=1920, MAX_DATA=2400000;
+  const LIMIT=12*1024*1024, LONG=1920, MAX_DATA=2400000, MATTE='#d5dfda';
   let state,stateKey,revision=0,pixels,selection,image=null;
   const defaultState=()=>({mode:'preset',photo:''});
   const validPhoto=s=>typeof s==='string'&&s.length<=MAX_DATA&&/^data:image\/(?:jpeg|webp);base64,/.test(s);
@@ -28,7 +28,8 @@ globalThis.StudioCardWallpaper = (() => {
     if(!pixels){try{
       const w=image.naturalWidth,h=image.naturalHeight,k=Math.min(1,1280/Math.max(w,h)),c=document.createElement('canvas');
       c.width=Math.max(1,Math.round(w*k));c.height=Math.max(1,Math.round(h*k));
-      const ctx=c.getContext('2d',{willReadFrequently:true});if(!ctx){pixels=false;return null;}ctx.drawImage(image,0,0,c.width,c.height);
+      const ctx=c.getContext('2d',{willReadFrequently:true});if(!ctx){pixels=false;return null;}
+      ctx.fillStyle=MATTE;ctx.fillRect(0,0,c.width,c.height);ctx.drawImage(image,0,0,c.width,c.height);
       pixels=ctx.getImageData(0,0,c.width,c.height);
     }catch{pixels=false;return null;}}
     return pixels;
@@ -64,7 +65,7 @@ globalThis.StudioCardWallpaper = (() => {
       const w=src.naturalWidth||src.width,h=src.naturalHeight||src.height,k=Math.min(1,LONG/Math.max(w,h));
       if(!w||!h||w*h>42e6)throw Error();
       const c=document.createElement('canvas');c.width=Math.max(1,Math.round(w*k));c.height=Math.max(1,Math.round(h*k));
-      const ctx=c.getContext('2d');ctx.fillStyle='#d5dfda';ctx.fillRect(0,0,c.width,c.height);ctx.drawImage(src,0,0,c.width,c.height);
+      const ctx=c.getContext('2d');ctx.fillStyle=MATTE;ctx.fillRect(0,0,c.width,c.height);ctx.drawImage(src,0,0,c.width,c.height);
       const photo=c.toDataURL('image/jpeg',.77);if(!validPhoto(photo))throw Error();
       if(id===revision)save({mode:'photo',photo},'已保存到本浏览器。');
     }catch{if(id===revision)sync('未能读取这张图片，请选择尺寸较小的 JPEG、PNG 或 WebP。');}

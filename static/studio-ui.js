@@ -264,12 +264,12 @@ function placeInd(seg,instant){const on=$("button.on",seg),ind=$(".ind",seg);if(
 function createHTML(){return S.mode==="up"?upModeHTML():genHTML();}
 function upModeHTML(){const u=S.upc;return `${topBar("创作",modeSeg())}
 <div class="scroll" id="scroll">
-  <section class="card" id="cu-card"${glassDesignOn()?' data-glass-surface="writing"':''}><div class="card-head"><span class="label">原图</span><span class="grow"></span><button class="ghost-btn" data-act="cu-pick" id="cu-change"></button></div><div id="cu-src"></div></section>
+  <section class="card" id="cu-card"${glassDesignOn()?' data-glass-surface="writing"':''}><div class="card-head"><span class="label">原图</span><span class="grow"></span><button class="ghost-btn" data-act="cu-pick" id="cu-change"></button></div><div id="cu-src"></div><p id="composer-source-issue" class="composer-issue" hidden></p></section>
   <section class="card"><div class="card-head"><span class="label">面积倍率</span><span class="muted small">宽高 ×2 / ×4 / ×8</span></div><div class="opts" id="cu-f">${Object.keys(FACTORS).map(v=>`<button class="opt tall${v===u.factor?" on":""}" data-act="cu-f" data-v="${v}">${v}<small>${FACTORS[v]} 级</small></button>`).join("")}</div><div id="cu-plan"></div></section>
-  <section class="card" id="up-requirements-card"><div class="card-head"><span class="label">任务统一要求</span><span class="muted small">各级一致</span></div><textarea class="input" id="cu-inj" rows="2" maxlength="12000" placeholder="统一细节、材质与画风，留空按原图保真增强">${esc(u.inj)}</textarea>${StudioUpscalePrompts.entry('upscale')}</section>
+  <section class="card" id="up-requirements-card"><div class="card-head"><span class="label">任务统一要求</span><span class="muted small">各级一致</span></div><textarea class="input" id="cu-inj" rows="2" maxlength="12000" placeholder="统一细节、材质与画风，留空按原图保真增强">${esc(u.inj)}</textarea><p id="composer-requirements-issue" class="composer-issue" hidden></p>${StudioUpscalePrompts.entry('upscale')}</section>
   <p class="note" data-layout="margin:0 4px">每级逐块补绘并行进行，通过验收才进入下一级；失败会保留已完成的块，可在任务里选块重绘。</p>
 </div>
-<div class="gen-bar">${composerReportHTML()}${glassDesignOn()?'<div class="glass-compose-dock">':''}<div class="sum static"><span class="st"><b id="sum1"></b><span id="sum2"></span></span></div>${composerSubmitHTML('up-start','开始超分')}${glassDesignOn()?'</div>':''}</div>`;}
+<div class="gen-bar">${composerReportHTML()}${glassDesignOn()?'<div class="glass-compose-dock">':''}<div class="sum static"><span class="st"><b id="sum1"></b><span id="sum2"></span><span id="composer-params-issue" class="composer-issue" hidden></span></span></div>${composerSubmitHTML('up-start','开始超分')}${glassDesignOn()?'</div>':''}</div>`;}
 function planHTML(...args){return StudioService.planHTML(...args);}
 function setHTML(el,h){if(el&&el.dataset.h!==h){if(typeof StudioProgress!=='undefined')StudioProgress.preserve(el,()=>{el.innerHTML=h;});else el.innerHTML=h;el.dataset.h=h;}}
 function syncChannelSlot(){
@@ -307,6 +307,7 @@ function genHTML(){const c=S.composer;return `${topBar("创作",modeSeg())}
     <div class="card-head prompt-head"><label class="label" for="prompt">提示词</label><button class="icon-btn prompt-expand" data-act="prompt-full" aria-label="全屏编辑提示词">${icon("expand",17)}</button><span class="muted small composer-ref-count" id="ref-count"></span><span class="grow"></span><button class="clear-btn off" id="clear-btn" data-act="clear-all" aria-label="清空提示词与参考图">${icon("x",14)}清空</button><div id="into"></div></div>
     <div id="template-warning"></div>
     <textarea id="prompt" placeholder="描述你想要的画面…" maxlength="24000">${esc(c.prompt)}</textarea>
+    <p id="composer-prompt-issue" class="composer-issue" hidden></p>
     <div class="ref-strip composer-ref-strip" id="refs"></div>
     ${globalThis.StudioFolders?`<button type="button" class="composer-destination" data-dir="save-target">${icon('folder',18)}<span>保存到</span><strong></strong>${icon('chevr',15)}</button>`:''}
   </section>
@@ -316,7 +317,7 @@ function genHTML(){const c=S.composer;return `${topBar("创作",modeSeg())}
 <div class="gen-bar">
   ${composerReportHTML()}
   ${glassDesignOn()?'<div class="glass-compose-dock">':''}
-  <button class="sum" data-act="params"><span class="st"><b id="sum1"></b><span id="sum2"></span></span>${icon("sliders",18)}</button>
+  <button class="sum" data-act="params"><span class="st"><b id="sum1"></b><span id="sum2"></span><span id="composer-params-issue" class="composer-issue" hidden></span></span>${icon("sliders",18)}</button>
   ${composerSubmitHTML('generate','生成')}
   ${glassDesignOn()?'</div>':''}
 </div>`;}
@@ -380,13 +381,13 @@ function updateCreate(){
 }
 const composerOutcomes={gen:null,up:null};
 function composerSubmitHTML(action,label){
-  return `<button type="button" class="gen-btn" id="gen" data-act="${action}" data-wait-copy="提交中…"><span class="lab">${label}${icon("arrow",18)}</span></button>`;
+  return `<button type="button" class="gen-btn" id="gen" data-act="${action}" data-submit-label="${label}" data-wait-copy="提交中…"><span class="lab"><span data-submit-copy>${label}</span><span class="submit-arrow">${icon("arrow",18)}</span><span class="submit-retry">${icon("refresh",18)}</span></span></button>`;
 }
 function composerReportHTML(){
-  return `<div class="composer-report bp hide" id="bp" aria-label="提交与任务状态">
+  return `<div class="composer-report bp hide" id="bp" aria-label="任务状态">
     <div class="composer-report-row" id="composer-receipt" hidden>
-      <span class="composer-report-copy"><b class="composer-report-title"></b><small class="composer-report-detail"></small></span>
-      <button type="button" class="link-btn" data-act="compose-receipt" aria-label="查看本批任务" hidden>看这批${icon("chevr",14)}</button>
+      <span class="composer-report-copy"><b class="composer-report-title"></b></span>
+      <button type="button" class="link-btn" data-act="compose-receipt" aria-label="查看本批任务">看这批${icon("chevr",14)}</button>
     </div>
     <div class="composer-report-row" id="composer-queue" hidden>
       <span class="composer-report-copy"><b class="composer-report-title"></b></span>
@@ -394,23 +395,52 @@ function composerReportHTML(){
     </div>
   </div>`;
 }
+function announceComposer(mode,text){
+  const live=$("#composer-announcement");
+  if(live)live.textContent=text?`${mode==="up"?"超分":"生图"}：${text}`:"";
+}
 function setComposerOutcome(mode,outcome){
   composerOutcomes[mode]=outcome;
-  const announcement=$("#composer-announcement");
-  if(announcement)announcement.textContent=outcome?[mode==="up"?"超分":"生图",outcome.title,outcome.detail].filter(Boolean).join("："):"";
+  announceComposer(mode,outcome?.title);
   updBp();
+}
+function paintComposerButton(){
+  const button=$("#gen[data-submit-label]");if(!button)return;
+  const {retry,retrying,blocked,issue}=StudioService.composerState(S.mode);
+  const copy=retrying?"重试中…":retry?"重试":button.dataset.submitLabel;
+  const label=$("[data-submit-copy]",button);
+  if(label.textContent!==copy)label.textContent=copy;
+  button.toggleAttribute("data-submit-retry",!!retry);
+  button.toggleAttribute("data-submit-retrying",!!retrying);
+  button.dataset.waitCopy=retrying?"重试中…":"提交中…";
+  if(blocked)button.setAttribute('aria-disabled','true');
+  else button.removeAttribute('aria-disabled');
+  const spoken=retry||retrying?`${copy}${S.mode==="up"?"超分":"生成"}`:"";
+  if(spoken)button.setAttribute("aria-label",spoken);
+  else button.removeAttribute("aria-label");
+  for(const [where,field] of [["prompt",$("#prompt")],["requirements",$("#cu-inj")],["source",$("#cu-change")],["params",$("#sum2")?.closest("button")||button]]){
+    const note=$(`#composer-${where}-issue`);if(!note)continue;
+    const text=issue?.where===where?issue.text:"";
+    if(note.textContent!==text)note.textContent=text;
+    note.hidden=!text;
+    if(field){
+      if(text){
+        field.setAttribute("aria-describedby",note.id);
+        if(where==="prompt"||where==="requirements")field.setAttribute("aria-invalid","true");
+      }else{
+        if(field.getAttribute("aria-describedby")===note.id)field.removeAttribute("aria-describedby");
+        if(where==="prompt"||where==="requirements")field.removeAttribute("aria-invalid");
+      }
+    }
+  }
+  const summary=$("#sum2");if(summary)summary.hidden=issue?.where==="params";
 }
 function updBp(){
   const bp=$("#bp");if(!bp)return;
+  paintComposerButton();
   const receipt=$("#composer-receipt",bp),queue=$("#composer-queue",bp),outcome=composerOutcomes[S.mode];
-  const subtitle=$(".composer-report-detail",receipt),link=$("button",receipt);
-  const busy=StudioFeedback.busy(S.mode==="up"?"action:up-start:":"generate");
-  const title=outcome?(busy?"上次 · ":"")+outcome.title:"";
+  const title=outcome?.title||"";
   if($("b",receipt).textContent!==title)$("b",receipt).textContent=title;
-  if(subtitle.textContent!==(outcome?.detail||""))subtitle.textContent=outcome?.detail||"";
-  subtitle.hidden=!outcome?.detail;
-  link.hidden=!outcome?.batchId;
-  receipt.dataset.tone=outcome?.tone||"";
   receipt.hidden=!outcome;
   const counts={running:0,queued:0,retrying:0};
   for(const b of S.batches)for(const t of b.tasks){
@@ -420,7 +450,7 @@ function updBp(){
   const text=[[counts.running,"运行中"],[counts.queued,"排队"],[counts.retrying,"待重试"]]
     .filter(([n])=>n).map(([n,label])=>`${n} ${label}`).join(" · ");
   if($("b",queue).textContent!==text)$("b",queue).textContent=text;
-  queue.hidden=!text;
+  queue.hidden=!!outcome||!text;
   bp.classList.toggle("hide",receipt.hidden&&queue.hidden);
 }
 async function openComposerReceipt(){

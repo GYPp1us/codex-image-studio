@@ -641,16 +641,16 @@ test('two intentional submissions each have their own id, the button never displ
   assert.equal(f.flushTimers(1700),0,'submission must not have a cosmetic lock');
 });
 
-test('503 retry is idempotent, only a real batch receipt supplies its actual count, and 200 alone says unconfirmed',async()=>{
+test('503 presents one actionable warning button; retry uses the same operation id and only a real receipt counts',async()=>{
   const f=await fixture(),fetch=f.context.fetch,status=f.document.querySelector('#composer-announcement'),button=f.document.querySelector('#gen');
-  const notice=f.document.querySelector('#composer-receipt'),sends=[];let release;
-  const holding=new Promise(resolve=>release=resolve);
+  const notice=f.document.querySelector('#composer-receipt'),sends=[];let release,retryRelease;
+  const holding=new Promise(resolve=>release=resolve),retryHolding=new Promise(resolve=>retryRelease=resolve);
   f.run('Object.assign(S.composer,{prompt:"重试生成",count:4})');
   f.context.fetch=async(path,opt={})=>{
     if(path==='/api/jobs'&&opt.method==='POST'){
       sends.push(JSON.parse(opt.body));
       if(sends.length===1){await holding;return {ok:false,status:503,json:async()=>({detail:'暂不可用'})};}
-      if(sends.length===2)return {ok:true,status:200,json:async()=>({batch_id:'real',ids:['one','two','three']})};
+      if(sends.length===2){await retryHolding;return {ok:true,status:200,json:async()=>({batch_id:'real',ids:['one','two','three']})};}
       return {ok:true,status:200,json:async()=>({ok:true})};
     }
     return fetch(path,opt);
@@ -658,23 +658,71 @@ test('503 retry is idempotent, only a real batch receipt supplies its actual cou
   const first=f.service.generate();await previewTick();await f.service.generate();assert.equal(sends.length,1);
   f.advance(180);assert.equal(button.querySelector('.action-signal').textContent,'提交中…');assert.ok(notice.hidden);
   release();await first;assert.equal(button.disabled,false);assert.match(status.textContent,/提交未确认/);
-  assert.ok(notice.querySelector('button').hidden);assert.equal(button.textContent,'生成');
-  await f.service.generate();assert.equal(sends.length,2);assert.equal(sends[0].operation_id,sends[1].operation_id);
-  assert.equal(status.textContent,'生图：已入队 · 3 项任务');assert.equal(notice.querySelector('button').hidden,false);
+  assert.ok(notice.hidden);assert.equal(button.textContent,'重试');assert.equal(button.hasAttribute('data-submit-retry'),true);
+  assert.equal(button.getAttribute('aria-label'),'重试生成');assert.doesNotMatch(f.document.querySelector('#toast').textContent,/提交未确认|暂不可用/);
+  const retry=f.service.generate();await previewTick();assert.equal(button.textContent,'重试中…');assert.equal(button.disabled,true);
+  await f.service.generate();assert.equal(sends.length,2);
+  f.advance(180);assert.equal(button.querySelector('.action-signal').textContent,'重试中…');
+  retryRelease();await retry;assert.equal(sends[0].operation_id,sends[1].operation_id);
+  assert.equal(status.textContent,'生图：已入队 · 3 项任务');assert.equal(notice.hidden,false);assert.equal(f.document.querySelector('#composer-queue').hidden,true);
   assert.equal(button.textContent,'生成');assert.equal(button.hasAttribute('data-action-phase'),false);
   await f.service.generate();assert.equal(sends.length,3);assert.notEqual(sends[1].operation_id,sends[2].operation_id);
-  assert.match(status.textContent,/提交未确认/);assert.ok(notice.querySelector('button').hidden);
+  assert.match(status.textContent,/提交未确认/);assert.ok(notice.hidden);assert.equal(button.textContent,'重试');
 });
 
-test('a definitive rejected submission is not called queued and leaves the draft ready to correct',async()=>{
-  const f=await fixture(),fetch=f.context.fetch,button=f.document.querySelector('#gen');
-  f.run('S.composer.prompt="保留此草稿"');
+test('403 stays contextual and a body prompt error goes next to its editable field, neither becomes Retry',async()=>{
+  const f=await fixture(),fetch=f.context.fetch,button=f.document.querySelector('#gen'),prompt=f.document.querySelector('#prompt');
+  f.run('S.composer.prompt="保留此草稿"');let sends=0;
   f.context.fetch=(path,opt={})=>path==='/api/jobs'&&opt.method==='POST'
-    ?Promise.resolve({ok:false,status:409,json:async()=>({detail:'请先授权'})}):fetch(path,opt);
+    ?Promise.resolve(++sends===1?{ok:false,status:403,json:async()=>({detail:'登录状态已更新，请刷新页面后再试'})}
+      :{ok:false,status:422,json:async()=>({detail:[{loc:['body','prompt'],msg:'Invalid prompt'}]})}):fetch(path,opt);
   await f.service.generate();
-  assert.match(f.document.querySelector('#composer-receipt').textContent,/未能提交.*请先授权/s);
-  assert.match(f.document.querySelector('#composer-announcement').textContent,/未能提交：请先授权/);
+  assert.equal(f.document.querySelector('#composer-receipt').hidden,true);
+  assert.match(f.document.querySelector('#composer-params-issue').textContent,/登录状态已更新/);
+  assert.match(f.document.querySelector('#composer-announcement').textContent,/登录状态已更新/);
   assert.equal(button.disabled,false);assert.equal(button.textContent,'生成');assert.equal(f.run('S.composer.prompt'),'保留此草稿');
+  await f.service.generate();
+  assert.equal(f.document.querySelector('#composer-params-issue').hidden,true);
+  assert.match(f.document.querySelector('#composer-prompt-issue').textContent,/有效的提示词/);
+  assert.equal(prompt.getAttribute('aria-invalid'),'true');assert.equal(prompt.getAttribute('aria-describedby'),'composer-prompt-issue');assert.equal(button.textContent,'生成');
+  prompt.value='新的提示';prompt.dispatchEvent(new f.context.window.Event('input',{bubbles:true}));
+  assert.equal(f.document.querySelector('#composer-prompt-issue').hidden,true);assert.equal(prompt.hasAttribute('aria-invalid'),false);
+});
+
+test('changing a failed draft clears stale retry before submitting a different operation id',async()=>{
+  const f=await fixture(),fetch=f.context.fetch,button=f.document.querySelector('#gen'),prompt=f.document.querySelector('#prompt'),writes=[];
+  f.run('S.composer.prompt="失败的初稿"');let release;const held=new Promise(resolve=>release=resolve);
+  f.context.fetch=async(path,opt={})=>{
+    if(path==='/api/jobs'&&opt.method==='POST'){
+      writes.push(JSON.parse(opt.body));
+      if(writes.length===1)return {ok:false,status:503,json:async()=>({detail:'不可用'})};
+      await held;return {ok:true,json:async()=>({batch_id:'new',ids:['new']})};
+    }
+    return fetch(path,opt);
+  };
+  await f.service.generate();assert.equal(button.textContent,'重试');
+  prompt.value='改过的提示词';prompt.dispatchEvent(new f.context.window.Event('input',{bubbles:true}));
+  assert.equal(button.textContent,'生成');assert.equal(button.hasAttribute('data-submit-retry'),false);
+  const next=f.service.generate();await previewTick();f.advance(180);
+  assert.equal(button.querySelector('.action-signal').textContent,'提交中…');
+  assert.equal(writes.length,2);assert.notEqual(writes[1].operation_id,writes[0].operation_id);
+  assert.equal(writes[1].prompt,'改过的提示词');release();await next;
+  assert.equal(button.textContent,'生成');
+});
+
+test('a late failure belongs to its captured draft, not a prompt edited in flight',async()=>{
+  const f=await fixture(),fetch=f.context.fetch,button=f.document.querySelector('#gen'),prompt=f.document.querySelector('#prompt');
+  f.run('S.composer.prompt="在途初稿"');
+  let release;const gate=new Promise(resolve=>release=resolve);
+  f.context.fetch=async(path,opt={})=>{
+    if(path==='/api/jobs'&&opt.method==='POST'){await gate;return {ok:false,status:503,json:async()=>({detail:'暂不可用'})};}
+    return fetch(path,opt);
+  };
+  const pending=f.service.generate();await previewTick();
+  prompt.value='在途修改';prompt.dispatchEvent(new f.context.window.Event('input',{bubbles:true}));
+  release();await pending;
+  assert.equal(button.textContent,'生成');assert.equal(button.hasAttribute('data-submit-retry'),false);
+  assert.doesNotMatch(f.document.querySelector('#composer-announcement').textContent,/可从按钮重试/);
 });
 
 test('a mounted upscale submission is independent of generation and uses the same request/receipt boundary',async()=>{
@@ -698,4 +746,45 @@ test('a mounted upscale submission is independent of generation and uses the sam
   assert.equal(f.run('composerOutcomes.gen.batchId'),'batch');
   f.run('S.mode="up";renderPage()');assert.equal(f.run('composerOutcomes.up.batchId'),'up-receipt');
   assert.equal(f.document.querySelector('#gen').disabled,false);assert.equal(f.document.querySelector('#gen').textContent,'开始超分');
+});
+
+test('a 503 for upscale cannot recolor generation and retry keeps upscale input and id in its own mode',async()=>{
+  const f=await fixture(),fetch=f.context.fetch,writes=[];
+  f.run('S.upc.src="asset";S.mode="up";renderPage()');for(let i=0;i<6;i++)await previewTick();
+  const sending=()=>f.document.querySelector('#gen');const req=f.document.querySelector('#cu-inj');req.value='保持轮廓';
+  f.context.fetch=async(path,opt={})=>{
+    if(path==='/api/assets/asset/upscale'&&opt.method==='POST'){
+      writes.push(JSON.parse(opt.body));
+      if(writes.length===1)return {ok:false,status:503,json:async()=>({detail:'不可用'})};
+      return {ok:true,status:200,json:async()=>({batch_id:'up-only',ids:['up-only']})};
+    }
+    return fetch(path,opt);
+  };
+  req.dispatchEvent(new f.context.window.Event('input',{bubbles:true}));
+  await f.service.action('up-start',sending());assert.equal(sending().textContent,'重试');
+  f.run('S.mode="gen";renderPage()');assert.equal(sending().textContent,'生成');
+  f.run('S.mode="up";renderPage()');assert.equal(sending().textContent,'重试');assert.equal(sending().getAttribute('aria-label'),'重试超分');
+  await f.service.action('up-start',sending());assert.equal(sending().textContent,'开始超分');assert.equal(writes.length,2);
+  assert.equal(writes[0].operation_id,writes[1].operation_id);assert.equal(writes[1].upscale_requirements,'保持轮廓');
+  assert.equal(f.run('composerOutcomes.up.batchId'),'up-only');assert.equal(f.run('composerOutcomes.gen'),null);
+});
+
+test('a text-only 403 remains a permission problem, not an ambiguous retry',async()=>{
+  const f=await fixture(),fetch=f.context.fetch,button=f.document.querySelector('#gen');
+  f.run('S.composer.prompt="权限不足的样张"');
+  f.context.fetch=(path,opt={})=>path==='/api/jobs'&&opt.method==='POST'
+      ?Promise.resolve({ok:false,status:403,json:async()=>{throw new SyntaxError('HTML')}}):fetch(path,opt);
+  await f.service.generate();
+  assert.equal(button.textContent,'生成');assert.equal(button.hasAttribute('data-submit-retry'),false);
+  assert.equal(f.document.querySelector('#composer-params-issue').textContent,'当前无提交权限，请检查登录状态');
+});
+
+test('without a safe operation number an unconfirmed draft is not sent again unchanged',async()=>{
+  const f=await fixture(),fetch=f.context.fetch,button=f.document.querySelector('#gen');let posts=0;
+  f.context.crypto=undefined;f.run('S.composer.prompt="无法编号的提交"');
+  f.context.fetch=(path,opt={})=>path==='/api/jobs'&&opt.method==='POST'
+      ?Promise.resolve(++posts && {ok:false,status:503,json:async()=>({detail:'服务超时'})}):fetch(path,opt);
+  await f.service.generate();
+  assert.equal(button.textContent,'生成');assert.equal(button.getAttribute('aria-disabled'),'true');assert.match(f.document.querySelector('#composer-params-issue').textContent,/到任务队列核对/);
+  await f.service.generate();assert.equal(posts,1);
 });

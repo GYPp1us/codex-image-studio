@@ -66,14 +66,17 @@ html[data-material="glass"][data-theme="dark"] {
 }
 html[data-material="glass"][data-card-wall] .glass-scenes {
   display:block;position:absolute;inset:0;pointer-events:none;
-  background-image:linear-gradient(var(--card-veil),var(--card-veil)),var(--card-wall-image);
+}
+html[data-material="glass"][data-card-wall] :is(.glass-scenes,#screens>.screen) {
+  isolation:isolate;background-color:#d5dfda;background-image:var(--card-wall-image);
   background-size:cover;background-position:center;
 }
 html[data-material="glass"][data-card-wall] .glass-scenes>i {visibility:hidden}
-html[data-material="glass"][data-card-wall] #screens>.screen {
-  background-color:rgb(var(--card-tone));background-image:linear-gradient(var(--card-veil),var(--card-veil)),var(--card-wall-image);
-  background-size:cover;background-position:center;
+/* Wallpaper → displaced wallpaper → one veil → card tint/blur/border → sharp content. */
+html[data-material="glass"][data-card-wall] :is(.glass-scenes,#screens>.screen)::after {
+  content:"";position:absolute;inset:0;background:var(--card-veil);pointer-events:none;z-index:1;
 }
+html[data-material="glass"][data-card-wall] #screens>.screen::after {z-index:-1}
 html[data-material="glass"] :is(#app #page,#app #screens) [data-card-plane] {
   --plate-radius:var(--card-radius);min-width:0;border:1px solid var(--card-edge);
   border-radius:var(--plate-radius);background:rgb(var(--card-tone));color:var(--g-fg);
@@ -98,7 +101,8 @@ html[data-material="glass"] .card-wall-modes button:disabled {opacity:.55}
 .card-wall-controls[hidden],.card-wall-tools [hidden],html:not([data-material="glass"]) .card-wall-controls {display:none!important}
 .card-wall-status {color:var(--g-note);line-height:1.4}.card-wall-status:empty{display:none}
 .field-save-state[data-save-phase="pending"]{font-variant-numeric:tabular-nums;text-decoration:underline;text-underline-offset:.3em}
-.card-optics {display:none;position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:9;border:0}
+.card-optics {display:none;position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:0;border:0}
+#screens>.screen>.card-optics {z-index:-2}
 html[data-material="glass"] .card-optics[data-drawn] {display:block}
 @supports ((backdrop-filter:blur(5px)) or (-webkit-backdrop-filter:blur(5px))) {
   html[data-material="glass"] :is(#app #page,#app #screens) [data-card-plane] {
@@ -120,12 +124,14 @@ html[data-material="glass"] .card-optics[data-drawn] {display:block}
 }
 @media(prefers-reduced-transparency:reduce),(prefers-contrast:more),(forced-colors:active) {
   html[data-material="glass"][data-card-wall] .glass-scenes,html[data-material="glass"] .card-optics[data-drawn] {display:none}
-  html[data-material="glass"][data-card-wall] #screens>.screen {background-image:none}
+  html[data-material="glass"][data-card-wall] #screens>.screen {background:rgb(var(--mat-rgb))}
+  html[data-material="glass"][data-card-wall] #screens>.screen::after {display:none}
   html[data-material="glass"] :is(#app #page,#app #screens) [data-card-plane] {
     background:rgb(var(--card-tone));backdrop-filter:none;-webkit-backdrop-filter:none;box-shadow:none;
   }
 }
 @media(forced-colors:active){
+  html[data-material="glass"][data-card-wall] #screens>.screen {background:Canvas}
   html[data-material="glass"] :is(#app #page,#app #screens) [data-card-plane] {background:Canvas;color:CanvasText;border-color:ButtonBorder}
   html[data-material="glass"] .card-wall-modes button[aria-pressed=true] {outline:2px solid Highlight}
 }

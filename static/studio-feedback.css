@@ -7,24 +7,33 @@ button[data-pending="1"]:focus-visible{outline:2px solid var(--g-focus,currentCo
   background:transparent;color:var(--g-fg,var(--ink));box-shadow:inset 0 0 0 1px var(--g-rim,var(--ink-3));filter:none;transition-property:transform
 }
 .gen-btn[data-wait-copy]>.lab{transition:none}
+.gen-btn .lab>span{display:inline-flex;align-items:center}
+.gen-btn:not([data-submit-retry]) .submit-retry,
+.gen-btn:is([data-submit-retry],[data-submit-retrying]) .submit-arrow{display:none}
+#page .gen-btn[data-submit-retry]:not([data-pending]){
+  background:var(--amber);color:var(--amber-ink);box-shadow:inset 0 0 0 1px color-mix(in srgb,currentColor 34%,transparent);transition-property:transform
+}
+.gen-btn[data-submit-label][aria-disabled="true"]{cursor:default;opacity:.72}
 .gen-btn[data-wait-copy][data-action-phase="hold"]>.lab{opacity:0}
 .action-signal{position:absolute;inset:0;display:grid;place-items:center;padding-inline:5px;pointer-events:none;color:inherit;white-space:nowrap}
 .action-sr,.action-status:not([data-caption]){position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 .action-status{pointer-events:none}
 .action-status[data-caption]{position:fixed;z-index:95;padding:4px 9px;white-space:nowrap;border:1px solid var(--g-rim,var(--line));border-radius:8px;background:var(--g-raised,var(--surface));color:var(--ink);font-size:12px;font-weight:550;line-height:1.4}
-/* Receipt and scheduler are different rows; only the receipt has a dedicated live announcement. */
+/* One task row, showing either an exact receipt or the scheduler summary. */
 #page .gen-bar>.composer-report{box-sizing:border-box;display:grid;grid-template-columns:minmax(0,1fr);height:auto;max-height:none;min-height:30px;padding-block:4px 5px;gap:0;text-align:start}
 #page .gen-bar>.composer-report.hide{display:none}
 .composer-report-row{min-width:0;display:flex;align-items:center;gap:8px}
-.composer-report-row[hidden],.composer-report-row button[hidden],.composer-report-detail[hidden]{display:none}
-.composer-report-row:not([hidden])+.composer-report-row:not([hidden]){margin-top:3px;padding-top:3px;border-top:1px solid var(--g-rim,var(--line))}
+.composer-report-row[hidden],.composer-report-row button[hidden]{display:none}
 .composer-report-copy{min-width:0;flex:1;display:flex;flex-wrap:wrap;column-gap:6px;align-items:baseline}
 .composer-report-title{font-size:12px;font-weight:650;color:var(--g-fg,var(--ink))}
-.composer-report-detail{min-width:0;color:var(--g-note,var(--ink-2));font-size:11px;overflow-wrap:anywhere}
-.composer-report-row[data-tone="error"] .composer-report-title{color:var(--red)}
+.composer-issue{margin:5px 0 0;color:var(--red);font-size:12px;line-height:1.35;overflow-wrap:anywhere}
+.composer-issue[hidden],.gen-bar #sum2[hidden]{display:none}
+.gen-bar .sum #composer-params-issue{margin:0;color:var(--red);white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.gen-bar .sum #composer-params-issue[hidden]{display:none}
 .composer-report-row button{flex:none;display:inline-flex;align-items:center;gap:3px;min-height:32px;padding:3px 8px;white-space:nowrap;touch-action:manipulation}
 html:not([data-material]) #page .gen-bar>.composer-report{position:absolute;inset:auto 16px calc(100% - 5px);max-height:none;border-radius:12px}
 @media(forced-colors:active){
+  #page .gen-btn[data-submit-retry]:not([data-pending]){outline:1px solid ButtonText;outline-offset:-2px}
   .gen-btn[data-wait-copy][data-pending="1"]{color:ButtonText;outline:1px solid ButtonText;outline-offset:-2px}
   .action-status[data-caption]{background:Canvas;color:CanvasText;border-color:CanvasText}
 }

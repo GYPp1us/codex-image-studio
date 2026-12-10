@@ -1,17 +1,15 @@
 "use strict";
-// The bevel changes transmission at the perimeter. The DOM stays sharp and interactive.
+// The bevel replaces backdrop coordinates before the CSS material is painted.
 globalThis.StudioCardRim = (() => {
   const clamp=(x,a,b)=>Math.min(Math.max(x,a),b);
   const mix=(a,b,t)=>a+(b-a)*t;
   const steps=127;
-  const optics=new Float32Array((steps+1)*2);
+  const optics=new Float32Array(steps+1);
   for(let i=0;i<=steps;i++){
     const depth=i/steps;
     // A convex bevel, air → glass (n≈1.47). The virtual depth is in CSS pixels.
     const incidence=Math.atan(2.15*(1-depth)**1.4);
-    const travel=Math.tan(incidence-Math.asin(Math.sin(incidence)/1.47));
-    const t=clamp((depth-.40)/.60,0,1);
-    optics[i*2]=travel;optics[i*2+1]=1-t*t*(3-2*t);
+    optics[i]=Math.tan(incidence-Math.asin(Math.sin(incidence)/1.47));
   }
   function radii(values,w,h){
     const [a,b,c,d]=values;
@@ -22,17 +20,12 @@ globalThis.StudioCardRim = (() => {
     const scale=Math.max(w/im.width,h/im.height);
     return {inverse:1/scale,x:(w-im.width*scale)/2,y:(h-im.height*scale)/2};
   }
-  function rgba(value,fallback){
-    const bits=value.match(/[.\d]+/g);
-    return bits?.length>=3?bits.slice(0,4).map(Number):fallback;
-  }
-  function raster(image,canvas,k,crop,veil,tone,card,moving,dirty,fast){
-    const {x,y,w,h,cuts,round,bevel,reach,start}=card;
+  function raster(image,canvas,k,crop,card,moving,dirty,fast){
+    const {x,y,w,h,cuts,round,bevel,reach}=card;
     const [tl,tr,br,bl]=round,left=Math.max(dirty.left,Math.floor(cuts.left*k)),right=Math.min(dirty.right,Math.ceil(cuts.right*k));
     const top=Math.max(dirty.top,Math.floor(cuts.top*k)),bottom=Math.min(dirty.bottom,Math.ceil(cuts.bottom*k));
     const maxRadius=Math.max(...round), centerX=w*.5,centerY=h*.5;
-    const src=image.data,dst=canvas.data,tw=image.width,th=image.height,noVeil=1-(veil[3]??1);
-    const colorMix=[0,1,2].map(i=>veil[i]*(1-noVeil)*.88+tone[i]*.12);
+    const src=image.data,dst=canvas.data,tw=image.width,th=image.height;
     const strength={hover:.22,action:.40,blank:.63,stretch:.90,return:.12}[moving?.type]||0;
     const sample=(i00,i01,i10,i11,c,fx,fy)=>mix(mix(src[i00+c],src[i01+c],fx),mix(src[i10+c],src[i11+c],fx),fy);
     for(let row=top;row<bottom;row++){
@@ -55,26 +48,28 @@ globalThis.StudioCardRim = (() => {
           depth=r-len;nx=(onRight?1:-1)*sx/len;ny=(onBottom?1:-1)*sy/len;
         }else if(nxSize<nySize){depth=nxSize;nx=onRight?1:-1;}
         else{depth=nySize;ny=onBottom?1:-1;}
-        if(depth<=start-.3||depth>=bevel)continue;
-        const frac=clamp(depth/bevel,0,1);
-        const lookup=Math.round(frac*steps)*2;
+        if(depth<=0||depth>=bevel)continue;
+        const lookup=Math.round(depth/bevel*steps);
+        // Join the raw backdrop at the silhouette and centre by unwinding the ray,
+        // not by blending a more transparent version of it over the finished card.
+        const t=clamp((depth-.75)/2.85,0,1),edge=t*t*(3-2*t);
         const du=moving?px/w-moving.u:0,dv=moving?py/h-moving.v:0;
         const near=moving?clamp(1-Math.sqrt(du*du+dv*dv),0,1):0;
-        const deflection=optics[lookup]*reach*(1+strength*(.32+.68*near));
+        const deflection=optics[lookup]*edge*reach*(1+strength*(.32+.68*near));
         const fx=clamp((worldX-nx*deflection-crop.x)*crop.inverse-.5,0,tw-1),
               fy=clamp((worldY-ny*deflection-crop.y)*crop.inverse-.5,0,th-1);
         const at=(row*canvas.width+col)*4;
-        const shine=(.21-.27*nx-.46*ny)*(1-frac)*(1-frac)*32;
         if(fast){
           const sourceAt=(Math.round(fy)*tw+Math.round(fx))*4;
-          for(let c=0;c<3;c++)dst[at+c]=src[sourceAt+c]*noVeil*.88+colorMix[c]+shine;
+          for(let c=0;c<3;c++)dst[at+c]=src[sourceAt+c];
         }else{
           const ix=Math.floor(fx),iy=Math.floor(fy),dx=fx-ix,dy=fy-iy;
           const i00=(iy*tw+ix)*4,i01=i00+(ix<tw-1?4:0),i10=i00+(iy<th-1?tw*4:0),i11=i10+i01-i00;
-          for(let c=0;c<3;c++)dst[at+c]=sample(i00,i01,i10,i11,c,dx,dy)*noVeil*.88+colorMix[c]+shine;
+          for(let c=0;c<3;c++)dst[at+c]=sample(i00,i01,i10,i11,c,dx,dy);
         }
-        // Keep the actual CSS border/focus stroke visible. Then soften the join into the tinted centre.
-        dst[at+3]=Math.round(242*optics[lookup+1]*clamp((depth-start+.3)*k*.76,0,1));
+        // Alpha here is only one raster pixel of geometric coverage. Wallpaper
+        // arriving here is opaque; the material's opacity is applied once in CSS.
+        dst[at+3]=Math.round(255*Math.min(1,depth*k));
       }
     }
   }
@@ -123,9 +118,9 @@ globalThis.StudioCardRim = (() => {
     }
     function findSurface(){
       const layer=root.dataset.materialLayer||'page';
-      if(layer==='page')return [app,app.querySelector('#page')];
-      if(layer==='screen'){const s=app.querySelector('#screens>.screen:last-child');if(s)return [s,s];}
-      return [null,null];
+      if(layer==='page')return [app,app.querySelector('#page'),app.querySelector('.glass-scenes')];
+      if(layer==='screen'){const s=app.querySelector('#screens>.screen:last-child');if(s)return [s,s,s];}
+      return [null,null,null];
     }
     function geometry(el,holder,view,clipCache){
       const r=el.getBoundingClientRect(), width=r.width,height=r.height;
@@ -150,13 +145,12 @@ globalThis.StudioCardRim = (() => {
       const round=radii([style.borderTopLeftRadius,style.borderTopRightRadius,style.borderBottomRightRadius,style.borderBottomLeftRadius].map(v=>parseFloat(v)||0),width,height);
       const work=el.dataset.cardPlane==='work';
       const bevel=Math.min(work?24:17,height*.26,width*.21),reach=work?37:30;
-      const start=style.outlineStyle!=='none'&&parseFloat(style.outlineOffset)<0?2.8:1.35;
-      return {x:left,y:top,w:width,h:height,round,cuts,bevel,reach,start};
+      return {x:left,y:top,w:width,h:height,round,cuts,bevel,reach};
     }
     function paint(now){
       frame=0;
       if(root.dataset.material!=='glass'||!root.dataset.cardWall||document.hidden||mode.matches||failed){hide();return;}
-      const [holder,scope]=findSurface();if(!scope){hide();return;}
+      const [holder,scope,backdrop]=findSurface();if(!scope||!backdrop){hide();return;}
       const im=globalThis.StudioCardWallpaper?.source();
       const view=holder.getBoundingClientRect(),w=view.width,h=view.height;
       if(!im||!w||!h){hide();return;}
@@ -165,12 +159,12 @@ globalThis.StudioCardRim = (() => {
         try{ctx=output.getContext('2d');}catch{}
         if(!ctx){failed=true;return;}
       }
-      if(output.parentElement!==holder)holder.append(output);
+      if(output.parentElement!==backdrop)backdrop.append(output);
       const list=new Map(),clipCache=new Map();
       for(const el of visible)if(scope.contains(el)&&el.matches(selector)){
         const g=geometry(el,holder,view,clipCache);if(!g)continue;
         const moving=el===motion?.card?motion:null;
-        const key=[g.x,g.y,g.w,g.h,g.cuts.top,g.cuts.bottom,g.cuts.left,g.cuts.right,...g.round,g.start,g.bevel,g.reach]
+        const key=[g.x,g.y,g.w,g.h,g.cuts.top,g.cuts.bottom,g.cuts.left,g.cuts.right,...g.round,g.bevel,g.reach]
           .map(value=>Math.round(value*16)).join()+ (moving?':'+moving.type+':'+Math.round(256*moving.u)+':'+Math.round(256*moving.v):'');
         list.set(el,{g,moving,key});
       }
@@ -190,9 +184,8 @@ globalThis.StudioCardRim = (() => {
         scrollScale=Math.min(scrollScale,Math.max(.34,Math.floor(budget/.04)*.04));
       }
       const k=Math.min(devicePixelRatio||1,fast ? scrollScale : 1.35,Math.sqrt(1_000_000/(w*h)));
-      const aw=Math.max(1,Math.floor(w*k)),ah=Math.max(1,Math.floor(h*k)),theme=getComputedStyle(root);
-      const veil=theme.getPropertyValue('--card-veil').trim(),tone=theme.getPropertyValue('--card-tone').trim();
-      const key=[w,h,aw,ah,veil,tone,root.dataset.materialLayer,fast].join();
+      const aw=Math.max(1,Math.floor(w*k)),ah=Math.max(1,Math.floor(h*k));
+      const key=[w,h,aw,ah,root.dataset.materialLayer,fast].join();
       const full=key!==signature||texture!==im||!rgbaFrame;
       const dirty=full?{left:0,top:0,right:aw,bottom:ah}:collectDirty(previous,list,k,aw,ah);
       if(dirty){
@@ -202,8 +195,8 @@ globalThis.StudioCardRim = (() => {
         }else if(full)rgbaFrame.data.fill(0);
         else for(let row=dirty.top;row<dirty.bottom;row++)
           rgbaFrame.data.fill(0,(row*aw+dirty.left)*4,(row*aw+dirty.right)*4);
-        const crop=cover(w,h,im),over=rgba(veil,[239,246,241,.32]),paper=rgba(tone,[247,250,247]);
-        for(const {g,moving} of list.values())raster(im,rgbaFrame,k,crop,over,paper,g,moving,dirty,fast);
+        const crop=cover(w,h,im);
+        for(const {g,moving} of list.values())raster(im,rgbaFrame,k,crop,g,moving,dirty,fast);
         ctx.putImageData(rgbaFrame,0,0,dirty.left,dirty.top,dirty.right-dirty.left,dirty.bottom-dirty.top);
         output.dataset.drawn=list.has(motion?.card)?motion.type:'idle';
         output.dataset.rimCount=String(list.size);
