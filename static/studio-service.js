@@ -205,7 +205,10 @@ const StudioService=(()=>{
   }
   function loadAuxiliary(){
     const definitions=[
-      ['account','/api/account',value=>{account=value;}],
+      ['account','/api/account',value=>{
+        account=value;const markup=avatar();
+        for(const el of $$('[data-user-avatar]'))if(el.innerHTML!==markup)el.innerHTML=markup;
+      }],
       ['setup','/api/setup/status',value=>{setup=value;S.disconnected=!value.authenticated;}],
       ['models','/api/models',value=>{models=value.items;catalogReady=true;reconcileModel();}],
       ['assets','/api/assets?kind=all&limit=80',value=>{value.items.forEach(a=>rememberAsset(a));}]
@@ -624,6 +627,10 @@ const StudioService=(()=>{
 
   function avatar(){return account.avatar_url?`<img class="avatar-image" src="${esc(account.avatar_url)}" alt="">`:esc(account.username?.slice(0,1).toUpperCase());}
   function appearanceHTML(){return `<div class="s-row col">${lbl('主题色','选中项、开关与强调色')}<div class="accent-options">${['#5d7350','#3973bf','#8362b1','#bb5277','#b16b2d','#26807b'].map(color=>`<button class="accent-swatch" data-act="accent-set" data-color="${color}" data-layout="--swatch:${color}" aria-label="主题色 ${color}" aria-pressed="${S.settings.appearance.accent.toLowerCase()===color}">${icon('check',16)}</button>`).join('')}<label class="accent-custom">自定义<input type="color" id="accent-custom" aria-label="自定义主题色" value="${S.settings.appearance.accent}"></label></div><span class="accent-sample">已选择 · <span id="accent-value">${S.settings.appearance.accent}</span></span></div>`;}
+  function materialHTML(){
+    const mode=globalThis.StudioGlassDesign?.mode();
+    return mode ? `<div class="s-row col">${lbl('材质预览','只影响当前地址；实体模式立即停用折射。')}<div class="material-mode" role="group" aria-label="材质预览">${[['glass','玻璃'],['solid','实体']].map(([key,label])=>`<button type="button" data-act="material-mode" data-mode="${key}" aria-pressed="${key===mode}">${label}</button>`).join('')}</div></div>` : '';
+  }
   function paintAccent(){for(const el of $$('[data-act="accent-set"]'))el.setAttribute('aria-pressed',String(el.dataset.color===S.settings.appearance.accent));const input=$('#accent-custom');if(input)input.value=S.settings.appearance.accent;const label=$('#accent-value');if(label)label.textContent=S.settings.appearance.accent;}
   function settingsHTML(){const st=S.settings,ef=(models.find(m=>m.id===config.model)?.efforts||[config.effort]).map(v=>[v,v]),qef=(models.find(m=>m.id===(st.quick.model||config.model))?.efforts||[st.quick.effort]).map(v=>[v,v]);
   return `<header class="top scr-top"><button class="icon-btn" data-act="scr-back" aria-label="返回">${icon("back")}</button><h1>设置</h1><span class="grow"></span><span class="saved" id="saved">${icon("check",14)}已保存</span></header>
@@ -639,7 +646,7 @@ ${group("set-upscale","超分",sSeg("upscale.factor",Object.keys(FACTORS).map(v=
 ${group("set-queue","任务队列",sStep("concurrency","并发会话","生成、速改与超分子块共用",1,4)+sStep("maxAttempts","单块最多尝试","临时错误退避重试；鉴权与额度错误立即停止",1,5)+sSwitch("notify","完成与失败提示"))}
 ${group("set-prompts","生成与润色提示词",['call','polish'].map(k=>sLink(PROMPT_META[k][0],`<span id="pb-${k}">${promptBadge(k)}</span>`,"prompt-edit",`data-k="${k}"`)).join(""),`<p class="g-foot">只影响之后的新任务；已提交的任务保留配置快照。</p>`)}
 ${group("set-upscale-prompts","超分系统提示词",StudioUpscalePrompts.settingsHTML(),`<p class="g-foot">图块、拼接格式、重试反馈、验收与产物协议分别配置，提交时冻结完整版本。</p>`)}
-${group("set-appearance","外观",sSeg("appearance.mode",[["system","跟随系统"],["light","浅色"],["dark","暗色"]],"颜色模式")+appearanceHTML())}
+${group("set-appearance","外观",sSeg("appearance.mode",[["system","跟随系统"],["light","浅色"],["dark","暗色"]],"颜色模式")+appearanceHTML()+materialHTML())}
 ${group("set-display","显示",sSeg("motion",[["system","跟随系统"],["reduce","减少动效"],["full","完整动效"]],"动效"))}
 ${group("set-storage","服务器存储",`<div id="server-storage"><p class="note">正在读取空间使用情况…</p></div>`)}
 ${group("set-portable","个人偏好",sLink("迁移偏好与提示词","JSON","portable-settings")+sLink("已固定的快捷设置",String(st.quickSettings?.length||0)+" 项","quick-review"))}
@@ -829,6 +836,12 @@ ${group("set-more","其他",sLink("最近删除","","trash")+sLink("安装应用
     switch(k){
       case 'boot-retry':await boot();break;
       case 'avatar-edit':StudioAvatar.open({api,current:()=>account.avatar_url,updated:url=>{account.avatar_url=url;$$('[data-user-avatar]').forEach(el=>el.innerHTML=avatar());},report});break;
+      case 'material-mode':{
+        if(!globalThis.StudioGlassDesign?.setMode(a.dataset.mode))break;
+        for(const button of $$('[data-act="material-mode"]',a.parentElement))
+          button.setAttribute('aria-pressed',String(button===a));
+        break;
+      }
       case 'accent-set':S.settings.appearance.accent=a.dataset.color;paintAccent();await settingChanged('appearance.accent');break;
       case 'settings':await back();openSettings();break;
       case 'open-channel-settings':await closeOverlays();openSettings('set-image-source');break;
@@ -903,6 +916,13 @@ ${group("set-more","其他",sLink("最近删除","","trash")+sLink("安装应用
         if(next<0||next===previous)break;
         if(StudioSelection.active())await StudioSelection.leave();
         if(globalThis.StudioFolders?.active())StudioFolders.saveAnchor();
+        if(glassDesignOn()){
+          if(S.tab!=='works'||S.coll||!a.isConnected)break;
+          StudioGlassDesign.navigate(()=>{S.worksTab=tab;renderPage('#works-seg');});
+          // Loading is per filter. A completed request refreshes only its own visible pane.
+          if(tab!=='generated')try{await loadWorks(tab);}catch(error){if(S.tab==='works'&&!S.coll&&S.worksTab===tab)throw error;}
+          break;
+        }
         worksTransition(Math.sign(next-previous),()=>{S.worksTab=tab;renderPage();},previous);
         if(tab!=='generated')await loadWorks(tab);
         break;
@@ -937,7 +957,7 @@ ${group("set-more","其他",sLink("最近删除","","trash")+sLink("安装应用
     saveDraft();return true;
   }
   const guardedActions=new Set(['tpl-save','tpl-delete','pe-save','inj-save','storage-limit','sessions','pause','unpause','retry-task','retry-batch','retry-job','retry-coll','cancel-task','cancel-batch','coll-rename-save','coll-delete','up-go','up-start','rd-submit','fx-go','fx-cmp','fx-recover','task-info','log','up-detail','failure','failure-job','collection-more','batch-more','works-tab','works-more','im-fav','copy-prompt','cache-clear','logout','model-default','model-quick-save','params-default','accent-set']);
-  async function action(k,a,e){if(!guardedActions.has(k))return performAction(k,a,e);const key=StudioFeedback.keyFor(a);if(StudioFeedback.busy(key))return true;return StudioFeedback.run(key,a,()=>performAction(k,a,e));}
+  async function action(k,a,e){if(!guardedActions.has(k)||(k==='works-tab'&&glassDesignOn()&&!StudioSelection.active()))return performAction(k,a,e);const key=StudioFeedback.keyFor(a);if(StudioFeedback.busy(key))return true;return StudioFeedback.run(key,a,()=>performAction(k,a,e));}
   app.addEventListener('input',e=>{if(e.target.id==='accent-custom'){S.settings.appearance.accent=e.target.value;StudioTheme.apply(S.settings.appearance);paintAccent();}});
   app.addEventListener('change',e=>{if(e.target.id==='accent-custom')settingChanged('appearance.accent');});
   globalThis.studioBack=()=>{if(/^(INPUT|TEXTAREA)$/.test(document.activeElement?.tagName||'')){document.activeElement.blur();return true;}if(layers.length){back();return true;}return false;};

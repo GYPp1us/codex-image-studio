@@ -32,8 +32,7 @@ const StudioGeneration=(()=>{
     picker.onclick=event=>{
       const button=event.target.closest('[data-call-id]');
       if(c.closed||!button||!c.calls.has(button.dataset.callId))return;
-      c.selected=button.dataset.callId;
-      paint(c);
+      selectCall(c,button.dataset.callId);
       picker.onclick=null;
       dismissCallPicker(picker);
     };
@@ -41,6 +40,10 @@ const StudioGeneration=(()=>{
       if(event.key==='Escape'){event.preventDefault();dismissCallPicker(picker);}
     });
     picker.querySelector('[aria-pressed="true"]')?.focus();
+  }
+  function selectCall(c,id){
+    if(c.closed||!c.calls.has(id))return;
+    c.selected=id;paint(c);
   }
   function comparison(call){
     const r=call.requested||{},p=call.provider_reported||{},image=call.actual_image||{};
@@ -57,9 +60,10 @@ const StudioGeneration=(()=>{
   function fmtBytes(n){return n>=1048576?(n/1048576).toFixed(1)+' MB':Math.round(n/1024)+' KB';}
   function create(root,job,adapter,opts={}){
     const c={root,job,adapter,opts:opts||{},calls:new Map(),selected:null,source:null,closed:false,revision:0,imageToken:0,offset:0,total:0};
-    root.innerHTML=`<h2>调用与审计回显</h2><div class="generation-live"><div class="generation-live-head"><span data-generation-label>等待显影帧</span><span data-generation-state></span></div><div class="generation-frame" hidden><img class="generation-image" alt="当前调用的真实显影帧"><span class="generation-frame-badge">显影中 · 非最终作品</span></div><p class="note" data-generation-empty>服务端提供渐进帧时会在这里实时显示；未提供时等待最终图片。</p></div><div class="generation-select" hidden><span>调用记录</span><button type="button" class="generation-trigger" aria-haspopup="dialog" aria-expanded="false"><span class="generation-choice-text"><b data-call-title></b><small data-call-meta></small></span>${icon('chevd',16)}</button></div><div data-generation-observation></div><button class="secondary generation-more" hidden>更早的调用</button>`;
+    root.innerHTML=`${c.opts.liveHost?'':'<h2>调用与审计回显</h2>'}<div class="generation-live"><div class="generation-live-head"><span data-generation-label>显影预览</span><span data-generation-state></span></div><div class="generation-frame" hidden><img class="generation-image" alt="当前调用的真实显影帧"><span class="generation-frame-badge">显影中 · 非最终作品</span></div><p class="note" data-generation-empty>尚未收到显影帧。不提供显影的渠道将直接返回最终作品。</p></div><div class="generation-select" hidden><span>调用记录</span><button type="button" class="generation-trigger" aria-haspopup="dialog" aria-expanded="false"><span class="generation-choice-text"><b data-call-title></b><small data-call-meta></small></span>${icon('chevd',16)}</button></div><div data-generation-observation></div><button class="secondary generation-more" hidden>更早的调用</button>`;
+    c.live=root.querySelector('.generation-live');c.badge=c.live.querySelector('.generation-frame-badge');
     c.trigger=root.querySelector('.generation-trigger');c.observation=root.querySelector('[data-generation-observation]');c.frame=root.querySelector('.generation-frame');c.image=root.querySelector('img');c.empty=root.querySelector('[data-generation-empty]');c.label=root.querySelector('[data-generation-label]');c.state=root.querySelector('[data-generation-state]');c.more=root.querySelector('.generation-more');
-    c.retry=document.createElement('button');c.retry.className='link-btn generation-preview-retry';c.retry.textContent='重试加载显影帧';c.retry.hidden=true;c.root.querySelector('.generation-live').append(c.retry);c.retry.onclick=()=>feedback('generation-preview:'+c.job.id,c.retry,()=>{c.imageURL=null;paint(c);return c.previewLoad?.promise;});
+    c.retry=document.createElement('button');c.retry.className='link-btn generation-preview-retry';c.retry.textContent='重试加载显影帧';c.retry.hidden=true;c.live.append(c.retry);c.retry.onclick=()=>feedback('generation-preview:'+c.job.id,c.retry,()=>{c.imageURL=null;paint(c);return c.previewLoad?.promise;});
     c.trigger.onclick=()=>openCallPicker(c);
     c.more.onclick=()=>feedback('generation-records:'+c.job.id,c.more,()=>load(c,true));
     const prior=job.generation_calls;
@@ -78,19 +82,27 @@ const StudioGeneration=(()=>{
     const list=callList(c);
     if(c.selected&&!c.calls.has(c.selected))c.selected=null;
     const call=c.calls.get(c.selected)||list[0];
+    const active=['queued','running','retrying'].includes(c.job.status);
+    // A historical call's frame belongs alongside that call, not in the current task's progress.
+    const attempt=call?.scope?.match(/^image-(\d+)$/);
+    const currentCall=c.job.status==='running'&&call?.status==='running'&&call===list[0]&&
+      call.id===c.job.generation?.id&&(!attempt||!c.job.attempt||+attempt[1]===c.job.attempt);
+    const liveHost=active&&(!call||currentCall)&&c.opts.liveHost;
+    if(liveHost&&c.live.parentElement!==liveHost)liveHost.append(c.live);
+    else if(!liveHost&&c.live.parentElement!==c.root)c.root.insertBefore(c.live,c.root.querySelector('.generation-select'));
     c.root.querySelector('.generation-select').hidden=!call||(list.length<=1&&c.total<=1);c.more.hidden=c.offset>=c.total;c.more.disabled=!!c.loading;
-    if(!call){const modern=!!c.job.options?.generation;const active=['queued','running','retrying'].includes(c.job.status);c.root.querySelector('.generation-live').hidden=!modern||!active;c.observation.innerHTML=modern?'<p class="note">尚未发出调用。开始执行后会保留真实请求和服务端回显。</p>':'<p class="note">旧任务没有结构化请求记录。可查看原始调用日志；系统不会补造模型或质量回显。</p>';c.state.textContent='暂无记录';return;}
+    if(!call){const modern=!!c.job.options?.generation;c.live.hidden=!modern||!active;c.observation.innerHTML=modern?'<p class="note">尚未发出调用。开始执行后会保留真实请求和服务端回显。</p>':'<p class="note">旧任务没有结构化请求记录。可查看原始调用日志；系统不会补造模型或质量回显。</p>';c.state.textContent='';return;}
     c.trigger.querySelector('[data-call-title]').textContent=callTitle(call);
     c.trigger.querySelector('[data-call-meta]').textContent=callMeta(call);
-    const final=c.job.status==='succeeded'&&call.status==='succeeded'&&call.id===c.job.generation?.id&&!c.job.options?.stitch&&!c.job.options?.regions&&!c.job.options?.region&&call.kind==='image'&&/^image-/.test(call.scope||'')?c.job.outputs?.[0]:null;
-    const hideLive=call.kind!=='image'||((['failed','cancelled'].includes(call.status))&&!call.preview?.url)||(!!c.opts.hideFinalPreview&&!!final&&!call.preview?.url);
-    c.root.querySelector('.generation-live').hidden=hideLive;
-    if(c.displayCall!==call.id){stopPreview(c);c.displayCall=call.id;c.image.removeAttribute('src');c.frame.hidden=true;c.imageURL=null;++c.imageToken;c.retry.hidden=true;c.empty.textContent='服务端提供渐进帧时会在这里实时显示；未提供时等待最终图片。';}
+    const final=!c.opts.hideFinalPreview&&c.job.status==='succeeded'&&call.status==='succeeded'&&call.id===c.job.generation?.id&&!c.job.options?.stitch&&!c.job.options?.regions&&!c.job.options?.region&&call.kind==='image'&&/^image-/.test(call.scope||'')?c.job.outputs?.[0]:null;
+    const hideLive=call.kind!=='image'||(!final&&!call.preview?.url&&(!active||call.status!=='running'));
+    c.live.hidden=hideLive;
+    if(c.displayCall!==call.id){stopPreview(c);c.displayCall=call.id;c.image.removeAttribute('src');c.frame.hidden=true;c.imageURL=null;++c.imageToken;c.retry.hidden=true;c.empty.textContent='尚未收到显影帧。不提供显影的渠道将直接返回最终作品。';}
     const detail=comparison(call);if(c.detailSignature!==detail){c.detailSignature=detail;c.observation.innerHTML=detail;}
     c.label.textContent=(call.kind==='image'?'真实显影 · ':call.kind==='polish'?'独立润色 · ':'视觉验收 · ')+(call.scope||'');
     c.state.textContent=states[call.status]||call.status||'';
     const url=hideLive?null:(final?(final.preview||final.thumbnail||final.url):call.preview?.url);
-    const badge=c.root.querySelector('.generation-frame-badge');badge.textContent=final?'最终作品':call.status==='failed'?'未完成显影 · 非最终作品':call.status==='cancelled'?'已取消 · 非最终作品':'显影帧 · 非最终作品';
+    c.badge.textContent=final?'最终作品':call.status==='failed'?'未完成显影 · 非最终作品':call.status==='cancelled'?'已取消 · 非最终作品':'显影帧 · 非最终作品';
     c.empty.hidden=!!url;
     if(!url){stopPreview(c);c.frame.hidden=true;c.retry.hidden=true;c.image.removeAttribute('src');c.imageURL=null;++c.imageToken;return;}
     if(url===c.imageURL||document.hidden)return;stopPreview(c);c.imageURL=url;const token=++c.imageToken,next=new Image();next.decoding='async';
@@ -117,9 +129,9 @@ const StudioGeneration=(()=>{
     source.onmessage=event=>{if(c.closed||c.source!==source)return;try{const data=JSON.parse(event.data),previous=c.calls.size;if(!['running','queued','retrying'].includes(c.job.status)&&['running','queued','retrying'].includes(data.status))return;c.job={...c.job,status:data.status,generation:data.generation};if(data.generation?.id)accept(c,[data.generation]);paint(c);if(c.calls.size!==previous)load(c);if(!['running','queued','retrying'].includes(data.status)){disconnect(c);load(c);}}catch{}};
     source.onerror=()=>{if(c.closed||c.source!==source)return;c.state.textContent='连接恢复中';};
   }
-  function close(c){if(!c||c.closed)return;c.closed=true;if(c.picker)dismissCallPicker(c.picker);cancelRead(c);stopPreview(c);++c.imageToken;disconnect(c);document.removeEventListener('visibilitychange',c.visibility);sessions.delete(c);c.image.removeAttribute('src');}
+  function close(c){if(!c||c.closed)return;c.closed=true;if(c.picker)dismissCallPicker(c.picker);cancelRead(c);stopPreview(c);++c.imageToken;disconnect(c);document.removeEventListener('visibilitychange',c.visibility);sessions.delete(c);c.image.removeAttribute('src');if(c.live.parentElement!==c.root)c.live.remove();}
   function mount(root,job,adapter,opts={}){if(!root)return;for(const c of sessions)if(c.root===root)close(c);return create(root,job,adapter,opts);}
   function update(root,job){for(const c of sessions)if(c.root===root&&!c.closed){c.job={...c.job,...job};if(job.generation?.id)accept(c,[job.generation]);paint(c);if(!['running','queued','retrying'].includes(job.status))disconnect(c);else connect(c);}}
   new MutationObserver(()=>{for(const c of sessions)if(!c.root.isConnected)close(c);}).observe(document.documentElement,{childList:true,subtree:true});
-  return {mount,update,close,comparison,logSummary};
+  return {mount,update,close,selectCall,comparison,logSummary};
 })();

@@ -1,0 +1,280 @@
+/* Identity lens: original pixels below the back button. */
+#viewer [data-viewer-lens] {
+  position:relative; isolation:isolate; color:#fff; background:#253032;
+  box-shadow:inset 0 0 0 1px #91a0a2;
+}
+#viewer [data-viewer-lens] canvas {display:none;position:absolute;inset:0;width:100%;height:100%;border-radius:inherit;pointer-events:none}
+#viewer [data-viewer-lens] svg {position:relative;z-index:2;pointer-events:none}
+#viewer [data-viewer-lens="refracting"] canvas {display:block}
+#viewer [data-viewer-lens="refracting"]::after {
+  content:"";position:absolute;inset:0;z-index:1;pointer-events:none;border-radius:inherit;
+  background:linear-gradient(145deg,rgba(15,25,29,.59),rgba(6,15,18,.54) 55%,rgba(12,25,29,.62));
+  box-shadow:inset 0 0 0 1px rgba(255,255,255,.36),inset 0 1.5px 1px rgba(255,255,255,.64),inset 0 -2px 2px rgba(215,242,243,.28);
+}
+#viewer [data-viewer-lens]:focus-visible {outline:2px solid #fff;outline-offset:2px}
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) {
+  #viewer [data-viewer-lens] {background:#202829;color:#fff;box-shadow:inset 0 0 0 1px #fff}
+  #viewer [data-viewer-lens] canvas, #viewer [data-viewer-lens]::after {display:none}
+}
+@media (forced-colors: active) {
+  #viewer [data-viewer-lens] {background:ButtonFace;color:ButtonText;outline:1px solid ButtonText;outline-offset:-1px}
+  #viewer [data-viewer-lens]:focus-visible {outline:2px solid Highlight;outline-offset:2px}
+}
+
+/* These wrappers are layout-neutral unless a material was requested. */
+#viewer .v-wrap {display:contents}
+#viewer .v-material-only {display:none}
+
+/* A darkroom for work of any colour. The canvas, control plates and editable
+   wells are separate surfaces; a plate, never each tool, owns the backdrop. */
+html[data-material] #viewer {
+  --v-surface:#25312f; --v-face:var(--v-surface); --v-filter:none;
+  --v-line:#566762; --v-edge:#74857e; --v-glint:rgba(255,255,255,.23);
+  --v-shadow:rgba(4,11,10,.30); --v-ink:#f5f9f7; --v-muted:#d6e3da;
+  --v-accent:#c8efd9; --v-accent-ink:#153629; --v-well:#172421;
+  --v-soft:#35443f; --v-radius:var(--g-radius,22px);
+  --v-gap:10px; --v-inset:12px;
+  --v-header-radius:25px; --v-header-inset:3px;
+  --v-well-inset:7px; --v-send-inset:4px;
+  --v-well-radius:calc(var(--v-radius) - var(--v-well-inset));
+}
+@supports ((-webkit-backdrop-filter:blur(8px)) or (backdrop-filter:blur(8px))) {
+  html[data-material="glass"] #viewer {
+    --v-face:linear-gradient(135deg,rgba(44,58,52,.78),rgba(17,30,28,.83));
+    --v-filter:blur(15px) saturate(1.22); --v-edge:rgba(238,255,245,.40);
+    --v-line:rgba(235,252,241,.22); --v-glint:rgba(255,255,255,.39);
+    --v-well:rgba(6,20,17,.50); --v-soft:rgba(246,255,249,.11);
+  }
+}
+html[data-material] #viewer .v-bg {
+  background:radial-gradient(ellipse at 82% 78%,#23332e 0,transparent 58%),#101715;
+}
+html[data-material] #viewer .v-sidebar {display:none}
+html[data-material] #viewer.viewer .v-plate {
+  background:var(--v-face); color:var(--v-ink); border:1px solid var(--v-edge);
+  border-radius:var(--v-radius); -webkit-backdrop-filter:var(--v-filter); backdrop-filter:var(--v-filter);
+  box-shadow:inset 0 1px 0 var(--v-glint),inset 0 -1px 0 rgba(255,255,255,.08),
+             0 4px 18px var(--v-shadow);
+}
+html[data-material] #viewer .v-top {
+  inset:calc(var(--safe-top) + 8px) calc(var(--safe-right) + var(--v-inset)) auto calc(var(--safe-left) + var(--v-inset));
+  height:auto; padding:0; background:none; align-items:flex-start;
+  justify-content:space-between; gap:8px; pointer-events:none;
+}
+html[data-material] #viewer .v-identity,
+html[data-material] #viewer .v-inspect {
+  display:flex; align-items:center; min-width:0; pointer-events:auto;
+}
+html[data-material] #viewer.viewer :is(.v-identity,.v-inspect) {
+  border-radius:var(--v-header-radius);padding:calc(var(--v-header-inset) - 1px);
+}
+html[data-material] #viewer.viewer .v-identity {padding-inline-end:12px;gap:8px}
+html[data-material] #viewer .v-inspect {flex:none}
+html[data-material] #viewer .v-top .icon-btn,
+html[data-material] #viewer .v-native {width:44px; height:44px; flex:none; border-radius:calc(var(--v-header-radius) - var(--v-header-inset))}
+html[data-material] #viewer .v-native {
+  display:grid; place-items:center; position:relative;
+  font:600 13px/1 ui-monospace,monospace; letter-spacing:-.06em;
+}
+html[data-material] #viewer .v-native[aria-pressed="true"] {background:var(--v-accent); color:var(--v-accent-ink)}
+html[data-material] #viewer .v-title {
+  display:grid; grid-template-columns:minmax(0,1fr) auto; column-gap:10px;
+  text-align:left; align-items:center; line-height:1.2;
+}
+html[data-material] #viewer #v-name, html[data-material] #viewer #v-sub {
+  grid-column:1; opacity:1; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+}
+html[data-material] #viewer #v-name {display:block; grid-row:1; font-size:13px; font-weight:630}
+html[data-material] #viewer #v-sub {grid-row:2; font-size:10.5px; color:var(--v-muted)}
+html[data-material] #viewer #v-count {
+  grid-column:2; grid-row:1 / 3; padding-left:10px; border-left:1px solid var(--v-line);
+  white-space:nowrap; color:var(--v-accent); font:560 12px/1.5 ui-monospace,monospace;
+}
+html[data-material] #viewer.reference-preview #v-name {display:none}
+html[data-material] #viewer.reference-preview #v-sub {grid-row:1 / 3; font-size:13px; color:var(--v-ink)}
+html[data-material] #viewer.redraw .v-inspect {display:contents}
+html[data-material] #viewer.redraw .v-inspect :is(.v-native,.v-info,.v-more) {display:none}
+html[data-material] #viewer.redraw .net-retry {background:var(--v-face); border:1px solid var(--v-edge)}
+html[data-material] #viewer.chrome-off .v-top,
+html[data-material] #viewer:is(.chrome-off,.redraw,.viewer-closing,.reference-preview) .v-dock {visibility:hidden; pointer-events:none}
+html[data-material] #viewer .v-dock {
+  position:absolute; z-index:4; display:flex; flex-direction:column; gap:var(--v-gap);
+  left:calc(var(--safe-left) + var(--v-inset)); right:calc(var(--safe-right) + var(--v-inset));
+  bottom:calc(var(--safe-bottom) + var(--v-inset)); max-height:calc(100% - 84px - var(--safe-top) - var(--safe-bottom));
+  pointer-events:none;
+}
+html[data-material] #viewer .v-dock :is(.v-actions,.v-quick) {
+  position:relative; inset:auto; width:100%; pointer-events:auto; min-width:0; margin:0;
+}
+html[data-material] #viewer .v-quick {
+  flex:none; display:grid; grid-template-columns:auto minmax(0,1fr);
+  grid-template-areas:"label meta" "suggest suggest" "input input";
+  padding:3px calc(var(--v-well-inset) - 1px) calc(var(--v-well-inset) - 1px);
+}
+html[data-material] #viewer .v-quick-label, html[data-material] #viewer .v-redraw-heading label {
+  display:flex; align-items:center; gap:5px; color:var(--v-ink); font-size:13px; font-weight:650;
+}
+html[data-material] #viewer .v-quick-label {grid-area:label; padding-left:7px}
+html[data-material] #viewer .v-quick-label svg, html[data-material] #viewer .v-redraw-heading label svg {color:var(--v-accent)}
+html[data-material] #viewer .qe-meta {
+  grid-area:meta; display:flex; justify-content:flex-end; gap:6px; min-height:40px; min-width:0;
+  margin:0; padding:0 8px; border-radius:12px; font-size:10px; text-align:right; line-height:1.3;
+  background:none; color:var(--v-muted);
+}
+html[data-material] #viewer #qe-meta {overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+html[data-material] #viewer .qe-meta [data-ic] {display:grid; flex:none}
+html[data-material] #viewer .qe-chips {grid-area:suggest; display:none; gap:4px; padding:0 4px; margin:0 0 5px; transition:none}
+html[data-material] #viewer.qe-on .qe-chips, html[data-material] #viewer .v-quick:focus-within .qe-chips {display:flex; flex-wrap:nowrap; overflow-x:auto; opacity:1; max-height:none}
+html[data-material] #viewer .qe-chips button {
+  min-height:44px; background:none; color:var(--v-ink); padding:0 9px; font-size:12px; text-align:center;
+}
+html[data-material] #viewer.viewer .qe-bar {
+  grid-area:input; height:52px; padding:0 calc(var(--v-send-inset) - 1px) 0 12px; border:1px solid var(--v-line);
+  border-radius:var(--v-well-radius); background:var(--v-well); box-shadow:none;
+  -webkit-backdrop-filter:none; backdrop-filter:none;
+}
+html[data-material] #viewer #qe-input {font-size:15px; color:var(--v-ink)}
+html[data-material] #viewer #qe-input::placeholder,html[data-material] #viewer #rd-text::placeholder {color:var(--v-muted); opacity:1}
+html[data-material] #viewer .qe-send {
+  width:44px; height:44px; border-radius:calc(var(--v-well-radius) - var(--v-send-inset)); flex:none;
+  background:var(--v-accent); color:var(--v-accent-ink);
+}
+html[data-material] #viewer .qe-send:disabled {opacity:1; transform:none; background:var(--v-soft); color:var(--v-muted)}
+html[data-material] #viewer .v-actions {
+  display:grid; grid-template-columns:2fr 3fr; gap:0; align-items:stretch; padding:7px;
+  overflow:auto; min-height:0; overscroll-behavior:contain; scrollbar-width:none;
+}
+html[data-material] #viewer .v-action-set {display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); min-width:0}
+html[data-material] #viewer .v-action-set + .v-action-set {grid-template-columns:repeat(3,minmax(0,1fr)); padding-left:5px; border-left:1px solid var(--v-line)}
+html[data-material] #viewer .v-set-label {
+  display:block; grid-column:1 / -1; padding:0 7px 2px; font-size:10px; line-height:1.45;
+  font-weight:600; letter-spacing:.08em; color:var(--v-muted);
+}
+html[data-material] #viewer .v-act {
+  min-width:0; min-height:50px; width:100%; display:flex; flex-flow:column; justify-content:center; align-items:center;
+  gap:3px; padding:2px 0; border-radius:10px; font-size:11px; white-space:nowrap; line-height:1.35; color:var(--v-ink);
+}
+html[data-material] #viewer .v-act .ic {
+  width:22px; height:22px; background:none; transform:none; margin:0; color:var(--v-accent);
+}
+html[data-material] #viewer .v-act .ic svg {width:20px; height:20px}
+html[data-material] #viewer.qe-on:not(.redraw,.chrome-off) .v-actions {opacity:1; transform:none}
+html[data-material] .app.keyboard-visible #viewer.qe-on .v-actions {display:none}
+html[data-material] #viewer .v-redraw {
+  --v-redraw-inset:13px;
+  left:calc(var(--safe-left) + var(--v-inset)); right:calc(var(--safe-right) + var(--v-inset));
+  bottom:calc(var(--safe-bottom) + var(--v-inset)); padding:calc(var(--v-redraw-inset) - 1px); max-height:calc(100% - 84px - var(--safe-top) - var(--safe-bottom));
+  overflow:auto;
+}
+html[data-material] #viewer .v-redraw-heading {display:grid; gap:5px; min-width:0}
+html[data-material] #viewer .v-hint {color:var(--v-muted); gap:10px; font-size:12px; line-height:1.4}
+html[data-material] #viewer .v-hint button {min-height:44px; min-width:44px; text-align:center; flex:none; color:var(--v-accent)}
+html[data-material] #viewer #rd-text {
+  background:var(--v-well); border-color:var(--v-line); color:var(--v-ink);
+  border-radius:calc(var(--v-radius) - var(--v-redraw-inset));
+}
+html[data-material] #viewer .rd-submit {border-radius:calc(var(--v-radius) - var(--v-redraw-inset))}
+html[data-material] #viewer :is(.rd-note,.rd-shared) {color:var(--v-muted)}
+html[data-material] #viewer :is(.rd-shared,.rd-chip,.rd-submit) {min-height:44px}
+html[data-material] #viewer .rd-chip {background:var(--v-soft); color:var(--v-ink)}
+html[data-material] #viewer :is(.rd-submit,.rd-chip.on,.v-reference-actions .primary) {background:var(--v-accent); color:var(--v-accent-ink)}
+html[data-material] #viewer .rd-submit:disabled {background:var(--v-soft); color:var(--v-muted); opacity:1}
+html[data-material] #viewer.reference-preview .v-reference-actions {
+  left:calc(var(--safe-left) + var(--v-inset)); right:calc(var(--safe-right) + var(--v-inset));
+  top:auto; bottom:calc(var(--safe-bottom) + var(--v-inset)); width:auto; padding:0;
+  background:none; border:0; text-align:center; pointer-events:none;
+}
+html[data-material] #viewer.viewer .v-reference-plate {display:inline-flex; padding:4px; pointer-events:auto; border-radius:27px}
+html[data-material] #viewer.chrome-off .v-reference-plate {pointer-events:none}
+html[data-material] #viewer .v-reference-actions .primary {width:auto; min-width:132px; height:44px; padding:0 20px; border-radius:22px}
+html[data-material] #viewer.reference-readonly .v-reference-actions {display:none}
+html[data-material] #viewer :is(button,textarea):focus-visible,
+html[data-material] #viewer .qe-bar:focus-within {outline:2px solid var(--v-accent); outline-offset:-3px}
+html[data-material] #viewer .preview-loading {background:var(--v-surface); color:var(--v-ink); border:1px solid var(--v-edge)}
+html[data-material] #viewer .slide[data-loading="error"] .preview-loading {min-height:44px}
+@media(hover:hover) {
+  html[data-material] #viewer :is(.v-act,.v-native,.qe-meta,.qe-chips button):hover:not(:disabled):not([aria-pressed="true"]) {background:var(--v-soft)}
+}
+@media(min-width:600px) and (min-aspect-ratio:4/3) {
+  html[data-material] #viewer {--v-inset:16px}
+  html[data-material] #viewer .v-dock {
+    left:auto; width:calc(var(--inspector-size) - 2 * var(--v-inset));
+    bottom:calc(var(--safe-bottom) + var(--v-inset));
+  }
+  html[data-material] #viewer[data-under-glass] .v-stage {right:0}
+  html[data-material] #viewer[data-under-glass] .v-track {right:var(--viewer-sidebar)}
+  html[data-material] #viewer[data-under-glass] .slide:not([data-o="0"]) {visibility:hidden}
+  html[data-material] #viewer .v-quick {
+    grid-template-columns:1fr;grid-template-areas:"label" "suggest" "input" "meta";
+    padding:8px calc(var(--v-well-inset) - 1px) 1px;
+  }
+  html[data-material] #viewer .v-quick-label {padding:1px 5px 8px}
+  html[data-material] #viewer .qe-meta {justify-content:space-between; padding:0 5px; font-size:10px; min-height:42px}
+  html[data-material] #viewer .v-actions {display:grid; grid-template-columns:1fr; padding:5px 8px}
+  html[data-material] #viewer .v-action-set {padding:5px 0; align-items:center}
+  html[data-material] #viewer .v-action-set + .v-action-set {padding:6px 0 4px; border-left:0; border-top:1px solid var(--v-line)}
+  html[data-material] #viewer .v-set-label {font-size:10.5px}
+  html[data-material] #viewer .v-redraw {
+    left:auto; top:auto; width:calc(var(--inspector-size) - 2 * var(--v-inset));
+  }
+  html[data-material] #viewer.reference-preview .v-reference-actions {left:auto; right:calc(var(--safe-right) + var(--v-inset))}
+  html[data-material] #viewer.chrome-off .v-reference-plate {pointer-events:auto}
+  html[data-material] .app:is(.keyboard-visible,.compact-redraw) #viewer.redraw .v-redraw {--v-redraw-inset:9px;inset:4px calc(var(--safe-right) + 6px) 4px auto; max-height:none; padding:8px}
+  html[data-material] .app:is(.keyboard-visible,.compact-redraw) #viewer.redraw .v-redraw-heading label {display:none}
+}
+@media(min-width:600px) and (min-aspect-ratio:4/3) and (max-height:450px) {
+  html[data-material] #viewer {--v-inset:8px; --v-gap:6px}
+  html[data-material] #viewer .v-dock {max-height:calc(100% - 68px - var(--safe-top) - var(--safe-bottom))}
+  html[data-material] #viewer .v-quick {grid-template-columns:auto minmax(0,1fr);grid-template-areas:"label meta" "input input"; padding:1px calc(var(--v-well-inset) - 1px) calc(var(--v-well-inset) - 1px)}
+  html[data-material] #viewer .v-quick-label {padding:0 4px}
+  html[data-material] #viewer .qe-meta {min-height:36px}
+  html[data-material] #viewer.qe-on .qe-chips, html[data-material] #viewer .v-quick:focus-within .qe-chips {display:none}
+  html[data-material] #viewer .v-set-label {display:none}
+  html[data-material] #viewer .v-act {min-height:44px;gap:1px}
+}
+@media(max-width:359px) {
+  html[data-material] #viewer {--v-inset:6px; --v-gap:6px}
+  html[data-material] #viewer.viewer .v-identity {padding-right:6px;gap:2px}
+  html[data-material] #viewer .v-title {column-gap:5px}
+  html[data-material] #viewer #v-count {padding-left:5px}
+}
+@media (prefers-reduced-transparency:reduce),(prefers-contrast:more),(forced-colors:active) {
+  html[data-material="glass"] #viewer {
+    --v-face:var(--v-surface); --v-filter:none; --v-edge:#92a49c; --v-line:#63756e;
+    --v-well:#172421; --v-soft:#35443f;
+  }
+}
+@media (forced-colors:active) {
+  html[data-material] #viewer.viewer {
+    --v-face:Canvas; --v-well:Canvas; --v-surface:Canvas; --v-ink:CanvasText; --v-muted:CanvasText;
+    --v-edge:CanvasText; --v-line:CanvasText; --v-accent:Highlight; --v-accent-ink:HighlightText;
+  }
+}
+@supports selector(.app:has(.sheet-layer)) {
+  html[data-material] .app:has(#layers>.sheet-layer,#screens>.over-viewer) #viewer {--v-filter:none}
+}
+
+/* Each action stays a native button above a single, genuinely displaced image patch. */
+#viewer .v-liquid-sample {display:none;pointer-events:none}
+html[data-material="glass"] #viewer .v-actions[data-liquid-phase] {
+  isolation:isolate;-webkit-backdrop-filter:none;backdrop-filter:none;
+}
+html[data-material="glass"] #viewer .v-actions[data-liquid-phase] .v-liquid-sample {
+  display:block;position:absolute;z-index:0;inset:0;width:100%;height:100%;border-radius:calc(var(--v-radius) - 1px);
+}
+html[data-material="glass"] #viewer .v-actions[data-liquid-phase]::after {
+  content:"";position:absolute;z-index:1;inset:0;border-radius:calc(var(--v-radius) - 1px);pointer-events:none;
+  background:linear-gradient(180deg,rgba(13,30,25,.66),rgba(13,30,25,.79) 12%,rgba(13,30,25,.79) 87%,rgba(13,30,25,.66));
+  box-shadow:inset 0 1px 0 var(--v-glint),inset 0 -1px 0 rgba(255,255,255,.25);
+}
+html[data-material="glass"] #viewer .v-actions[data-liquid-phase] .v-action-set {position:relative;z-index:2}
+html[data-material] #viewer :is(.v-act,.v-native,.qe-meta):active:not(:disabled) {
+  color:var(--v-ink);background:var(--v-soft);box-shadow:inset 0 0 0 1px var(--v-edge);
+}
+html[data-material] #viewer .v-native[aria-pressed="true"]:active:not(:disabled) {
+  background:var(--v-accent);color:var(--v-accent-ink);
+}
+@media (prefers-reduced-motion:reduce),(prefers-reduced-transparency:reduce),(prefers-contrast:more),(forced-colors:active) {
+  html[data-material="glass"] #viewer .v-actions[data-liquid-phase] :is(.v-liquid-sample),
+  html[data-material="glass"] #viewer .v-actions[data-liquid-phase]::after {display:none}
+}

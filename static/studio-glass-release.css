@@ -1,0 +1,91 @@
+/* Primary navigation keeps its existing layout, focus and event handlers in legacy mode. */
+#main-choice{display:contents}
+#main-choice .choice-ink{display:flex;flex-direction:column;align-items:center;gap:inherit;pointer-events:none}
+#tabbar[hidden]{display:none}
+html[data-material] #page .dir-card{
+  background:var(--g-panel);border-color:var(--g-rim);border-radius:16px;
+  box-shadow:inset 0 1px 0 var(--g-highlight);
+}
+html[data-material] #page .dir-card:active{background:var(--g-active);color:var(--g-active-ink)}
+html[data-material] #page .dir-card .coll-meta{color:var(--g-note)}
+html[data-material] #page :is(.dir-card-mark,.dir-card-sample){border-radius:10px}
+html[data-material] #page .dir-index-title{margin:6px 0 4px}
+.material-mode{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.material-mode button{min-height:44px;border-radius:10px;background:var(--surface-2);color:var(--ink)}
+.material-mode button[aria-pressed=true]{background:var(--sage-2);color:var(--sage-ink);box-shadow:inset 0 0 0 1px currentColor}
+
+/* Dense text and controls do not compete with a second, legible tool bar behind them.
+   Only the foreground header is solid; the large surrounding surface still has depth. */
+html[data-material] #screens>.screen>.top.scr-top{
+  background:rgb(var(--mat-rgb));border-bottom:1px solid var(--g-rim);
+}
+html[data-material="glass"] #screens>.screen{
+  background:rgba(var(--mat-rgb),.965);
+}
+html[data-material] #layers>.sheet-layer:last-child>.sheet>.sheet-head{
+  background:rgb(var(--mat-rgb));
+}
+@media(prefers-reduced-transparency:reduce),(prefers-contrast:more),(forced-colors:active){
+  html[data-material="glass"] #screens>.screen{background:rgb(var(--mat-rgb))}
+}
+@media(forced-colors:active){
+  html[data-material] #screens>.screen>.top.scr-top,
+  html[data-material="glass"] #screens>.screen,
+  html[data-material] #layers>.sheet-layer:last-child>.sheet>.sheet-head{background:Canvas}
+}
+
+/* Desktop's vertical rail uses the existing shape and does not take horizontal drags. */
+@media not all and (min-width:600px) and (min-aspect-ratio:4/3){
+  html[data-material] .app{--tab-h:calc(82px + var(--safe-bottom,0px))}
+  html[data-material] #tabbar{
+    --nav-gap:5px;--nav-hit:60px;--nav-radius:calc(var(--nav-hit) / 2 + var(--nav-gap));
+    display:flex;align-items:center;justify-content:center;box-sizing:border-box;
+    padding:0 max(10px,5.55%) calc(5px + var(--safe-bottom,0px));border:0;
+    background:none;box-shadow:none;backdrop-filter:none;-webkit-backdrop-filter:none;pointer-events:none;
+  }
+  html[data-material] #tabbar[hidden]{display:none}
+  html[data-material] #main-choice{
+    position:relative;isolation:isolate;box-sizing:border-box;flex:1;min-width:0;
+    display:flex;align-items:stretch;padding:var(--nav-gap);border:0;overflow:visible;
+    border-radius:var(--nav-radius);background:var(--g-choice-base);pointer-events:auto;
+    box-shadow:inset 0 0 0 1px var(--g-rim),0 5px 16px var(--mat-shadow);
+  }
+  html[data-material] #main-choice #tab-ind{display:none}
+  html[data-material] #main-choice .tab{
+    flex:1 1 0;display:grid;place-items:center;min-width:0;min-height:var(--nav-hit);
+    border-radius:calc(var(--nav-radius) - var(--nav-gap));z-index:3;color:var(--g-choice-ink);
+    font-size:12px;font-weight:600;transition:none;padding:0;
+  }
+  html[data-material] #main-choice .tab.active{color:var(--g-choice-on-ink);background:var(--g-choice-on)}
+  html[data-material] #main-choice .choice-ink{gap:3px;line-height:1.15;white-space:nowrap}
+  html[data-material] #main-choice .ti{height:24px;width:auto}
+  html[data-material] #main-choice .tab:focus-visible{outline-offset:-3px}
+  html[data-material] #main-choice .badge{top:7px;left:calc(50% + 9px)}
+  html[data-material] #main-choice .pipe-dot{top:7px;left:calc(50% + 9px)}
+  html[data-material] #main-choice :is(.badge,.pipe-dot){z-index:2}
+  html[data-material] #main-choice>.choice-base,
+  html[data-material] #main-choice>.choice-lens{display:none;position:absolute;left:0;top:0;pointer-events:none}
+  html[data-material="glass"] #main-choice[data-choice-optics]{
+    background:none;box-shadow:none;touch-action:pan-y pinch-zoom;
+  }
+  html[data-material="glass"] #main-choice[data-choice-optics]>.tab.active{background:none}
+  html[data-material="glass"] #main-choice[data-choice-optics] .choice-label{color:transparent}
+  html[data-material="glass"] #main-choice[data-choice-optics] .ti svg{opacity:0}
+  html[data-material="glass"] #main-choice[data-choice-optics]>.choice-base{
+    display:block;width:100%;height:100%;z-index:0;border-radius:var(--nav-radius);
+    box-shadow:0 5px 16px var(--mat-shadow);
+  }
+  html[data-material="glass"] #main-choice[data-choice-optics]>.choice-lens{display:block;z-index:2;will-change:transform}
+  @media(forced-colors:active){
+    html[data-material] #main-choice{background:Canvas;outline:1px solid CanvasText}
+    html[data-material] #main-choice .tab{color:CanvasText}
+    html[data-material] #main-choice .tab.active{background:Highlight;color:HighlightText}
+    html[data-material] #main-choice .tab:focus-visible{outline-color:Highlight}
+  }
+}
+/* Fallback keeps labels, indicators and controls visible without motion or transparency. */
+@media(prefers-reduced-motion:reduce),(prefers-reduced-transparency:reduce),(prefers-contrast:more),(forced-colors:active){
+  html[data-material="glass"] :is(#tabbar,.glass-compose-dock,#viewer .qe-bar,#layers .sheet-layer>.sheet){
+    -webkit-backdrop-filter:none;backdrop-filter:none;
+  }
+}

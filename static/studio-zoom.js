@@ -16,7 +16,8 @@ const StudioZoom=(()=>{
     const area=wide?Math.max(1,viewport.bottom-viewport.top):Math.max(1,height-top-(V.reference?96:200));
     const fit=fitRect(asset),{w,h}=fit,canvasWidth=wide?Math.max(1,viewport.right-viewport.left):width;
     metrics={width,height,rect,screenScale:rect.width/width||1,dpr:Math.max(1,globalThis.devicePixelRatio||1),
-      fit,area,canvasWidth,viewport};
+      // Material inspectors float over native pixels; request tiles beneath them as well.
+      fit,area,canvasWidth,viewport:wide&&document.documentElement.dataset.material?{left:0,right:width,top:0,bottom:height}:viewport};
     if(plane&&previous&&(previous.w!==w||previous.h!==h))sizeSurface();
   }
   function ensure(){

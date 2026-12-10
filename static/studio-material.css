@@ -1,0 +1,121 @@
+/* Opt-in prototype. Stable page base; highlights are static except for existing app motion. */
+html[data-material]{
+  --mat-rgb:251,252,248;
+  --mat-rail-rgb:236,241,231;
+  --mat-skin:#f2f5ed;
+  --mat-edge:#d4ddd0;
+  --mat-edge-bright:rgba(255,255,255,.9);
+  --mat-shadow:rgba(32,47,32,.11);
+  --mat-wash-a:rgba(152,181,138,.27);
+  --mat-wash-b:rgba(160,184,182,.16);
+  --mat-scrim:rgba(25,33,25,.28);
+  --mat-view-solid:#242b25;
+  --mat-view-rgb:24,32,27;
+  --mat-view-edge:rgba(235,250,242,.30);
+}
+html[data-material][data-theme="dark"]{
+  --mat-rgb:37,43,38;
+  --mat-rail-rgb:34,42,36;
+  --mat-skin:#1c251f;
+  --mat-edge:#44534a;
+  --mat-edge-bright:rgba(236,251,242,.15);
+  --mat-shadow:rgba(0,0,0,.31);
+  --mat-wash-a:rgba(113,150,105,.22);
+  --mat-wash-b:rgba(98,139,143,.14);
+  --mat-scrim:rgba(6,13,9,.44);
+}
+html[data-material] .app[data-page="works"]{--mat-wash-a:rgba(105,164,171,.20)}
+html[data-material] .app[data-page="pipeline"]{--mat-wash-a:rgba(144,156,189,.21)}
+html[data-material] .app[data-page="queue"]{--mat-wash-a:rgba(182,159,120,.19)}
+html[data-material] .app[data-page="templates"]{--mat-wash-a:rgba(160,143,179,.19)}
+/* Level 0 is opaque. Use existing page geometry and paint only the application backing. */
+html[data-material] .app{background:var(--mat-skin)}
+/* Level 1: long reading or editing surfaces. Tint it, don't multiply compositor passes. */
+html[data-material] #page :is(.card,.tpl,.batch,.dir-side,.works-segments){
+  background-color:rgb(var(--mat-rgb));border-color:var(--mat-edge);
+}
+html[data-material] #page :is(.card,.tpl,.works-segments){
+  box-shadow:inset 0 1px 0 var(--mat-edge-bright);
+}
+html[data-material] #page>.top{
+  background:rgb(var(--mat-rail-rgb));border-bottom:1px solid var(--mat-edge);
+  box-shadow:inset 0 1px 0 var(--mat-edge-bright);
+}
+html[data-material] .tabbar{
+  /* This overrides the default blur even on the solid test route. */
+  background-color:rgb(var(--mat-rail-rgb));border-color:var(--mat-edge);
+  -webkit-backdrop-filter:none;backdrop-filter:none;
+  box-shadow:inset 0 1px 0 var(--mat-edge-bright),0 6px 20px var(--mat-shadow);
+}
+html[data-material] .tabbar .tab{color:var(--ink-2)}
+html[data-material] .tabbar .tab.active{color:var(--sage-ink)}
+html[data-material] .tabbar .tab-ind::before{box-shadow:inset 0 1px 0 var(--mat-edge-bright)}
+/* Level 2: routed screens remain readable; underlying content is just a tone source. */
+html[data-material] #screens>.screen{
+  background:rgb(var(--mat-rgb));box-shadow:-12px 0 30px var(--mat-shadow);
+}
+/* Level 3: one prominent, legible foreground surface. Use solid unless blur survives feature detection. */
+html[data-material] #layers>.sheet-layer>.scrim{background:var(--mat-scrim)}
+html[data-material] #layers>.sheet-layer>.sheet{
+  background:rgb(var(--mat-rgb));border:1px solid var(--mat-edge);
+  box-shadow:inset 0 1px 0 var(--mat-edge-bright),0 16px 42px var(--mat-shadow);
+}
+html[data-material] #layers>.sheet-layer>.sheet>.sheet-head{
+  background:rgb(var(--mat-rgb));border-bottom:1px solid var(--mat-edge);
+}
+html[data-material] #viewer :is(.qe-bar,.v-redraw){background:var(--mat-view-solid);-webkit-backdrop-filter:none;backdrop-filter:none}
+html[data-material] #viewer .v-actions{
+  background:var(--mat-view-solid);border-top:1px solid var(--mat-view-edge);
+}
+/* Do not animate blur or apply it to artwork and text. Only the top sheet receives the stronger effect. */
+@supports ((-webkit-backdrop-filter:blur(8px)) or (backdrop-filter:blur(8px))){
+  html[data-material="glass"] .app{
+    background:radial-gradient(ellipse at 25% 0,var(--mat-wash-a),transparent 65%),
+               radial-gradient(ellipse at 93% 90%,var(--mat-wash-b),transparent 65%),
+               var(--mat-skin);
+  }
+  html[data-material="glass"] #page :is(.card,.tpl,.batch,.dir-side,.works-segments){
+    background-color:rgba(var(--mat-rgb),.92);
+  }
+  html[data-material="glass"] #page>.top{background:rgba(var(--mat-rail-rgb),.69)}
+  html[data-material="glass"] #screens>.screen{background:rgba(var(--mat-rgb),.97)}
+  html[data-material="glass"] #viewer .v-actions{
+    background:linear-gradient(rgba(var(--mat-view-rgb),.83),rgba(var(--mat-view-rgb),.95));
+  }
+  html[data-material="glass"] .tabbar{
+    background-color:rgba(var(--mat-rail-rgb),.82);
+    -webkit-backdrop-filter:blur(10px) saturate(1.1);backdrop-filter:blur(10px) saturate(1.1);
+  }
+  html[data-material="glass"] #layers>.sheet-layer:last-child>.sheet{
+    background-color:rgba(var(--mat-rgb),.89);
+    -webkit-backdrop-filter:blur(12px) saturate(1.1);backdrop-filter:blur(12px) saturate(1.1);
+  }
+  html[data-material="glass"] #layers>.sheet-layer:last-child>.sheet>.sheet-head{background-color:rgba(var(--mat-rgb),.9)}
+  html[data-material="glass"] #viewer .qe-bar{
+    background:rgba(var(--mat-view-rgb),.82);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);
+  }
+}
+@supports selector(.app:has(.sheet-layer)){
+  html[data-material="glass"] .app:has(.sheet-layer,.screen,#viewer.open) .tabbar,
+  html[data-material="glass"] .app:has(.sheet-layer) #viewer .qe-bar{
+    -webkit-backdrop-filter:none;backdrop-filter:none;
+  }
+}
+/* Explicit solid mode also leaves existing animated navigation alone. */
+@media (prefers-reduced-transparency:reduce),(prefers-contrast:more),(forced-colors:active){
+  html[data-material="glass"] .app,
+  html[data-material="glass"] #page>.top,
+  html[data-material="glass"] #page :is(.card,.tpl,.batch,.dir-side,.works-segments),
+  html[data-material="glass"] .tabbar,
+  html[data-material="glass"] #screens>.screen,
+  html[data-material="glass"] #layers>.sheet-layer:last-child>.sheet,
+  html[data-material="glass"] #layers>.sheet-layer:last-child>.sheet>.sheet-head{background:rgb(var(--mat-rgb))}
+  html[data-material="glass"] #viewer :is(.qe-bar,.v-redraw,.v-actions){background:var(--mat-view-solid)}
+  html[data-material="glass"] #layers>.sheet-layer:last-child>.sheet,
+  html[data-material="glass"] .tabbar,
+  html[data-material="glass"] #viewer :is(.qe-bar,.v-redraw,.v-actions){-webkit-backdrop-filter:none;backdrop-filter:none}
+}
+@media (forced-colors:active){
+  html[data-material] #layers>.sheet-layer:last-child>.sheet,
+  html[data-material] .tabbar{border-color:CanvasText}
+}

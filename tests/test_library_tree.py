@@ -155,10 +155,23 @@ class LibraryTreeTests(unittest.TestCase):
             page,total=children(c,None,0,30)
             self.assertEqual((total,len(page),len(calls)),(201,30,4))
             self.assertTrue(all(f["image_count"]==25 and len(f["covers"])==3 for f in page))
+            self.assertTrue(all(f["child_count"]==0 for f in page))
         older=self.browse(part="folders",folder_offset=30)["folders"]
         self.assertFalse(set(f["id"] for f in page)&set(f["id"] for f in older))
         self.assertEqual(self.browse(view="all",part="assets",asset_offset=80,limit=30)["asset_total"],5000)
         self.assertTrue(self.browse(search="组199")["folders"][0]["path"])
+
+    def test_index_distinguishes_live_direct_children_from_artwork(self):
+        parent=self.op("create",name="图鉴")["folder"]
+        leaf=self.op("create",name="图鉴封面",target=parent)["folder"]
+        branch=self.op("create",name="图鉴草稿",target=parent)["folder"]
+        hidden=self.op("create",name="已删除",target=leaf)["folder"]
+        self.op("trash",folder=hidden)
+        self.op("create",name="深层",target=branch)
+        self.artwork(leaf,3)
+        found={v["id"]:v for v in self.browse(part="folders",search="图鉴")["folders"]}
+        self.assertEqual({k:(v["child_count"],v["image_count"]) for k,v in found.items()},
+                         {parent:(2,3),leaf:(0,3),branch:(1,0)})
 
     def test_trash_purge_follows_artwork_location_and_keeps_live_provenance(self):
         with studio.db() as c:

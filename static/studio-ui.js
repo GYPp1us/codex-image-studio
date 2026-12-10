@@ -129,7 +129,11 @@ function pushLayer(type,close,surface=null){
   syncSurfaces();
 }
 addEventListener("popstate",e=>{
-  const depth=e.state?.depth||0;
+  const saved=Number.isSafeInteger(e.state?.depth)&&e.state.depth>0?e.state.depth:0;
+  const depth=Math.min(saved,layers.length);
+  // A forward entry may describe an already closed viewer/sheet. It is not
+  // rebuilt; trim the phantom depth so subsequently opened overlays can close.
+  if(depth!==saved)history.replaceState({...e.state,depth},'');
   while(layers.length>depth){
     const layer=layers.pop();
     if(layer.surface)layer.surface.inert=true;
@@ -179,15 +183,38 @@ function vt(kind,fn){
 }
 
 /* ================= render ================= */
-const topBar=(title,right="")=>`<header class="top"><button class="avatar" data-user-avatar data-act="me" aria-label="账户">${StudioService.avatar()}</button><h1>${title}</h1><span class="grow"></span>${right}</header><div class="banner-slot"></div>`;
-function renderPage(){
+const glassDesignOn=()=>globalThis.StudioGlassDesign?.active();
+const groupedTools=right=>glassDesignOn()&&right?`<div class="glass-header-actions" role="group" aria-label="页面操作">${right}</div>`:right;
+const topBar=(title,right="")=>`<header class="top"><button class="avatar" data-user-avatar data-act="me" aria-label="账户">${StudioService.avatar()}</button><h1>${title}</h1><span class="grow"></span>${groupedTools(right)}</header><div class="banner-slot"></div>`;
+function replaceAroundChoice(page,html,selector){
+  const current=$(selector,page);if(!current)return false;
+  const template=document.createElement('template');template.innerHTML=html;
+  const next=$(selector,template.content);if(!next)return false;
+  // Moving the group through a detached fragment loses the focused button and the optical surface.
+  const anchor=selector==='#mode-seg'?current.closest('.top'):current;
+  const replacement=selector==='#mode-seg'?next.closest('.top'):next;
+  if(anchor?.parentNode!==page||replacement?.parentNode!==template.content)return false;
+  const buttons=$$('button',current),future=$$('button',next);
+  if(buttons.length!==future.length||buttons.some((button,i)=>button.dataset.v!==future[i].dataset.v))return false;
+  buttons.forEach((button,i)=>{
+    const selected=future[i].classList.contains('on');
+    button.classList.toggle('on',selected);button.setAttribute('aria-pressed',String(selected));
+  });
+  while(anchor.previousSibling)anchor.previousSibling.remove();
+  while(anchor.nextSibling)anchor.nextSibling.remove();
+  while(template.content.firstChild!==replacement)anchor.before(template.content.firstChild);
+  replacement.remove();page.append(template.content);
+  return true;
+}
+function renderPage(retain){
   if(typeof StudioReferences!=='undefined')StudioReferences.cancel();
-  const p=$("#page");
-  if(S.tab==="create")p.innerHTML=createHTML();
-  else if(S.tab==="pipeline"&&globalThis.StudioPipeline)p.innerHTML=StudioPipeline.layout();
-  else if(S.tab==="works")p.innerHTML=globalThis.StudioFolders?.active()?StudioFolders.layout():S.coll?collHTML():worksHTML();
-  else if(S.tab==="queue")p.innerHTML=queueHTML();
-  else p.innerHTML=tplsHTML();
+  const p=$("#page");let html;
+  if(S.tab==="create")html=createHTML();
+  else if(S.tab==="pipeline"&&globalThis.StudioPipeline)html=StudioPipeline.layout();
+  else if(S.tab==="works")html=globalThis.StudioFolders?.active()?StudioFolders.layout():S.coll?collHTML():worksHTML();
+  else if(S.tab==="queue")html=queueHTML();
+  else html=tplsHTML();
+  if(!retain||!glassDesignOn()||!replaceAroundChoice(p,html,retain))p.innerHTML=html;
   hydrateIcons(p);
   updatePage();updateChrome();
   if(S.tab==="works"&&!S.coll){const s=$("#page .scroll"),tab=S.worksTab;if(s){s.scrollTop=S.worksScrolls[tab]||0;s.addEventListener("scroll",()=>{S.worksScrolls[tab]=s.scrollTop;if(tab==="generated")S.worksScroll=s.scrollTop;},{passive:true});}}
@@ -205,11 +232,16 @@ function updatePage(){
 const activeTasks=()=>S.batches.flatMap(b=>b.tasks).filter(t=>t.status==="queued"||t.status==="running");
 let lastBadge=-1,badgeHold=0;
 function updateChrome(){
-  $$(".tab").forEach(t=>t.classList.toggle("active",t.dataset.tab===S.tab));
+  $$(".tab").forEach(t=>{
+    const current=t.dataset.tab===S.tab;
+    t.classList.toggle("active",current);
+    if(current&&t.getAttribute("aria-current")!=="page")t.setAttribute("aria-current","page");
+    else if(!current&&t.hasAttribute("aria-current"))t.removeAttribute("aria-current");
+  });
   const tabs=["create","pipeline","works","queue","templates"];
   const i=Math.max(0,tabs.indexOf(S.tab));$("#tab-ind").style.transform=`translateX(${i*100}%)`;
-  const pd=$("#pipe-dot");if(pd&&globalThis.StudioPipeline)pd.hidden=!StudioPipeline.hasStale();
-  if(Date.now()>=badgeHold){const n=activeTasks().length,b=$("#badge");b.textContent=n;b.classList.toggle("zero",n===0);
+  const pd=$("#pipe-dot");if(pd&&globalThis.StudioPipeline){const hidden=!StudioPipeline.hasStale();if(pd.hidden!==hidden)pd.hidden=hidden;}
+  if(Date.now()>=badgeHold){const n=activeTasks().length,b=$("#badge");if(b.textContent!==String(n))b.textContent=n;b.classList.toggle("zero",n===0);
     if(lastBadge>=0&&n>lastBadge&&!RM){b.classList.remove("bump");void b.offsetWidth;b.classList.add("bump");}lastBadge=n;}
   const slot=$("#page .banner-slot");if(slot){const net=S.network,slow=net?.pageSlow&&S.tab==='works',hint=net?.phase==='retrying'?'正在重新连接':net?.phase==='checking'?'正在检查连接':net?.phase==='syncing'?'正在同步工作台':slow?'作品同步中':'';
     const retryHidden=!hint&&!S.offline;
@@ -224,17 +256,20 @@ function updateChrome(){
 }
 
 /* ---------- create ---------- */
-const modeSeg=()=>`<div class="create-top-actions">${globalThis.StudioPipeline?`<button type="button" class="send-pipe-btn" data-act="send-to-pipeline" data-pending-key="pipe:import" aria-label="发送到编排" title="发送到编排">${icon("pipeline",15)}<span>编排</span></button>`:""}<div class="mode-seg" id="mode-seg"><span class="ind"></span><button data-act="mode" data-v="gen" class="${S.mode==="gen"?"on":""}">生成</button><button data-act="mode" data-v="up" class="${S.mode==="up"?"on":""}">超分</button></div></div>`;
-function placeInd(seg,instant){const on=$("button.on",seg),ind=$(".ind",seg);if(!on)return;if(instant){ind.style.transition="none";}ind.style.width=on.offsetWidth+"px";ind.style.transform=`translateX(${on.offsetLeft}px)`;if(instant){void ind.offsetWidth;ind.style.transition="";}}
+const choiceGroup=label=>glassDesignOn()?` data-glass-choice role="group" aria-label="${label}"`:'';
+const choicePressed=on=>glassDesignOn()?` aria-pressed="${on}"`:'';
+const choiceInk=(glyph,label,end='')=>glassDesignOn()?`<span class="choice-ink">${icon(glyph,15)}<span class="choice-label">${label}</span>${end}</span>`:label+end;
+const modeSeg=()=>`<div class="create-top-actions">${globalThis.StudioPipeline?`<button type="button" class="send-pipe-btn" data-act="send-to-pipeline" data-pending-key="pipe:import" aria-label="发送到编排" title="发送到编排">${icon("pipeline",15)}<span>编排</span></button>`:""}<div class="mode-seg" id="mode-seg"${choiceGroup('创作模式')}><span class="ind"${glassDesignOn()?' aria-hidden="true"':''}></span><button data-act="mode" data-v="gen" class="${S.mode==="gen"?"on":""}"${choicePressed(S.mode==='gen')}>${choiceInk('sparkle','生成')}</button><button data-act="mode" data-v="up" class="${S.mode==="up"?"on":""}"${choicePressed(S.mode==='up')}>${choiceInk('expand','超分')}</button></div></div>`;
+function placeInd(seg,instant){const on=$("button.on",seg),ind=$(".ind",seg);if(!on||seg.hasAttribute('data-glass-choice'))return;if(instant){ind.style.transition="none";}ind.style.width=on.offsetWidth+"px";ind.style.transform=`translateX(${on.offsetLeft}px)`;if(instant){void ind.offsetWidth;ind.style.transition="";}}
 function createHTML(){return S.mode==="up"?upModeHTML():genHTML();}
 function upModeHTML(){const u=S.upc;return `${topBar("创作",modeSeg())}
 <div class="scroll" id="scroll">
-  <section class="card" id="cu-card"><div class="card-head"><span class="label">原图</span><span class="grow"></span><button class="ghost-btn" data-act="cu-pick" id="cu-change"></button></div><div id="cu-src"></div></section>
+  <section class="card" id="cu-card"${glassDesignOn()?' data-glass-surface="writing"':''}><div class="card-head"><span class="label">原图</span><span class="grow"></span><button class="ghost-btn" data-act="cu-pick" id="cu-change"></button></div><div id="cu-src"></div></section>
   <section class="card"><div class="card-head"><span class="label">面积倍率</span><span class="muted small">宽高 ×2 / ×4 / ×8</span></div><div class="opts" id="cu-f">${Object.keys(FACTORS).map(v=>`<button class="opt tall${v===u.factor?" on":""}" data-act="cu-f" data-v="${v}">${v}<small>${FACTORS[v]} 级</small></button>`).join("")}</div><div id="cu-plan"></div></section>
   <section class="card" id="up-requirements-card"><div class="card-head"><span class="label">任务统一要求</span><span class="muted small">各级一致</span></div><textarea class="input" id="cu-inj" rows="2" maxlength="12000" placeholder="统一细节、材质与画风，留空按原图保真增强">${esc(u.inj)}</textarea>${StudioUpscalePrompts.entry('upscale')}</section>
   <p class="note" data-layout="margin:0 4px">每级逐块补绘并行进行，通过验收才进入下一级；失败会保留已完成的块，可在任务里选块重绘。</p>
 </div>
-<div class="gen-bar"><button class="bp hide" id="bp" data-act="bp"></button><div class="sum static"><span class="st"><b id="sum1"></b><span id="sum2"></span></span></div><button class="gen-btn" id="gen" data-act="up-start"><span class="lab a">开始超分${icon("arrow",18)}</span><span class="lab b">${icon("check",18)}<span id="gen-done">已加入</span></span></button></div>`;}
+<div class="gen-bar"><button class="bp hide" id="bp" data-act="bp"></button>${glassDesignOn()?'<div class="glass-compose-dock">':''}<div class="sum static"><span class="st"><b id="sum1"></b><span id="sum2"></span></span></div><button class="gen-btn" id="gen" data-act="up-start"><span class="lab a">开始超分${icon("arrow",18)}</span><span class="lab b">${icon("check",18)}<span id="gen-done">已加入</span></span></button>${glassDesignOn()?'</div>':''}</div>`;}
 function planHTML(...args){return StudioService.planHTML(...args);}
 function setHTML(el,h){if(el&&el.dataset.h!==h){if(typeof StudioProgress!=='undefined')StudioProgress.preserve(el,()=>{el.innerHTML=h;});else el.innerHTML=h;el.dataset.h=h;}}
 function syncChannelSlot(){
@@ -267,7 +302,7 @@ function autoSizePrompt(ta){
 }
 function genHTML(){const c=S.composer;return `${topBar("创作",modeSeg())}
 <div class="scroll" id="scroll">
-  <section class="card" id="prompt-card">
+  <section class="card" id="prompt-card"${glassDesignOn()?' data-glass-surface="writing"':''}>
     <div class="card-head prompt-head"><label class="label" for="prompt">提示词</label><button class="icon-btn prompt-expand" data-act="prompt-full" aria-label="全屏编辑提示词">${icon("expand",17)}</button><span class="muted small composer-ref-count" id="ref-count"></span><span class="grow"></span><button class="clear-btn off" id="clear-btn" data-act="clear-all" aria-label="清空提示词与参考图">${icon("x",14)}清空</button><div id="into"></div></div>
     <div id="template-warning"></div>
     <textarea id="prompt" placeholder="描述你想要的画面…" maxlength="24000">${esc(c.prompt)}</textarea>
@@ -279,8 +314,10 @@ function genHTML(){const c=S.composer;return `${topBar("创作",modeSeg())}
 <aside class="landscape-only landscape-parameters" id="landscape-parameters"></aside>
 <div class="gen-bar">
   <button class="bp hide" id="bp" data-act="bp"></button>
+  ${glassDesignOn()?'<div class="glass-compose-dock">':''}
   <button class="sum" data-act="params"><span class="st"><b id="sum1"></b><span id="sum2"></span></span>${icon("sliders",18)}</button>
   <button class="gen-btn" id="gen" data-act="generate"><span class="lab a">生成${icon("arrow",18)}</span><span class="lab b">${icon("check",18)}<span id="gen-done">已加入</span></span></button>
+  ${glassDesignOn()?'</div>':''}
 </div>`;}
 function bigrams(s){s=s.replace(/[\s，。,.、·]/g,"");const o=new Set();for(let i=0;i<s.length-1;i++)o.add(s.slice(i,i+2));return o;}
 function similarity(a,b){const A=bigrams(a),B=bigrams(b);if(!A.size||!B.size)return 1;let n=0;A.forEach(x=>B.has(x)&&n++);return n/Math.min(A.size,B.size);}
@@ -349,9 +386,9 @@ function updBp(){
 }
 
 /* ---------- works ---------- */
-const worksPanels=[['generated','图库'],['references','参考图'],['favorites','收藏']];
+const worksPanels=[['generated','图库','grid'],['references','参考图','layers'],['favorites','收藏','star']];
 function worksSegments(){
-  return `<nav class="seg works-segments" id="works-seg" aria-label="资产分类"><span class="ind" aria-hidden="true"></span>${worksPanels.map(([key,label])=>`<button type="button" class="${S.worksTab===key?'on':''}" aria-pressed="${S.worksTab===key}" data-act="works-tab" data-v="${key}">${label}</button>`).join('')}</nav>`;
+  return `<nav class="seg works-segments" id="works-seg" aria-label="资产分类"${glassDesignOn()?' data-glass-choice':''}><span class="ind" aria-hidden="true"></span>${worksPanels.map(([key,label,glyph])=>`<button type="button" class="${S.worksTab===key?'on':''}" aria-pressed="${S.worksTab===key}" data-act="works-tab" data-v="${key}">${choiceInk(glyph,label)}</button>`).join('')}</nav>`;
 }
 function worksTransition(direction,update,previousPanel=null){
   pageVersion++;
@@ -409,7 +446,7 @@ function updateColl(){
 
 /* ---------- queue ---------- */
 function queueHTML(){return `${topBar("任务",`<button class="pause-ctl" data-act="pause"><span>暂停调度</span><span class="switch ${S.paused?"on":""}" id="pause-sw"></span></button>`)}
-<div class="queue-workspace"><div class="scroll queue-scroll"><div id="paused-note"></div><section class="queue-overview-inline" id="queue-overview-inline"></section><div class="seg" id="qseg"><span class="ind"></span><button data-act="qf" data-f="active">进行中<em></em></button><button data-act="qf" data-f="done">已完成<em></em></button><button data-act="qf" data-f="failed">失败<em></em></button></div><div id="batches"></div><p class="empty" id="qempty" hidden></p></div><aside class="queue-overview" id="queue-overview"></aside></div>`;}
+<div class="queue-workspace"><div class="scroll queue-scroll"><div id="paused-note"></div><section class="queue-overview-inline" id="queue-overview-inline"></section><div class="seg" id="qseg"${choiceGroup('任务状态')}><span class="ind"${glassDesignOn()?' aria-hidden="true"':''}></span>${[['active','进行中','clock'],['done','已完成','check'],['failed','失败','alert']].map(([f,label,glyph])=>`<button data-act="qf" data-f="${f}"${choicePressed(S.filter===f)}>${choiceInk(glyph,label,'<em></em>')}</button>`).join('')}</div><div id="batches"></div><p class="empty" id="qempty" hidden></p></div><aside class="queue-overview" id="queue-overview"></aside></div>`;}
 const legacyStagesHTML=t=>t.status==='done'?'':`<span class="stages" data-st="${t.waitingForSlot?'queued':t.status}" data-s="${Math.max(0,Math.min(t.stage,3))}"><i></i><i></i><i></i><i></i></span>`;
 function stagesHTML(t){const steps=t.raw?.progress?.steps;if(!steps?.length)return legacyStagesHTML(t);if(t.status==='done')return '';return `<span class="generation-stages" aria-label="${esc(t.raw.progress.label||'任务阶段')}">${steps.map(step=>`<i data-state="${step.state}" title="${esc(step.label)}"></i>`).join('')}</span>`;}
 function bstate(b){const st=b.tasks.map(t=>t.status);return{active:st.some(s=>s==="queued"||s==="running"),failed:st.filter(s=>s==="failed").length,done:st.filter(s=>s==="done").length,n:st.length};}
@@ -463,8 +500,14 @@ function upBatchHTML(b){
 }
 function updateQueue(){
   const counts={active:0,done:0,failed:0};S.batches.forEach(b=>["active","done","failed"].forEach(f=>bfilter(b,f)&&counts[f]++));
-  $$("#qseg button").forEach(b=>{b.classList.toggle("on",b.dataset.f===S.filter);b.querySelector("em").textContent=counts[b.dataset.f]||"";});
-  const on=$("#qseg button.on"),ind=$("#qseg .ind");if(on){ind.style.width=on.offsetWidth+"px";ind.style.transform=`translateX(${on.offsetLeft-3}px)`;}
+  const choice=$('#qseg');
+  $$('button',choice).forEach(b=>{
+    const selected=b.dataset.f===S.filter,em=b.querySelector('em'),count=String(counts[b.dataset.f]||'');
+    b.classList.toggle('on',selected);
+    if(!choice.hasAttribute('data-glass-choice')||em.textContent!==count)em.textContent=count;
+    if(choice.hasAttribute('data-glass-choice')&&b.getAttribute('aria-pressed')!==String(selected))b.setAttribute('aria-pressed',String(selected));
+  });
+  const on=$("button.on",choice),ind=$(".ind",choice);if(on&&!choice.hasAttribute('data-glass-choice')){ind.style.width=on.offsetWidth+"px";ind.style.transform=`translateX(${on.offsetLeft-3}px)`;}
   $("#pause-sw").classList.toggle("on",S.paused);
   const pn=$("#paused-note"),ph=S.paused?`<div class="paused-note">调度已暂停：进行中的任务会完成，等待中的不会开始。</div>`:"";if(pn.dataset.h!==ph){pn.innerHTML=ph;pn.dataset.h=ph;}
   const list=S.batches.filter(b=>bfilter(b,S.filter));
@@ -486,6 +529,14 @@ function go(tab){
   if(tab===S.tab){if(tab==="works"&&S.coll)back();else $("#page .scroll")?.scrollTo({top:0,behavior:RM?"auto":"smooth"});return Promise.resolve();}
   const previous=S.tab;
   const show=()=>{S.tab=tab;renderPage();if(tab==="pipeline"&&globalThis.StudioPipeline)StudioPipeline.load().catch(StudioService.report);if(tab==="templates"&&globalThis.StudioFolders)StudioService.ensureTemplates().catch(StudioService.report);if(tab==="queue"&&globalThis.StudioFolders)StudioService.refreshTasks().catch(StudioService.report);};
+  if(glassDesignOn()){
+    if(globalThis.StudioFolders?.active())StudioFolders.saveAnchor();
+    pageVersion++;
+    pageTransition?.skipTransition?.();
+    pageTransition=null;
+    delete document.documentElement.dataset.vt;
+    return StudioGlassDesign.navigate(show);
+  }
   if(globalThis.StudioFolders&&(previous==='works'||tab==='works')){
     if(StudioFolders.active())StudioFolders.saveAnchor();
     const tabs=['create','pipeline','works','queue','templates'];
@@ -1034,7 +1085,7 @@ function animateStep(output,direction){
   if(!RM)output.animate([{transform:`translateY(${direction>0?6:-6}px)`,opacity:.3},{transform:"none",opacity:1}],{duration:D(200),easing:E.emph});
 }
 function paramsSheet(){
-  const layer=openSheet({title:"生成参数",html:paramsBody()});
+  const layer=openSheet({title:"生成参数",html:paramsBody(),cls:glassDesignOn()?"param-sheet":""});
   StudioQuickSettings.paintParameters(layer);
 }
 function paramsBody(){
@@ -1220,7 +1271,12 @@ app.addEventListener("click",async e=>{
     case"rd-rm":{V.regions.splice(+a.dataset.i,1);const k=Math.min(V.active,V.regions.length-1);selectRegion(k);break;}
     case"rd-pick":selectRegion(+a.dataset.i);$("#rd-text").focus({preventScroll:true});break;
     case"rd-shared":{V.shared=!V.shared;$("#rd-shared-sw").classList.toggle("on",V.shared);if(V.shared&&!V.sharedText)V.sharedText=V.regions[V.active]?.text||"";selectRegion(V.active);break;}
-    case"mode":{const v=a.dataset.v;if(S.mode===v)break;const seg=a.parentElement;$$("button",seg).forEach(x=>x.classList.toggle("on",x===a));placeInd(seg);
+    case"mode":{const v=a.dataset.v;if(S.mode===v)break;
+      if(glassDesignOn()){
+        if(S.tab!=="create"||!a.isConnected)break;
+        StudioGlassDesign.navigate(()=>{S.mode=v;renderPage('#mode-seg');});StudioService.saveDraft();break;
+      }
+      const seg=a.parentElement;$$("button",seg).forEach(x=>x.classList.toggle("on",x===a));placeInd(seg);
       const sc0=$("#page .scroll"),bar=$("#page .gen-bar");await Promise.all([sc0,bar].map(e=>e.animate([{opacity:1},{opacity:0,transform:"translateY(6px)"}],{duration:D(130),easing:E.exit,fill:"forwards"}).finished));
       S.mode=v;renderPage();$$("#page .scroll,#page .gen-bar").forEach(e=>e.animate([{opacity:0,transform:"translateY(10px)"},{opacity:1,transform:"none"}],{duration:D(260),easing:E.emph}));break;}
     case"cu-f":S.upc.factor=a.dataset.v;$$("#cu-f .opt").forEach(x=>x.classList.toggle("on",x===a));refresh();$("#cu-plan .up-plan")?.animate([{opacity:.3},{opacity:1}],{duration:D(220)});break;
