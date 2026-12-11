@@ -17,7 +17,7 @@ html[data-material] #page .dir-card {
   contain-intrinsic-size:auto calc(var(--dir-cover-size) + 2 * var(--dir-cover-inset));
 }
 html[data-material] #page .dir-card-sample {width:var(--dir-cover-size);height:var(--dir-cover-size)}
-html[data-material] #page .dir-scroll>.section-h:first-child {margin-block:8px}
+html[data-material] #page .dir-scroll>.section-h:first-child {margin:0 0 8px;align-items:center}
 html[data-material] #page .dir-scroll :is(.section-h,.dir-section) {margin-block-end:8px}
 html[data-material] #page :is(.dir-scroll #grid,#recent,#works-grid) .tile {border-radius:var(--g-media-radius)}
 html[data-material] :is(#layers,#screens) .template-preview-refs:empty {display:none}

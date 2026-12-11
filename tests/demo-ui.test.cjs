@@ -20,7 +20,10 @@ async function fixture({unauth=false,failQuick=false,huge=false,delayInfo=null,r
   if(blockedPaths.includes(path))await new Promise(()=>{});
   if(path==='/api/auth/state')d={initialized:true,authenticated:!unauth,csrf:'csrf-fixture',cache_scope:'fixture'};
   else if(path==='/api/state?compact=1'){if(failSync&&stateReads++>0)return {ok:false,status:503,json:async()=>({detail:'poll unavailable'})};d=state;}
-  else if(path==='/api/settings')d=opt.method?{ok:true}:prefs;
+  else if(path==='/api/settings'){
+    if(opt.method==='PATCH'&&typeof JSON.parse(opt.body).paused==='boolean')state.paused=JSON.parse(opt.body).paused;
+    d=opt.method?{ok:true}:prefs;
+  }
   else if(path==='/api/account/avatar')d={avatar_url:opt.method==='DELETE'?'':'/api/account/avatar?v=new'};
   else if(path==='/api/account')d={username:'tester',session_count:1,avatar_url:avatarURL};
   else if(path==='/api/setup/status')d={authenticated:true,version:'fixture'};
@@ -129,6 +132,47 @@ test('reference picker appends pages without replacing decoded images or losing 
  await clickPersonal(f,'[data-pk="more"]');assert.equal(f.document.querySelectorAll('#pk-grid .pick').length,80);assert.equal(f.document.querySelector('#pk-grid img'),image);
  await clickPersonal(f,'[data-pk="more"]');assert.equal(f.document.querySelectorAll('#pk-grid .pick').length,81);assert.equal(f.document.querySelector('.pick[data-id="reference"] .ck').getAttribute('aria-pressed'),'true');
  await clickPersonal(f,'#pk-ok');assert.deepEqual(Array.from(f.run('S.composer.refs')),['reference']);
+});
+test('workbench status keeps subscription actionable and explains scheduling inside the existing task overview',async()=>{
+ const f=await fixture();
+ f.run('globalThis.StudioGlassDesign={active:()=>true}; S.tab="queue"; S.disconnected=true; renderPage();');
+ const el=selector=>f.document.querySelector(selector),control=el('[data-act=pause]'), summary=()=>el('.ov-mobile-summary');
+ const notice=el('#page>.banner-slot>.banner');
+ assert.equal(notice.dataset.noticeKind,'subscription');
+ assert.equal(notice.querySelector('[data-act=reconnect-set]').textContent,'连接订阅');
+ assert.equal(el('#paused-note .paused-note'),null);
+ assert.equal(control.getAttribute('role'),'switch');
+ assert.equal(control.getAttribute('aria-checked'),'true');
+ assert.equal(control.getAttribute('aria-describedby'),'paused-note');
+ assert.match(summary().querySelector('.queue-scheduler-copy').textContent,/进行中的任务会完成，等待中的不会开始/);
+ assert.match(el('#paused-note[role=status]').textContent,/等待中的不会开始/);
+ el('.ov-mobile-disclosure').open=false;
+ await f.service.action('pause',control);
+ assert.equal(el('[data-act=pause]'),control);
+ assert.equal(control.getAttribute('aria-checked'),'false');
+ assert.equal(control.getAttribute('aria-describedby'),null);
+ assert.equal(el('.queue-scheduler-copy'),null);
+ assert.equal(el('.ov-mobile-disclosure').open,false);
+ assert.equal(el('#paused-note').textContent,'已恢复调度。');
+ assert.equal(el('[data-act=reconnect-set]'),notice.querySelector('button'));
+ f.run('S.disconnected=false; updateChrome();');
+ assert.equal(el('#page>.banner-slot').children.length,0);
+ await f.service.action('pause',control);
+ assert.equal(control.getAttribute('aria-checked'),'true');
+ assert.match(summary().querySelector('.queue-scheduler-copy').textContent,/等待中的不会开始/);
+ assert.equal(el('.ov-mobile-disclosure').open,false);
+ assert.deepEqual(f.requests.filter(r=>r.path==='/api/settings'&&r.method==='PATCH').slice(-2).map(r=>r.body),[{paused:false},{paused:true}]);
+ f.run('S.tab="works"; S.disconnected=true; renderPage();');
+ assert.equal(el('#page>.banner-slot>.banner').dataset.noticeKind,'subscription');
+ assert.equal(el('[data-act=reconnect-set]').textContent,'连接订阅');
+ assert.equal(el('.queue-scheduler-copy'),null);
+});
+test('legacy queue keeps its original paused strip and visible subscription recovery',async()=>{
+ const f=await fixture();
+ f.run('S.tab="queue"; S.disconnected=true; renderPage();');
+ assert.match(f.document.querySelector('#paused-note .paused-note').textContent,/调度已暂停.*等待中的不会开始/);
+ assert.equal(f.document.querySelector('.studio-notice'),null);
+ assert.ok(f.document.querySelector('#page>.banner-slot [data-act=reconnect-set]'));
 });
 test('picker preview exposes only reference choice and returns to the same scroll and draft selection',async()=>{
  const f=await fixture({gallery:true});await f.service.pickerSheet();f.document.querySelector('.pk-scroll').scrollTop=123;

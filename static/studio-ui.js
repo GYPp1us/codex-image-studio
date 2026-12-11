@@ -230,6 +230,22 @@ function updatePage(){
   if(typeof StudioLandscape!=='undefined')StudioLandscape.refresh();
 }
 const activeTasks=()=>S.batches.flatMap(b=>b.tasks).filter(t=>t.status==="queued"||t.status==="running");
+const schedulerPauseEffect="进行中的任务会完成，等待中的不会开始。";
+function workbenchNotice(hint,needsSubscription){
+  let notice;
+  if(hint)notice={kind:"sync",text:hint,action:"reconnect"};
+  else if(S.disconnected&&needsSubscription)notice={kind:"subscription",glyph:"alert",text:"订阅尚未连接",action:"reconnect-set",label:"连接订阅"};
+  else if(S.offline)notice={kind:"offline",glyph:"alert",text:"与服务器的连接已断开",action:"reconnect",label:"重新连接"};
+  else if(S.paused&&S.tab!=="queue")notice={kind:"paused",glyph:"clock",text:"调度已暂停，新任务不会开始",action:"unpause",label:"恢复"};
+  else return "";
+  const material=glassDesignOn(),sync=notice.kind==="sync";
+  const kind=material?` data-notice-kind="${notice.kind}"`:"";
+  const copy=`<span${material?' class="studio-notice-copy"':''}>${esc(notice.text)}</span>`;
+  const button=sync
+    ? `<button type="button" class="icon-btn" data-act="reconnect" aria-label="重新连接工作台" title="重新连接工作台">${icon('refresh',18)}</button>`
+    : `<button type="button" data-act="${notice.action}">${notice.label}</button>`;
+  return `<div class="banner${sync?' net-status':''}${material?' studio-notice':''}"${kind}${sync?' role="status"':''}>${notice.glyph?icon(notice.glyph,18):''}${copy}${button}</div>`;
+}
 let lastBadge=-1,badgeHold=0;
 function updateChrome(){
   $$(".tab").forEach(t=>{
@@ -250,7 +266,7 @@ function updateChrome(){
     const imageSource=StudioQuickSettings.source();
     const needsText=S.tab==='create'&&(S.mode==='up'||S.composer.polish||S.composer.stitch!=='关');
     const needsSubscription=imageSource!=='api'||(needsText&&!S.settings.textAPI?.enabled);
-    const want=hint?`<div class="banner net-status" role="status"><span>${hint}</span><button class="icon-btn" data-act="reconnect" aria-label="重新连接工作台" title="重新连接工作台">${icon('refresh',18)}</button></div>`:S.disconnected&&needsSubscription?`<div class="banner">${icon("alert",18)}<span>订阅尚未连接</span><button data-act="reconnect-set">连接订阅</button></div>`:S.offline?`<div class="banner">${icon("alert",18)}<span>与服务器的连接已断开</span><button data-act="reconnect">重新连接</button></div>`:S.paused&&S.tab!=="queue"?`<div class="banner">${icon("clock",18)}<span>调度已暂停，新任务不会开始</span><button data-act="unpause">恢复</button></div>`:"";
+    const want=workbenchNotice(hint,needsSubscription);
     if(slot.dataset.h!==want){slot.innerHTML=want;slot.dataset.h=want;}}
   placeToast();
 }
@@ -532,8 +548,11 @@ function updateColl(){
 }
 
 /* ---------- queue ---------- */
-function queueHTML(){return `${topBar("任务",`<button class="pause-ctl" data-act="pause"><span>暂停调度</span><span class="switch ${S.paused?"on":""}" id="pause-sw"></span></button>`)}
-<div class="queue-workspace"><div class="scroll queue-scroll"><div id="paused-note"></div><section class="queue-overview-inline" id="queue-overview-inline"></section><div class="seg" id="qseg"${choiceGroup('任务状态')}><span class="ind"${glassDesignOn()?' aria-hidden="true"':''}></span>${[['active','进行中','clock'],['done','已完成','check'],['failed','失败','alert']].map(([f,label,glyph])=>`<button data-act="qf" data-f="${f}"${choicePressed(S.filter===f)}>${choiceInk(glyph,label,'<em></em>')}</button>`).join('')}</div><div id="batches"></div><p class="empty" id="qempty" hidden></p></div><aside class="queue-overview" id="queue-overview"></aside></div>`;}
+function queueHTML(){
+  const material=glassDesignOn();
+  const switchRole=material?` role="switch" aria-checked="${!!S.paused}"${S.paused?' aria-describedby="paused-note"':''}`:"";
+  return `${topBar("任务",`<button type="button" class="pause-ctl" data-act="pause"${switchRole}><span>暂停调度</span><span class="switch ${S.paused?"on":""}" id="pause-sw" aria-hidden="true"></span></button>`)}
+<div class="queue-workspace"><div class="scroll queue-scroll"><div id="paused-note"${material?' class="action-sr" role="status"':''}></div><section class="queue-overview-inline" id="queue-overview-inline"></section><div class="seg" id="qseg"${choiceGroup('任务状态')}><span class="ind"${glassDesignOn()?' aria-hidden="true"':''}></span>${[['active','进行中','clock'],['done','已完成','check'],['failed','失败','alert']].map(([f,label,glyph])=>`<button data-act="qf" data-f="${f}"${choicePressed(S.filter===f)}>${choiceInk(glyph,label,'<em></em>')}</button>`).join('')}</div><div id="batches"></div><p class="empty" id="qempty" hidden></p></div><aside class="queue-overview" id="queue-overview"></aside></div>`;}
 const legacyStagesHTML=t=>t.status==='done'?'':`<span class="stages" data-st="${t.waitingForSlot?'queued':t.status}" data-s="${Math.max(0,Math.min(t.stage,3))}"><i></i><i></i><i></i><i></i></span>`;
 function stagesHTML(t){const steps=t.raw?.progress?.steps;if(!steps?.length)return legacyStagesHTML(t);if(t.status==='done')return '';return `<span class="generation-stages" aria-label="${esc(t.raw.progress.label||'任务阶段')}">${steps.map(step=>`<i data-state="${step.state}" title="${esc(step.label)}"></i>`).join('')}</span>`;}
 function bstate(b){const st=b.tasks.map(t=>t.status);return{active:st.some(s=>s==="queued"||s==="running"),failed:st.filter(s=>s==="failed").length,done:st.filter(s=>s==="done").length,n:st.length};}
@@ -595,8 +614,22 @@ function updateQueue(){
     if(choice.hasAttribute('data-glass-choice')&&b.getAttribute('aria-pressed')!==String(selected))b.setAttribute('aria-pressed',String(selected));
   });
   const on=$("button.on",choice),ind=$(".ind",choice);if(on&&!choice.hasAttribute('data-glass-choice')){ind.style.width=on.offsetWidth+"px";ind.style.transform=`translateX(${on.offsetLeft-3}px)`;}
-  $("#pause-sw").classList.toggle("on",S.paused);
-  const pn=$("#paused-note"),ph=S.paused?`<div class="paused-note">调度已暂停：进行中的任务会完成，等待中的不会开始。</div>`:"";if(pn.dataset.h!==ph){pn.innerHTML=ph;pn.dataset.h=ph;}
+  const pauseSwitch=$("#pause-sw"),pauseControl=pauseSwitch.parentElement,pauseNote=$("#paused-note");
+  pauseSwitch.classList.toggle("on",S.paused);
+  if(glassDesignOn()){
+    const paused=String(!!S.paused),previous=pauseControl.getAttribute("aria-checked");
+    if(previous!==paused)pauseControl.setAttribute("aria-checked",paused);
+    if(S.paused){
+      if(pauseControl.getAttribute("aria-describedby")!=="paused-note")pauseControl.setAttribute("aria-describedby","paused-note");
+      if(pauseNote.textContent!==schedulerPauseEffect)pauseNote.textContent=schedulerPauseEffect;
+    }else{
+      if(pauseControl.hasAttribute("aria-describedby"))pauseControl.removeAttribute("aria-describedby");
+      if(previous==="true")pauseNote.textContent="已恢复调度。";
+    }
+  }else{
+    const copy=S.paused?`<div class="paused-note">调度已暂停：${schedulerPauseEffect}</div>`:"";
+    if(pauseNote.dataset.h!==copy){pauseNote.innerHTML=copy;pauseNote.dataset.h=copy;}
+  }
   const list=S.batches.filter(b=>bfilter(b,S.filter));
   syncList($("#batches"),list,b=>b.id,batchHTML);
   StudioProgress.hydrate($('#batches'));

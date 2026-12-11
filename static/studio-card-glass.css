@@ -10,7 +10,6 @@ html[data-material] :is(#app #page,#app #screens) [data-card-plane] {
 html[data-material] :is(#app #page,#app #screens) :is([data-card-plane="item"],[data-card-plane="support"]) {
   --plate-radius:var(--g-support-radius);
 }
-html[data-material] #app #page .dir-side[data-card-plane] {border-radius:0 var(--plate-radius) var(--plate-radius) 0}
 html[data-material] #cu-card .cu-recent {margin-inline:0;padding-inline:0}
 html[data-material] #tpls {display:grid;gap:var(--card-gap)}
 html[data-material] :is(#tpls,.pipe-sheet-stack)>.tpl {margin:0}

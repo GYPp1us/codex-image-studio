@@ -87,7 +87,7 @@ globalThis.StudioFolders=(function folders(){
     const k=key(),normal=!flow(k);
     const actions=button('tree','目录索引','layers')+(normal?button('create','新建文件夹','folderplus'):'')+button('select','选择作品','select')+(flow(k)?button('filter','筛选作品来源','sliders'):'')+(k&&normal?button('menu','文件夹操作','more',k):'');
     const title=k?esc(node(k)?.name||path(k).at(-1)?.name||'资产'):'资产';
-    const header=k?`<header class="top dir-heading">${button('up','返回上一级','back')}<h1>${title}</h1><span class="grow"></span>${actions}</header><div class="banner-slot"></div>`:topBar(title,actions);
+    const header=k?`<header class="top dir-heading">${button('up','返回上一级','back')}<h1>${title}</h1><span class="grow"></span>${groupedTools(actions)}</header><div class="banner-slot"></div>`:topBar(title,actions);
     return `${header}${!k?worksSegments():''}<div class="dir-workspace"><aside class="dir-side" aria-label="作品目录"><h2 class="dir-index-title">目录索引</h2><nav class="dir-index" aria-label="浏览文件夹"></nav></aside><div class="scroll dir-scroll">${k?'<div id="dir-path"></div>':''}${!k?`<div class="section-h"><h2>最近生成</h2>${button('all','查看全部作品','chevr')}</div><div class="recent" id="recent"></div>`:''}${normal?'<div class="dir-section" data-section="folders" hidden><h2>文件夹</h2><span></span></div><div class="colls" id="colls"></div><div data-more-slot="folders"></div>':''}${k?'<div class="dir-section" data-section="assets" hidden><h2>作品</h2><span></span></div>':''}<div class="grid" id="grid"></div><div data-more-slot="assets"></div><div id="dir-empty"></div></div></div>`;
   }
   function moreButton(k,type){

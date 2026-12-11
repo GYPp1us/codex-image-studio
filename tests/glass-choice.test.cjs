@@ -55,3 +55,20 @@ test('no material flag does not mount optical event or drawing machinery',()=>{
   const source=readFileSync(require.resolve('../static/studio-glass-selection.js'),'utf8');
   assert.equal(vm.runInNewContext(source+';StudioGlassChoice', {document}),null);
 });
+
+test('optical foundation and selected lens read the rendered curves, with a bounded fallback',()=>{
+  const source=readFileSync(require.resolve('../static/studio-glass-selection.js'),'utf8');
+  const start=source.indexOf('  function curve('),end=source.indexOf('  function opticalSurface(',start);
+  assert.ok(start>=0&&end>start);
+  const measure=vm.runInNewContext(source.slice(start,end)+';geometry',{clamp:(x,l,h)=>Math.min(Math.max(l,x),h),
+    getComputedStyle:x=>x.style,relative:(rect,bounds)=>({x:rect.left-bounds.left,y:rect.top-bounds.top,w:rect.width,h:rect.height})});
+  const box=(w,h,r,x=0,y=0)=>({getBoundingClientRect:()=>({left:x,top:y,width:w,height:h}),
+    style:{width:w+'px',height:h+'px',paddingTop:'3px',borderTopLeftRadius:r}});
+  const group=box(153,50,'18px'),button=box(48,44,'15px',3,3);
+  assert.equal(measure(group,[button]).baseRadius,18);
+  assert.equal(measure(group,[button]).lensRadius,15);
+  group.style.borderTopLeftRadius='55px';
+  button.style.borderTopLeftRadius='';
+  assert.equal(measure(group,[button]).baseRadius,25);
+  assert.equal(measure(group,[button]).lensRadius,22);
+});

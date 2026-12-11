@@ -75,6 +75,12 @@ const StudioGlassChoice=(()=>{
     }
     return colors;
   }
+  // CSS owns the repose geometry, for both native and optical states.
+  function curve(style,w,h){
+    const value=style.borderTopLeftRadius;
+    const limit=Math.min(w,h)/2;
+    return value?.endsWith('px')?clamp(parseFloat(value)||0,0,limit):limit;
+  }
   function geometry(group,buttons){
     const rect=group.getBoundingClientRect(),style=getComputedStyle(group),
       width=parseFloat(style.width),height=parseFloat(style.height),gap=parseFloat(style.paddingTop);
@@ -83,6 +89,8 @@ const StudioGlassChoice=(()=>{
     const boxes=buttons.map(button=>relative(button.getBoundingClientRect(),rect,sx,sy));
     if(boxes.some(box=>box.w<34||box.h<34))return null;
     return {rect,width,height,gap,sx,sy,boxes,
+      baseRadius:curve(style,width,height),
+      lensRadius:curve(getComputedStyle(buttons[0]),boxes[0].w,boxes[0].h),
       patchWidth:Math.ceil(Math.max(...boxes.map(box=>box.w))*1.55+7),
       patchHeight:Math.ceil(Math.max(...boxes.map(box=>box.h))*1.42+7)};
   }
@@ -103,7 +111,7 @@ const StudioGlassChoice=(()=>{
     }
     function prepare(next,buttons,quality=1){
       grid=next;colors=paletteFor(group);
-      const {width,height,boxes,rect,sx,sy}=grid;
+      const {width,height,boxes,rect,sx,sy,baseRadius}=grid;
       // The visible neutral layer must not change when a slow moving lens
       // drops its quality. Only the small warped patch is reallocated.
       sourceDensity=Math.min(devicePixelRatio||1,3,Math.sqrt(285000/(width*height)));
@@ -111,8 +119,8 @@ const StudioGlassChoice=(()=>{
       backing.width=mask.width=w;backing.height=mask.height=h;
       for(const ctx of [field,ink])ctx.setTransform(w/width,0,0,h/height,0,0);
       resizePatch(quality);
-      field.beginPath();round(field,0,0,width,height,height/2);field.fillStyle=colors.base.css;field.fill();
-      field.beginPath();round(field,.55,.55,width-1.1,height-1.1,height/2-.55);
+      field.beginPath();round(field,0,0,width,height,baseRadius);field.fillStyle=colors.base.css;field.fill();
+      field.beginPath();round(field,.55,.55,width-1.1,height-1.1,Math.max(0,baseRadius-.55));
       field.lineWidth=1.1;field.strokeStyle=colors.rim.css;field.globalAlpha=.55;field.stroke();field.globalAlpha=1;
       source=field.getImageData(0,0,w,h).data;
       ink.textAlign='center';ink.textBaseline='middle';ink.fillStyle='#ffffff';ink.strokeStyle='#ffffff';
@@ -147,7 +155,9 @@ const StudioGlassChoice=(()=>{
       const began=performance.now();
       const {width,height,patchWidth,patchHeight}=grid,sw=backing.width,sh=backing.height;
       const sx=sw/width,sy=sh/height,w=lens.width,h=lens.height;
-      const px=patchWidth/w,py=patchHeight/h,rad=pose.height/2,a=clamp(pose.lift,0,1);
+      const px=patchWidth/w,py=patchHeight/h,a=clamp(pose.lift,0,1);
+      const limit=Math.min(pose.width,pose.height)/2;
+      const rad=mix(Math.min(grid.lensRadius,limit),limit,a);
       const l=Math.round((pose.x-patchWidth/2)*sx)/sx,t=Math.round((pose.y-patchHeight/2)*sy)/sy;
       lens.style.transform=`translate(${l}px,${t}px)`;
       const surface=colors['on'].rgb,lift=colors.lift.rgb,shimmer=colors.shine.rgb,accent=colors['on-ink'].rgb;
@@ -357,7 +367,7 @@ const StudioGlassChoice=(()=>{
       if(refreshFrame)cancelAnimationFrame(refreshFrame);stopOptics();},
       inspect:()=>({id:group.id,phase,committed,preview:gesture?.index??committed,
         pose:model&&{...model.value},velocity:model&&{...model.speed},target:target&&{...target},
-        grid:grid&&{width:grid.width,height:grid.height,gap:grid.gap,boxes:grid.boxes},
+        grid:grid&&{width:grid.width,height:grid.height,gap:grid.gap,baseRadius:grid.baseRadius,lensRadius:grid.lensRadius,boxes:grid.boxes},
         bitmap:asset?{...asset.info(),quality,maxPaintMs}:null})};
   }
   let current;
