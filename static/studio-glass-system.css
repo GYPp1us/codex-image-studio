@@ -4,7 +4,7 @@ html[data-material]{
   --g-panel:#edf1eb;--g-raised:#f7faf5;--g-muted:#dce6db;--g-rim:rgba(62,91,79,.21);
   --g-highlight:rgba(255,255,255,.90);--g-shadow:0 14px 34px rgba(32,62,50,.12);
   --g-active:#d3ecdf;--g-active-ink:#18372b;
-  --g-radius:24px;--g-support-radius:18px;--g-control-radius:20px;--g-set-radius:14px;--g-border:1px;--g-inset:5px;
+  --g-radius:24px;--g-support-radius:18px;--g-control-radius:20px;--g-set-radius:14px;--g-media-radius:12px;--g-border:1px;--g-inset:5px;
   --g-child-radius:calc(var(--g-control-radius) - var(--g-inset));
   --g-gap:clamp(10px,1.45vw,20px);--g-pad:clamp(12px,1.5vw,22px);
   --g-paper:#f5f8f3;--g-note:#4b6054;
@@ -82,19 +82,21 @@ html[data-material] #page :is(.tpl,.batch){
   box-shadow:inset 0 1px 0 var(--g-highlight),0 3px 12px rgba(24,42,34,.09);
 }
 html[data-material] #page .tpl{min-height:76px;align-items:center}
-html[data-material] #page .tpl.inspected,
-html[data-material] #page .batch.open{box-shadow:inset 3px 0 0 var(--g-intense),inset 0 1px 0 var(--g-highlight)}
+html[data-material="solid"] #page .tpl.inspected,
+html[data-material="solid"] #page .batch.open{box-shadow:inset 3px 0 0 var(--g-intense),inset 0 1px 0 var(--g-highlight)}
 html[data-material] #page :is(.seg,.works-segments){background:var(--g-panel);border-radius:999px}
 html[data-material] #page :is(.seg,.works-segments) .ind{background:var(--g-raised);box-shadow:inset 0 1px 0 var(--g-highlight)}
 html[data-material] #page .glass-gallery-label{margin:18px 0 8px}
 html[data-material] #page .colls{gap:8px;margin-bottom:16px}
 html[data-material] #layers .sheet-layer>.sheet{
+  --sheet-content-gutter:20px;
   border-radius:var(--g-radius) var(--g-radius) 0 0;border:1px solid var(--g-rim);background:var(--g-raised);
   box-shadow:inset 0 1px 0 var(--g-highlight),var(--g-shadow);
 }
 html[data-material] #layers .sheet-layer:last-child>.sheet>.sheet-head{
-  background:transparent;border-bottom:1px solid var(--g-rim);margin-inline:12px;padding-inline:9px 0;
+  background:transparent;border-bottom:1px solid var(--g-rim);margin-inline:0;padding-inline:var(--sheet-content-gutter);
 }
+html[data-material] #layers .sheet-layer>.sheet>.sheet-body {padding-inline:var(--sheet-content-gutter)}
 html[data-material] #screens>.screen{
   background:var(--g-raised);box-shadow:inset 0 1px 0 var(--g-highlight),var(--g-shadow);
 }

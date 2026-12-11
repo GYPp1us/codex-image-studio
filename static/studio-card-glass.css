@@ -92,8 +92,6 @@ html[data-material="glass"] :is(#app #page,#app #screens) [data-card-plane] {
   border:1px solid var(--card-edge);background:rgb(var(--card-tone));color:var(--g-fg);
   box-shadow:inset 0 1px 0 var(--card-shine),0 4px 14px rgba(30,50,43,.09);
 }
-html[data-material="glass"] #page .batch.open[data-card-plane],
-html[data-material="glass"] #page .tpl.inspected[data-card-plane] {border-inline-start:3px solid var(--g-intense)}
 html[data-material="glass"] #page #prompt-card[data-card-plane]:focus-within {outline:2px solid var(--g-focus);outline-offset:-2px}
 /* Plain ink inside one glass plane: no refracting the same words twice. */
 html[data-material="glass"] #page [data-card-plane] :is(.ov-block,.queue-metrics,.pipe-insp-head,.pipe-stage-head,.pipe-mini-ribbon) {background:transparent;box-shadow:none}
@@ -101,6 +99,7 @@ html[data-material="glass"] .card-wall-modes {display:grid;grid-template-columns
 html[data-material="glass"] .card-wall-modes button,
 html[data-material="glass"] .card-wall-tools button {min-height:44px;border-radius:10px;font-size:13px;color:var(--g-fg)}
 html[data-material="glass"] .card-wall-tools {display:flex;gap:8px;flex-wrap:wrap}
+html[data-material="glass"] .card-wall-modes button {text-align:center}
 html[data-material="glass"] .card-wall-tools button {padding-inline:12px;border:1px solid var(--card-edge)}
 html[data-material="glass"] .card-wall-modes button[aria-pressed="true"] {background:rgb(var(--card-tone));font-weight:700;box-shadow:inset 0 -2px 0 var(--g-intense)}
 html[data-material="glass"] .card-wall-modes button:disabled {opacity:.55}

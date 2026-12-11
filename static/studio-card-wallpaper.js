@@ -14,7 +14,7 @@ globalThis.StudioCardWallpaper = (() => {
   }
   const form=()=>document.querySelector('[data-card-wall-controls]');
   function controlsHTML(){
-    return '<div class="s-row col card-wall-controls" data-card-wall-controls><span class="rl"><b>玻璃背景</b><small>所有工作页共用。自选图片只保存在本浏览器，不上传。</small></span><div class="card-wall-modes" role="group" aria-label="玻璃背景"><button type="button" data-wall-mode="off">无图片</button><button type="button" data-wall-mode="preset">预设 · 潮汐</button><button type="button" data-wall-mode="photo">我的图片</button></div><div class="card-wall-tools"><button type="button" data-wall-pick>选择本地图片</button><button type="button" data-wall-forget hidden>移除本地图</button><input type="file" aria-label="选择玻璃背景图片" accept="image/png,image/jpeg,image/webp" hidden></div><small class="card-wall-status" role="status" aria-live="polite"></small></div>';
+    return '<div class="s-row col card-wall-controls" data-card-wall-controls><span class="s-l"><b>玻璃背景</b><small>所有工作页共用。自选图片只保存在本浏览器，不上传。</small></span><div class="card-wall-modes" role="group" aria-label="玻璃背景"><button type="button" data-wall-mode="off">无图片</button><button type="button" data-wall-mode="preset">预设 · 潮汐</button><button type="button" data-wall-mode="photo">我的图片</button></div><div class="card-wall-tools"><button type="button" data-wall-pick>选择本地图片</button><button type="button" data-wall-forget hidden>移除本地图</button><input type="file" aria-label="选择玻璃背景图片" accept="image/png,image/jpeg,image/webp" hidden></div><small class="card-wall-status" role="status" aria-live="polite"></small></div>';
   }
   function sync(message){
     const f=form();if(!f)return;const s=read();

@@ -9,9 +9,22 @@ html[data-material] #page .dir-card{
 html[data-material] #page .dir-card:active{background:var(--g-active);color:var(--g-active-ink)}
 html[data-material] #page .dir-card .coll-meta{color:var(--g-note)}
 html[data-material] #page .dir-card-mark{border-radius:10px}
+html[data-material] #page .dir-card {
+  --dir-cover-inset:calc(var(--g-support-radius) - var(--folder-cover-radius));
+  --dir-card-padding:calc(var(--dir-cover-inset) - var(--g-border));
+  --dir-cover-size:44px;
+  min-height:calc(var(--dir-cover-size) + 2 * var(--dir-cover-inset));padding:var(--dir-card-padding);
+  contain-intrinsic-size:auto calc(var(--dir-cover-size) + 2 * var(--dir-cover-inset));
+}
+html[data-material] #page .dir-card-sample {width:var(--dir-cover-size);height:var(--dir-cover-size)}
+html[data-material] #page .dir-scroll>.section-h:first-child {margin-block:8px}
+html[data-material] #page .dir-scroll :is(.section-h,.dir-section) {margin-block-end:8px}
+html[data-material] #page :is(.dir-scroll #grid,#recent,#works-grid) .tile {border-radius:var(--g-media-radius)}
+html[data-material] :is(#layers,#screens) .template-preview-refs:empty {display:none}
 html[data-material] #page .dir-index-title{margin:6px 0 4px}
 .material-mode{display:grid;grid-template-columns:1fr 1fr;gap:6px}
 .material-mode button{min-height:44px;border-radius:10px;background:var(--surface-2);color:var(--ink)}
+html[data-material] .material-mode button {text-align:center}
 .material-mode button[aria-pressed=true]{background:var(--sage-2);color:var(--sage-ink);box-shadow:inset 0 0 0 1px currentColor}
 
 /* Dense text and controls do not compete with a second, legible tool bar behind them.

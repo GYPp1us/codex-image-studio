@@ -28,6 +28,11 @@
 .task-plate{position:relative;display:block;overflow:hidden;width:100%;border-radius:12px;background:var(--surface-2);cursor:zoom-in}
 .task-plate>img{display:block;width:100%;height:clamp(160px,50vw,390px);object-fit:contain}
 .task-plate-open{display:inline-flex;align-items:center;gap:6px;position:absolute;right:10px;bottom:10px;background:var(--surface);color:var(--ink);border:1px solid var(--line);border-radius:40px;padding:6px 10px;font-size:11px;font-weight:600}
+html[data-material] .task-plate {--task-plate-inset:10px;border-radius:var(--g-control-radius)}
+html[data-material] .task-plate-open {
+  inset:auto var(--task-plate-inset) var(--task-plate-inset) auto;
+  border-radius:calc(var(--g-control-radius) - var(--task-plate-inset));
+}
 .task-plate:hover .task-plate-open,.task-plate:focus-visible .task-plate-open{color:var(--sage-ink);background:var(--sage)}
 .task-caption{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-top:10px;color:var(--ink-2);font-size:11px}
 .task-caption b{font-weight:550}.task-caption span{font-family:ui-monospace,monospace;font-variant-numeric:tabular-nums}

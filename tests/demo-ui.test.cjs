@@ -116,6 +116,8 @@ for(const material of ['glass','solid']){
   for(const value of ['works','lib']){
    await clickPersonal(f,`#pk-seg [data-v="${value}"]`);
    assert.equal(seg.querySelector('button.on').dataset.v,value);
+   assert.equal(seg.querySelector('button[aria-pressed=true]').dataset.v,value);
+   assert.equal(seg.querySelectorAll('button[aria-pressed=false]').length,1);
    assert.equal(indicator.style.width||'','');
    assert.equal(indicator.style.transform||'','');
   }
@@ -134,6 +136,17 @@ test('picker preview exposes only reference choice and returns to the same scrol
  await clickPersonal(f,'[data-act="reference-select"]');assert.equal(f.run('V.open'),false);assert.equal(f.document.querySelector('.pk-scroll').scrollTop,123);assert.equal(f.document.querySelector('.pick[data-id="reference"] .ck').getAttribute('aria-pressed'),'true');assert.equal(f.run('S.composer.refs.length'),0);
  await f.run('back()');assert.equal(f.run('S.composer.refs.length'),0);assert.equal(f.requests.some(r=>r.path==='/api/jobs'&&r.method==='POST'),false);
 });
+test('empty reference searches do not reserve a gallery row on engines without :has',async()=>{
+ const f=await fixture({gallery:true});await f.service.pickerSheet();
+ const gallery=f.document.querySelector('.pk-gallery-section');
+ assert.equal(gallery.hidden,false);
+ await clickPersonal(f,'[data-pk="lib-filter"][data-v="fav"]');
+ assert.equal(gallery.hidden,true);
+ assert.equal(f.document.querySelector('#pk-empty').hidden,false);
+ await clickPersonal(f,'[data-pk="lib-filter"][data-v="all"]');
+ assert.equal(gallery.hidden,false);
+});
+
 test('template picker is stacked and cancel preserves title, text and reference draft',async()=>{
  const f=await fixture({gallery:true});f.service.tplSaveForm(null,'template');const form=f.document.querySelector('.sheet-layer');f.document.querySelector('#tpl-name').value='修改中的名称';f.document.querySelector('#tpl-text').value='尚未保存的提示词';
  await clickPersonal(f,'#tpl-refs [data-reference="add"]');assert.equal(f.document.querySelectorAll('.sheet-layer').length,2);await clickPersonal(f,'[data-pk="select"][data-id="reference"]');await f.run('back()');await previewTick();

@@ -75,12 +75,6 @@ html[data-theme="dark"] #prompt::placeholder,html[data-theme="dark"] .input::pla
 .reference-picker>.grab{display:none}.reference-picker>.sheet-head{padding:calc(var(--safe-top) + 8px) 12px 6px 20px;min-height:52px}.reference-picker .sheet-body{display:flex;flex-direction:column;flex:1;min-height:0;overflow:hidden;padding:0 16px}
 .pk-topbar{display:flex;align-items:center;gap:8px;flex:none;margin:0 0 8px}
 .reference-picker .seg{flex:1;min-width:0;margin:0}
-html[data-material] .reference-picker .seg{
-  --pk-inset:3px;--pk-radius:12px;padding:var(--pk-inset);border-radius:var(--pk-radius);
-}
-html[data-material] .reference-picker .seg :is(button,.ind){border-radius:calc(var(--pk-radius) - var(--pk-inset))}
-html[data-material] .reference-picker .seg .ind{inset:var(--pk-inset) auto var(--pk-inset) var(--pk-inset);width:calc(50% - var(--pk-inset));pointer-events:none}
-html[data-material] .reference-picker .seg [data-v="works"].on~.ind{transform:translateX(100%)}
 .pk-upload{flex:none;width:auto;height:38px;padding:0 12px;margin:0;border-radius:12px;font-size:13px;justify-content:center}
 .pk-body{display:flex;flex:1;min-height:0;overflow:hidden;gap:14px}
 .pk-folder-side{display:none}
@@ -132,6 +126,83 @@ html[data-material] .reference-picker .seg [data-v="works"].on~.ind{transform:tr
 .pk-sel-thumb img{width:100%;height:100%;object-fit:cover;display:block}
 .pk-sel-thumb i{position:absolute;top:2px;right:2px;width:15px;height:15px;border-radius:50%;background:rgba(16,18,14,.68);color:#fff;display:grid;place-items:center}
 .reference-picker .pick-grid{margin-top:4px}
+/* The picker has one contour and one x-axis for its header, tools and lists.
+   Every displayed group owns its gap; hidden and empty groups consume no space. */
+html[data-material] .reference-picker {
+  --pk-gutter:16px;
+  --pk-gap:8px;
+  --pk-section-gap:12px;
+  --pk-control-height:36px;
+  --pk-control-radius:12px;
+  --pk-selection-inset:3px;
+  --pk-cover-inset:8px;
+}
+html[data-material] #layers>.sheet-layer>.sheet.reference-picker {--sheet-content-gutter:var(--pk-gutter)}
+html[data-material] #layers>.sheet-layer:last-child>.sheet.reference-picker>.sheet-head {
+  min-height:calc(var(--safe-top) + 52px);
+  padding:calc(var(--safe-top) + 8px) var(--pk-gutter) 0;
+}
+html[data-material] #layers>.sheet-layer>.sheet.reference-picker>.sheet-body {
+  gap:var(--pk-gap);
+  padding:var(--pk-gap) var(--sheet-content-gutter) 0;
+}
+html[data-material] .reference-picker :is(.pk-topbar,.pk-subbar,.pk-works-bar,.pk-sec-head,.pk-freq-section,.pk-folder-section,.pick-grid) {
+  margin:0;
+}
+html[data-material] .reference-picker :is(.pk-topbar,.pk-works-controls,.pk-filter-pills,.pk-folder-cards,.pick-grid) {gap:var(--pk-gap)}
+html[data-material] .reference-picker .pk-body {gap:var(--pk-gutter)}
+html[data-material] .reference-picker :is(.seg,.pk-upload,.pk-chip,.pk-search-box) {
+  border-radius:var(--pk-control-radius);
+  height:var(--pk-control-height);
+}
+html[data-material] .reference-picker .seg {padding:var(--pk-selection-inset)}
+html[data-material] .reference-picker .seg :is(button,.ind) {
+  border-radius:calc(var(--pk-control-radius) - var(--pk-selection-inset));
+}
+html[data-material] .reference-picker .seg button {
+  height:calc(var(--pk-control-height) - 2 * var(--pk-selection-inset));
+}
+html[data-material] .reference-picker .seg .ind {
+  inset:var(--pk-selection-inset) auto var(--pk-selection-inset) var(--pk-selection-inset);
+  width:calc(50% - var(--pk-selection-inset));pointer-events:none;
+}
+html[data-material] .reference-picker .seg [data-v="works"].on~.ind {transform:translateX(100%)}
+html[data-material] .reference-picker .pk-scroll {
+  display:grid;align-content:start;gap:var(--pk-section-gap);padding-bottom:var(--pk-gap);
+}
+html[data-material] .reference-picker :is(.pk-works-bar,.pk-folder-section,.pk-freq-section,.pk-gallery-section):not([hidden]) {
+  display:grid;gap:var(--pk-gap);
+}
+html[data-material] .reference-picker .pk-folder-card {
+  gap:var(--pk-gap);
+  border-radius:calc(var(--folder-cover-radius) + var(--pk-cover-inset));
+  padding:calc(var(--pk-cover-inset) - 1px) var(--pk-gap) calc(var(--pk-cover-inset) - 1px) calc(var(--pk-cover-inset) - 1px);
+}
+html[data-material] .reference-picker :is(.pick,.pk-sel-thumb) {border-radius:var(--g-media-radius)}
+html[data-material] .reference-picker .pk-footer {
+  gap:var(--pk-gap);padding-block:var(--pk-gap) calc(var(--pk-gap) + var(--safe-bottom));
+}
+html[data-material] .reference-picker .pk-footer .primary {border-radius:var(--g-set-radius)}
+/* Off the viewport edge on portrait too, so the outside arc stays visible. */
+@media not all and (min-width:600px) and (min-aspect-ratio:4/3) {
+  html[data-material] #layers>.sheet-layer>.sheet.reference-picker {
+    --pk-float-gap:8px;
+    inset:max(var(--safe-top),var(--pk-float-gap)) max(var(--safe-right),var(--pk-float-gap))
+          max(var(--safe-bottom),var(--pk-float-gap)) max(var(--safe-left),var(--pk-float-gap));
+    width:auto;height:auto;max-height:none;border-radius:var(--g-radius);
+  }
+  html[data-material] #layers>.sheet-layer:last-child>.sheet.reference-picker>.sheet-head {min-height:52px;padding-block-start:8px}
+  html[data-material] .reference-picker .pk-footer {padding-block-end:var(--pk-gap)}
+}
+@media(min-width:600px) {
+  html[data-material] .reference-picker .pk-folder-cards {
+    grid-template-columns:repeat(auto-fill,minmax(min(100%,180px),1fr));
+  }
+  html[data-material] .reference-picker .pick-grid {
+    grid-template-columns:repeat(auto-fill,minmax(min(100%,104px),1fr));
+  }
+}
+.pk-gallery-section:not([hidden]) {display:contents}
 .reference-picker .pick{content-visibility:auto;contain-intrinsic-size:auto 90px}.pick-preview{width:100%;height:100%;display:block}.pick-preview img{width:100%;height:100%;object-fit:cover;display:block}
 .reference-picker .pick .ck{width:40px;height:40px;top:0;right:0;background:transparent;border:0;transform:none}.reference-picker .pick .ck:before{content:"";position:absolute;width:23px;height:23px;border-radius:50%;background:rgba(0,0,0,.3);border:2px solid white}.reference-picker .pick .ck svg{position:relative}.reference-picker .pick.on .ck:before{background:var(--sage-ink)}.reference-picker .pick.on .ck svg{color:var(--on-accent,#fffefa)}
 .ref-strip .ref{width:80px;height:80px}.ref-preview{width:100%;height:100%;display:block}.ref-preview img{width:100%;height:100%;object-fit:cover;display:block;pointer-events:none}.ref-grab{position:absolute;left:0;bottom:0;width:32px;height:32px;display:grid;place-items:center;background:rgba(0,0,0,.55);color:white;touch-action:none;cursor:grab;border-radius:0 8px 0 0}.ref-number{position:absolute;right:5px;bottom:4px;min-width:16px;line-height:18px;text-align:center;font-size:10px;color:white;background:rgba(0,0,0,.55);border-radius:4px;pointer-events:none}.reference-dragging{opacity:.25}.reference-drag-ghost{position:fixed!important;z-index:999;pointer-events:none;box-shadow:0 6px 20px #0005;opacity:.9;will-change:transform}.reference-drag-ghost button{pointer-events:none}.template-refs{margin:4px -20px 12px;padding:4px 20px}
