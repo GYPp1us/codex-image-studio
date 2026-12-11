@@ -28,8 +28,8 @@ globalThis.StudioFolderActions=(function folderActions(){
   function form(title,html,submit,focus){
     const l=openSheet({title,html:`<form class="dir-form">${html}<p class="dir-feedback" role="alert"></p><div class="dir-tools"><button class="icon-btn dir-icon" type="submit" title="确认" aria-label="确认">${icon('check')}</button></div></form>`});
     const f=$('form',l);
-    f.onsubmit=e=>{e.preventDefault();const b=$('[type=submit]',f);if(b.disabled)return;b.disabled=true;
-      submit(l).catch(error=>reportError(l,error)).finally(()=>{b.disabled=false;});};
+    f.onsubmit=e=>{e.preventDefault();const b=$('[type=submit]',f);if(b.disabled)return;
+      return StudioFeedback.runButton(b,()=>submit(l),{pendingText:title==='重命名'?'正在重命名…':title==='移到最近删除'?'正在移到最近删除…':'正在保存文件夹…'}).catch(error=>reportError(l,error));};
     if(focus)$(focus,l)?.focus();
     return l;
   }
@@ -130,12 +130,16 @@ globalThis.StudioFolderActions=(function folderActions(){
       if(!ready&&['new','go','more'].includes(b.dataset.pick)&&list.contains(b))return;
       try{
         switch(b.dataset.pick){
-          case 'go':at=b.dataset.id;query='';$('input',l).value='';await render();break;
-          case 'retry':await render();break;
-          case 'more':await render(true);break;
+          case 'go':at=b.dataset.id;query='';$('input',l).value='';await StudioFeedback.runButton(b,()=>render(),{pendingText:'正在读取位置…'});break;
+          case 'retry':await StudioFeedback.runButton(b,()=>render(),{pendingText:'正在读取位置…'});break;
+          case 'more':await StudioFeedback.runButton(b,()=>render(true),{pendingText:'正在读取更多位置…'});break;
           case 'new':newGroup(at);break;
-          case 'default':busy=true;ok.disabled=true;await confirm(null,l);break;
-          case 'confirm':if(!ok.disabled){busy=true;ok.disabled=true;await confirm(at,l);}break;
+          case 'default':case 'confirm':{
+            if(b.dataset.pick==='confirm'&&ok.disabled)break;
+            busy=true;
+            await StudioFeedback.runButton(b,()=>{ok.disabled=true;return confirm(b.dataset.pick==='default'?null:at,l);},{pendingText:title==='作品保存位置'?'正在设置保存位置…':'正在移动作品…'});
+            break;
+          }
         }
       }catch(error){if(list.isConnected)reportError(l,error);}finally{
         if(b.dataset.pick==='default'||b.dataset.pick==='confirm')busy=false;
@@ -186,25 +190,59 @@ globalThis.StudioFolderActions=(function folderActions(){
     });
     paint();
   }
-  function tree(full=false){
-    const l=openSheet({title:full?'完整路径':'目录树',html:'<div class="dir-navigation"></div>'});
-    const update=()=>{if(l.isConnected)$('.dir-navigation',l).innerHTML=full?F.path(S.coll||'').map(f=>row('ancestor',f.name,'folder',f.id)).join(''):row('open','作品','layers','')+F.treeHTML();};
-    l.dirUpdate=update;F.load('','folders').then(update).catch(e=>reportError(l,e));update();
+  function tree(opener,full=false){
+    const l=openSheet({title:full?'完整路径':'目录索引',html:full?
+      '<nav class="dir-navigation" aria-label="完整路径"></nav>':'<nav class="dir-navigation" data-index aria-label="浏览文件夹"></nav>'});
+    const host=$('.dir-navigation',l);
+    if(full){
+      host.innerHTML=F.path(S.coll||'').map(f=>row('ancestor',f.name,f.id?'folder':'layers',f.id)).join('');
+      host.lastElementChild?.setAttribute('aria-current','page');
+    }else F.refreshTrees();
+    (host.querySelector('[aria-current="page"]')||host.querySelector('button'))?.focus({preventScroll:true});
+    l.cleanup=()=>{if(opener.isConnected)opener.focus({preventScroll:true});};
+  }
+  function readBranch(control){
+    const action=control.dataset.dir,id=control.dataset.id;
+    if(action==='expand'){
+      if(!F.expanded.delete(id))F.expanded.add(id);
+      F.refreshTrees();return;
+    }
+    const host=control.closest('.dir-index,.dir-navigation'),wasFocused=document.activeElement===control;
+    const oldCount=F.page(id).folders.length;
+    const task=action==='tree-more'?F.load(id,'folders',true):F.retry(id,'folders');
+    F.refreshTrees();
+    return task.catch(()=>{}).finally(()=>{
+      if(!wasFocused||!host?.isConnected||document.activeElement!==document.body)return;
+      const target=F.page(id).folders[oldCount];
+      const next=[...host.querySelectorAll('[data-dir]')].find(b=>target?b.dataset.dir==='open'&&b.dataset.id===target:b.dataset.dir==='tree-load'&&b.dataset.id===id);
+      next?.focus({preventScroll:true});
+    });
+  }
+  function focusLocation(fromSide){
+    F.refreshTrees();
+    const selected=$('#page .dir-index [aria-current="page"]'),opener=$('#page [data-dir="tree"]');
+    (fromSide||!opener?.getClientRects().length?selected:opener)?.focus({preventScroll:true});
   }
   async function act(a){
     const k=a.dataset.dir,id=a.dataset.id||'',fid=directory(),ids=selected();
     switch(k){
-      case 'open':case 'locate':return F.open(id);
+      case 'open':case 'locate':{
+        const nav=a.closest('.dir-index,.dir-navigation'),fromSide=!!a.closest('.dir-side');
+        await F.open(id);if(nav)focusLocation(fromSide);return;
+      }
       case 'up':return F.ancestor(F.path(S.coll||'').at(-2)?.id||'');
-      case 'ancestor':if(topSheet())await back();return F.ancestor(id);
+      case 'ancestor':{
+        const nav=a.closest('.dir-index,.dir-navigation'),fromSide=!!a.closest('.dir-side');
+        if(topSheet())await back();
+        await F.ancestor(id);if(nav)focusLocation(fromSide);return;
+      }
       case 'all':return F.open('~all');
       case 'origin':return F.open('~origin:'+id);
-      case 'tree':return tree();
-      case 'path':return tree(true);
-      case 'expand':if(F.expanded.has(id))F.expanded.delete(id);else{F.expanded.add(id);await F.load(id,'folders');}F.changed();topSheet()?.dirUpdate?.();return;
-      case 'tree-more':await F.load(id,'folders',true);F.changed();topSheet()?.dirUpdate?.();return;
+      case 'tree':return tree(a);
+      case 'path':return tree(a,true);
+      case 'expand':case 'tree-more':case 'tree-load':return readBranch(a);
       case 'more':return F.load(S.coll||'',a.dataset.type,true);
-      case 'retry':return F.load(S.coll||'',a.dataset.type,false,30,true);
+      case 'retry':return F.retry(S.coll||'',a.dataset.type);
       case 'select':return StudioSelection.begin();
       case 'create':if(!fid&&ids.length)return picker({title:'在此建组',allowRoot:true,ids,confirm:async at=>newFolder(at,ids)});return newFolder(fid,ids);
       case 'move':return move(ids);

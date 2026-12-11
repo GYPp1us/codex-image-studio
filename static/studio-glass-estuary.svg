@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="1120" viewBox="0 0 1440 1120">
+  <defs>
+    <linearGradient id="water" x2=".9" y2=".72" gradientUnits="objectBoundingBox"><stop stop-color="#698f92"/><stop offset=".36" stop-color="#b7d3bd"/><stop offset=".72" stop-color="#8cacae"/><stop offset="1" stop-color="#586e98"/></linearGradient>
+    <linearGradient id="sand" x2=".9" y2=".55"><stop stop-color="#d8d1b6"/><stop offset=".55" stop-color="#e6d0ae"/><stop offset="1" stop-color="#c99e89"/></linearGradient>
+    <linearGradient id="silt" x2=".25" y2="1"><stop stop-color="#e2e6cc"/><stop offset="1" stop-color="#95bbb4"/></linearGradient>
+  </defs>
+  <rect width="1440" height="1120" fill="url(#water)"/>
+  <path d="M-130 680C148 586 210 702 433 586S719 328 968 266s400-128 553-310v-80H-130Z" fill="url(#silt)"/>
+  <path d="M-130 594C160 516 225 623 446 505S724 259 958 209 1378 71 1505-97H-130Z" fill="url(#sand)"/>
+  <g fill="none" stroke="#ffefd1" stroke-width="3" opacity=".75">
+    <path d="M-15 624C191 558 245 624 467 506S771 259 991 211s352-118 473-250"/>
+    <path d="M-15 661C192 606 254 664 479 543S784 295 1005 244 1364 133 1479 1"/>
+  </g>
+  <path d="M827 1165C818 945 998 903 1103 764s170-202 385-199v607Z" fill="#637f8b"/>
+  <path d="M867 1164C856 978 1042 915 1147 789s163-176 327-178v550Z" fill="url(#sand)"/>
+  <path d="M874 1090c55-114 178-159 284-282s170-160 300-164" fill="none" stroke="#f7e8cc" stroke-width="3"/>
+</svg>

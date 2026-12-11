@@ -19,7 +19,7 @@ const StudioPicker=(()=>{
       cls:'reference-picker',
       title:opt.title||'选择参考图',
       html:`<div class="pk-topbar">
-          <div class="seg" id="pk-seg"><span class="ind"></span><button type="button" data-pk="tab" data-v="lib">参考图库</button><button type="button" data-pk="tab" data-v="works">作品</button></div>
+          <div class="seg" id="pk-seg" role="group" aria-label="参考图来源"><button type="button" data-pk="tab" data-v="lib">参考图库</button><button type="button" data-pk="tab" data-v="works">作品</button><span class="ind" aria-hidden="true"></span></div>
           <button type="button" class="secondary pk-upload" data-pk="upload" aria-label="从相册上传">${icon('upload',16)}<span class="pk-upload-label">上传</span></button>
           <input type="file" id="pk-file" hidden accept="image/png,image/jpeg,image/webp,image/tiff" ${single?'':'multiple'}>
         </div>
@@ -52,8 +52,10 @@ const StudioPicker=(()=>{
               <div class="pk-sec-head"><h3 id="pk-folders-title">文件夹</h3><span class="muted small" id="pk-folders-count"></span></div>
               <div class="pk-folder-cards" id="pk-folder-cards"></div>
             </section>
-            <div class="pk-sec-head" id="pk-grid-head" hidden><h3 id="pk-grid-title">全部参考图</h3><span class="muted small" id="pk-grid-meta"></span></div>
-            <div class="pick-grid" id="pk-grid"></div>
+            <div class="pk-gallery-section" hidden>
+              <div class="pk-sec-head" id="pk-grid-head" hidden><h3 id="pk-grid-title">全部参考图</h3><span class="muted small" id="pk-grid-meta"></span></div>
+              <div class="pick-grid" id="pk-grid"></div>
+            </div>
             <p class="empty" id="pk-empty" hidden></p>
             <button type="button" class="secondary load-more" data-pk="more">加载更多</button>
           </div>
@@ -72,6 +74,7 @@ const StudioPicker=(()=>{
     const freqSec=$('#pk-frequent',L),freqRow=$('#pk-freq-row',L);
     const foldersSec=$('#pk-folders-sec',L),folderCards=$('#pk-folder-cards',L);
     const crumbsEl=$('#pk-crumbs',L),gridHead=$('#pk-grid-head',L),selectedStrip=$('#pk-selected-strip',L);
+    const gallerySection=$('.pk-gallery-section',L);
     const searchInput=$('#pk-search',L);
 
     function tileMarkup(im,{usage=0}={}){
@@ -136,9 +139,8 @@ const StudioPicker=(()=>{
       $('#pk-folders-title',L).textContent=w.folder?'子文件夹':'文件夹';
       $('#pk-folders-count',L).textContent=`${list.length} 个`;
       const html=list.map(f=>{
-        const covers=f.covers||[];
         return `<button type="button" class="pk-folder-card" data-pk="works-folder" data-id="${esc(f.id)}">
-          <span class="pk-folder-cover n${Math.min(3,covers.length)}">${covers.length?covers.slice(0,3).map(cid=>`<img src="/media/${encodeURIComponent(cid)}?thumbnail=1" alt="" loading="lazy" decoding="async">`).join(''):icon(f.template_id?'book':'folder',22)}</span>
+          <span class="pk-folder-cover" aria-hidden="true">${folderCoverImage(f.covers?.[0])}${icon(f.template_id?'book':'folder',22)}</span>
           <span class="pk-folder-info"><b>${esc(f.name)}</b><small>${f.image_count??0} 张</small></span>
         </button>`;
       }).join('');
@@ -184,6 +186,7 @@ const StudioPicker=(()=>{
       paintFoldersGrid();
 
       const items=page.ids.map(id=>store.asset(id)).filter(Boolean);
+      gallerySection.hidden=!items.length;
       const showGridHead=(tab==='lib'&&freq.items.length>0&&pages.lib.filter==='all')||(tab==='works'&&!pages.works.fallback&&pages.works.subfolders.length>0&&items.length>0);
       gridHead.hidden=!showGridHead;
       if(showGridHead){
@@ -213,8 +216,12 @@ const StudioPicker=(()=>{
       $('.pk-upload-label',L).textContent='上传';
       grid.inert=uploading&&single;
       paintSelectedStrip();
-      $$('#pk-seg button',L).forEach(b=>b.classList.toggle('on',b.dataset.v===tab));
-      placeInd($('#pk-seg',L),true);
+      $$('#pk-seg button',L).forEach(button=>{
+        const active=button.dataset.v===tab;
+        button.classList.toggle('on',active);
+        if(button.getAttribute('aria-pressed')!==String(active))button.setAttribute('aria-pressed',String(active));
+      });
+      if(!document.documentElement.dataset.material)placeInd($('#pk-seg',L),true);
     }
 
     async function loadFrequent(){
@@ -417,7 +424,7 @@ const StudioPicker=(()=>{
           const image=store.remember(data.asset);store.project();count++;if(single){await choose(image.id);return;}if(selected.size<cap)selected.add(image.id);
         }
         if(!disposed&&count){tab='lib';pages.lib={ids:[],offset:0,total:0,ready:false,busy:false,error:false,filter:'all'};scroll.scrollTop=0;await load('lib');toast(`已上传 ${count} 张，可预览后加入`);}
-      });}catch(error){if(!disposed)store.report(error);}finally{uploading=false;uploadController=null;file.value='';paint();}
+      },{pendingText:'正在上传参考图…'});}catch(error){if(!disposed)store.report(error);}finally{uploading=false;uploadController=null;file.value='';paint();}
     });
     if(typeof IntersectionObserver!=='undefined'){observer=new IntersectionObserver(entries=>{if(entries.some(x=>x.isIntersecting)&&!pages[tab].error)load();},{root:scroll,rootMargin:'160px'});observer.observe(more);}
     const visibility=()=>{if(!document.hidden&&pages[tab].error)load();};document.addEventListener('visibilitychange',visibility);

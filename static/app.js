@@ -131,13 +131,24 @@ function renderReferences(){
 }
 function assetCard(a,picker=false){ return StudioWorkspace.assetCard(a,picker); }
 
+document.addEventListener("error",event=>{
+  if(event.target?.matches?.(".collection-stack > .stack-image"))event.target.remove();
+},true);
 function renderRecent(){
   if(!$("#recent-gallery"))return;
   if(S.collection){renderCollectionDetail();return;}
   updateHTML($("#gallery-heading"),`<span>产物列表</span><span class="pill">${S.collectionTotal||0}</span>`);
   const groups=(S.collections||[]).filter(group=>group.image_count>0);
   if(!groups.length){updateHTML($("#recent-gallery"),StudioWorkspace.workStatus()+'<div class="empty-list">完成的图片会显示在这里。</div>');return;}
-  updateHTML($("#recent-gallery"),groups.length?`${StudioWorkspace.workStatus()}<div class="collection-grid">${groups.map(g=>`<article class="collection-card" data-id="${g.id}"><button class="collection-open" data-action="open-collection" data-id="${g.id}" title="${g.kind==='template'?'模板':'无模板'}"><div class="collection-stack">${g.covers.length?g.covers.slice().reverse().map((a,i)=>`<img class="stack-image layer-${g.covers.length-i}" loading="lazy" src="${a.thumbnail}" alt="${esc(g.name)}">`).join(""):`<div class="stack-empty">${g.active?'<span class="spinner"></span>':icon("image")}</div>`}</div><div class="collection-label"><strong>${esc(g.name)}</strong><span>${icon("image")}${g.image_count}${g.active?'<span class="spinner small"></span>':""}</span></div></button><button class="icon-btn collection-delete" data-action="delete-collection" data-id="${g.id}" aria-label="删除列表">${icon("trash")}</button><button class="icon-btn collection-rename" data-action="rename-collection" data-id="${g.id}" aria-label="重命名列表">···</button></article>`).join("")}</div>${groups.length<(S.collectionTotal||0)?'<button class="btn secondary load-more" data-action="more-collections">加载更多</button>':""}`:'<div class="empty-list minimal-empty">'+icon("image")+'</div>');
+  const cards=groups.map(g=>{
+    const first=g.covers?.[0],hasTemplate=g.kind==='template';
+    const art=first?.thumbnail?`<img class="stack-image" loading="lazy" decoding="async" src="${esc(first.thumbnail)}" alt="">`:"";
+    return `<article class="collection-card" data-id="${esc(g.id)}"><button class="collection-open" data-action="open-collection" data-id="${esc(g.id)}" title="${hasTemplate?'模板':'无模板'}">
+      <div class="collection-stack" aria-hidden="true">${art}<div class="stack-empty">${icon(hasTemplate?"book":"layers")}</div></div>
+      <div class="collection-label"><strong>${esc(g.name)}</strong><span>${icon("image")}${g.image_count}${g.active?'<span class="spinner small"></span>':""}</span></div>
+    </button><button class="icon-btn collection-delete" data-action="delete-collection" data-id="${esc(g.id)}" aria-label="删除列表">${icon("trash")}</button><button class="icon-btn collection-rename" data-action="rename-collection" data-id="${esc(g.id)}" aria-label="重命名列表">···</button></article>`;
+  }).join("");
+  updateHTML($("#recent-gallery"),`${StudioWorkspace.workStatus()}<div class="collection-grid">${cards}</div>${groups.length<(S.collectionTotal||0)?'<button class="btn secondary load-more" data-action="more-collections">加载更多</button>':""}`);
 }
 
 function renderQueue(){ return StudioTasks.render(); }
@@ -292,7 +303,7 @@ async function restorePreset(p){
 async function openCollection(id){
   if(S.page!=="works")await navigate("works");
   if(!S.collection)StudioLayers.push("collection",()=>{S.collection=null;renderRecent();});
-  const cover=document.querySelector(`[data-action="open-collection"][data-id="${CSS.escape(id)}"] .stack-image.layer-1`),hero=cover?{rect:cover.getBoundingClientRect(),src:cover.currentSrc||cover.src}:null;
+  const cover=document.querySelector(`[data-action="open-collection"][data-id="${CSS.escape(id)}"] .stack-image`),hero=cover?{rect:cover.getBoundingClientRect(),src:cover.currentSrc||cover.src}:null;
   S.collection=id;S.collectionJobs=[];S.collectionLoading=true;S.collectionJobLimit=50;renderRecent();StudioWorkspace.collectionHero(hero);
   try{const data=await api(`/api/jobs?collection=${encodeURIComponent(id)}&limit=50`);if(S.collection!==id)return;S.collectionJobs=data.items;S.collectionJobTotal=data.total;rememberJobs(data.items);}finally{S.collectionLoading=false;renderRecent();}
 }

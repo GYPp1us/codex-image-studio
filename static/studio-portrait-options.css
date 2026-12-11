@@ -1,0 +1,82 @@
+/* Settings and parameter choices are controls, not full-width navigation.
+   Keep the reading surface, primary action and scroll region at their usual width. */
+@media (orientation: portrait) {
+  html[data-material] :is(
+    .param-sheet .opts,
+    .up-entry-sheet .opts,
+    :where(#cu-f),
+    .pipe-sheet-stack .opts,
+    .settings .mini-seg,
+    .settings .material-mode,
+    .settings .card-wall-modes,
+    .channel-form .channel-toggle-opts
+  ) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: stretch;
+    inline-size: fit-content;
+    max-inline-size: 100%;
+    min-inline-size: 0;
+  }
+
+  /* Every line, including a single remainder, sizes to its own choices. */
+  html[data-material] :is(
+    .param-sheet .opts,
+    .up-entry-sheet .opts,
+    :where(#cu-f),
+    .pipe-sheet-stack .opts,
+    .settings .mini-seg,
+    .settings .material-mode,
+    .settings .card-wall-modes,
+    .channel-form .channel-toggle-opts
+  ) > button {
+    flex: 0 1 auto;
+    min-inline-size: 3.25rem;
+    max-inline-size: 100%;
+    min-block-size: 2.75rem;
+    padding-inline: .75rem;
+  }
+
+  /* A model ID is user supplied. Wrap deliberately; preserve the complete ID. */
+  html[data-material] .param-sheet .backend-options > button {
+    max-inline-size: 19rem;
+    block-size: auto;
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+
+  /* Area factors have a secondary level/dimensions line, unlike a 1K chip. */
+  html[data-material] :is(#cu-f, #upo) > button { min-inline-size: 6rem; }
+  html[data-material] .channel-form [name="max_references"] { max-inline-size: 8rem; }
+}
+
+/* Use a label column only when both it and the actual choices fit.
+   Older engines without :has retain the same compact choices below the label. */
+@media (orientation: portrait) and (min-width: 42rem) {
+  html[data-material] .settings .s-row.col:has(> :is(.mini-seg,.material-mode,.card-wall-modes)) {
+    display: grid;
+    grid-template-columns: minmax(9rem, 24%) minmax(0, 1fr);
+    align-items: center;
+  }
+  html[data-material] .settings .card-wall-controls > :is(.card-wall-tools,.card-wall-status) {
+    grid-column: 2;
+  }
+
+  /* Only split the form when the engine can also identify and span long fields. */
+  @supports selector(label:has(input)) {
+    html[data-material] .channel-form .provider-fields {
+      grid-template-columns: repeat(2,minmax(0,1fr));
+    }
+  }
+  html[data-material] .channel-form .provider-fields > label:has(:is([name="name"],[name="base_url"],[name="api_key"],[name="inherit_from"])) {
+    grid-column: 1 / -1;
+  }
+  html[data-material] .channel-form [name="name"] { max-inline-size: 32rem; }
+}
+
+@media (orientation: portrait) and (min-width: 37.5rem) {
+  /* Route tabs deserve more space than filter chips, but not half a tablet each. */
+  html[data-material] .reference-picker #pk-seg { flex: 0 1 18rem; }
+  html[data-material] .reference-picker .pk-upload { margin-inline-start: auto; }
+  html[data-material] .reference-picker .pk-footer .primary { max-inline-size: 260px; margin-inline-start: auto; }
+}

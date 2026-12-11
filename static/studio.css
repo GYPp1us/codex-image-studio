@@ -95,10 +95,6 @@ svg{flex:none}
 .gen-btn{flex:none;width:132px;height:52px;border-radius:16px;background:var(--ink);color:#fff;position:relative;overflow:hidden;font-size:16px;font-weight:620;transition:transform var(--d1) var(--e-std),background var(--d3)}
 .gen-btn:active{transform:scale(.96)}
 .gen-btn .lab{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;gap:6px;transition:transform var(--d3) var(--e-emph),opacity var(--d2)}
-.gen-btn .lab.b{transform:translateY(110%);opacity:0;font-size:14.5px}
-.gen-btn.done{background:var(--sage-ink)}
-.gen-btn.done .lab.a{transform:translateY(-110%);opacity:0}
-.gen-btn.done .lab.b{transform:none;opacity:1}
 .bp{position:absolute;left:16px;right:16px;top:-34px;height:36px;border-radius:18px;background:var(--surface);border:1px solid var(--line);box-shadow:0 6px 18px rgba(30,31,27,.08);display:flex;align-items:center;gap:8px;padding:0 8px 0 12px;font-size:12.5px;transform-origin:50% 100%;transition:opacity var(--d2),transform var(--d3) var(--e-emph)}
 .bp.hide{opacity:0;transform:translateY(10px) scale(.96);pointer-events:none}
 .bp b{font-weight:620}

@@ -6,7 +6,7 @@ const StudioService=(()=>{
   let assetsAttempted=false;
   let csrf='',authenticated=false,authState=null,config={},account={},setup={},prefs={},models=[],polling=null,saveQueue=Promise.resolve(),draftTimer,installPrompt;
   const assets=new Map(),jobs=new Map(),batchMap=new Map(),plans=new Map(),planPending=new Map(),details=new Map(),collectionPages=new Map();
-  const workPages=new Map();
+  const workPages=new Map(),composerRequests=new Map(),composerChecks=new Map();
   let templateFlight,templateLoaded=false,pendingGeneration=null;
   const network=typeof createConnection==='function'?createConnection({
     async probe(signal){
@@ -43,11 +43,21 @@ const StudioService=(()=>{
     templateFlight=task;return task;
   }
   async function reconcileSubmission(){
-    const pending=pendingGeneration;if(!pending)return;
+    const pending=pendingGeneration;
+    const checks=[...composerRequests].filter(([,entry])=>entry.uncertain&&entry.id)
+      .map(([mode,entry])=>recoverComposerReceipt(mode,entry));
+    if(pending)checks.push(recoverReceipt(pending.id,result=>{
+      if(pendingGeneration!==pending)return;
+      pendingGeneration=null;
+      toast('已找回提交的生成任务',{action:'查看',run:()=>goBatch(result.batch_id)});
+    }));
+    await Promise.all(checks);
+  }
+  async function recoverReceipt(id,accept){
     try{
-      const result=await read('/api/jobs/receipts/'+pending.id);
-      if(pendingGeneration===pending){pendingGeneration=null;toast('已找回提交的生成任务',{action:'查看',run:()=>goBatch(result.batch_id)});}
-    }catch(error){if(error.status!==404)throw error;}
+      const result=await read('/api/jobs/receipts/'+encodeURIComponent(id));
+      if(isQueueReceipt(result))accept(result);
+    }catch(error){if(error.status!==404&&error.name!=='AbortError')throw error;}
   }
   const trashRefresh=new WeakMap();
   const fieldWrites=new Map(),fieldStatus=new WeakMap();
@@ -103,12 +113,14 @@ const StudioService=(()=>{
     const duration=timeout??(method!=='GET'?45000:/^\/api\/(setup\/status|storage)(?:\?|$)/.test(path)?30000:15000);
     const armDeadline=()=>{clearTimeout(timer);timer=setTimeout(()=>{const error=new Error(method==='GET'?'网络长时间无响应，请重试':'请求长时间无进展，提交状态待确认；请刷新列表核对后再操作');error.name='TimeoutError';error.uncertain=method!=='GET';rejectDeadline(error);controller.abort();},duration);};armDeadline();
     let response,data;
-    try{({response,data}=await Promise.race([interrupt,body instanceof FormData&&typeof XMLHttpRequest==='function'?uploadRequest(path,{method,body,headers,signal:controller.signal},armDeadline):(async()=>{const response=await fetch(path,{...requestOptions,signal:controller.signal,body,headers,credentials:'same-origin',cache:'no-store'});let data;try{data=await response.json();}catch(error){if(controller.signal.aborted)throw error;throw new Error(`服务器返回异常（${response.status}）`);}return {response,data};})()]));}
+    try{({response,data}=await Promise.race([interrupt,body instanceof FormData&&typeof XMLHttpRequest==='function'?uploadRequest(path,{method,body,headers,signal:controller.signal},armDeadline):(async()=>{const response=await fetch(path,{...requestOptions,signal:controller.signal,body,headers,credentials:'same-origin',cache:'no-store'});let data;try{data=await response.json();}catch(error){if(controller.signal.aborted)throw error;const malformed=new Error(`服务器返回异常（${response.status}）`);if(!response.ok)malformed.status=response.status;throw malformed;}return {response,data};})()]));}
     finally{clearTimeout(timer);requests.delete(entry);external?.removeEventListener('abort',cancel);}
     if(epoch!==sessionEpoch){const error=new Error("会话已变化");error.name="AbortError";throw error;}
     if(!response.ok){if(response.status===401&&authenticated){authenticated=false;clearTimeout(polling);login();}
-      const message=Array.isArray(data.detail)?data.detail.map(x=>x.msg).join('；'):data.detail;
-      const error=new Error(message||`请求失败（${response.status}）`);error.status=response.status;throw error;}
+      const detail=data?.detail,message=Array.isArray(detail)?detail.map(x=>x?.msg).filter(Boolean).join('；'):detail;
+      const error=new Error(message||`请求失败（${response.status}）`);error.status=response.status;
+      if(Array.isArray(detail))error.field=detail.find(item=>item?.loc?.[0]==='body')?.loc?.[1];
+      throw error;}
     if(data.csrf)csrf=data.csrf;
     if(method==='GET'&&/^\/api\/(state\?|batches\?|library\?)/.test(path))network?.good();
     return data;
@@ -174,7 +186,7 @@ const StudioService=(()=>{
     if(key===lastDraftScope&&value===lastDraftValue)return;
     try{localStorage.setItem(key,value);lastDraftScope=key;lastDraftValue=value;}catch{}
   }
-  function saveDraft(){if(!authenticated)return;clearTimeout(draftTimer);draftTimer=setTimeout(flushDraft,250);}
+  function saveDraft(){if(!authenticated)return;if(S.tab==='create')paintComposerButton();clearTimeout(draftTimer);draftTimer=setTimeout(flushDraft,250);}
   function restoreDraft(){let d;try{d=JSON.parse(localStorage.getItem(draftKey())||'null');if(!d){const old=JSON.parse(localStorage.getItem('studio_draft')||'null');if(old)d={composer:{...old,ratio:labelRatio(old.ratio||'auto'),size:labelSize(old.size||'auto'),stitch:old.stitch?old.stitch+'×':'关',template:old.template?.id||null},mode:'gen'};}}catch{}
 
     S.composer=defaultComposer();S.upc={src:null,factor:S.settings.upscale.factor,inj:S.settings.upscale.injection,policy:{append_system:S.settings.upscale.appendSystem,include_source_context:S.settings.upscale.includeSourceContext}};
@@ -205,7 +217,10 @@ const StudioService=(()=>{
   }
   function loadAuxiliary(){
     const definitions=[
-      ['account','/api/account',value=>{account=value;}],
+      ['account','/api/account',value=>{
+        account=value;const markup=avatar();
+        for(const el of $$('[data-user-avatar]'))if(el.innerHTML!==markup)el.innerHTML=markup;
+      }],
       ['setup','/api/setup/status',value=>{setup=value;S.disconnected=!value.authenticated;}],
       ['models','/api/models',value=>{models=value.items;catalogReady=true;reconcileModel();}],
       ['assets','/api/assets?kind=all&limit=80',value=>{value.items.forEach(a=>rememberAsset(a));}]
@@ -344,7 +359,7 @@ const StudioService=(()=>{
     }catch(error){if(version!==bootVersion||stopped||error.name==='AbortError')return;if(!authenticated&&authState?.authenticated===false)return login();$('#page').innerHTML=`<div class="boot-state"><p>${esc(error.message)}</p><button class="secondary" data-act="boot-retry">重新连接</button></div>`;}
     finally{if(bootFlight===task)bootFlight=null;}})();bootFlight=task;return task;
   }
-  function login(){lastDraftScope='';lastDraftValue='';network?.stop();S.network=null;templateFlight=null;templateLoaded=false;pendingGeneration=null;globalThis.StudioFolders?.reset();globalThis.StudioFolderActions?.reset();globalThis.StudioStartup?.remember(false);stopViewerMotion();StudioSelection.reset();StudioChrome.leaveViewer();StudioDownloads.cancel();StudioZoom.reset();clearViewerImages();workPages.clear();batchOffset=0;batchTotal=0;historyRevision=null;auxReady.clear();assetsAttempted=false;account={};setup={};sessionEpoch++;bootVersion++;authenticated=false;hasPainted=false;cancelReads();csrf="";clearTimeout(polling);assets.clear();jobs.clear();batchMap.clear();details.clear();plans.clear();planPending.clear();collectionPages.clear();knownStates.clear();lastActive=new Set();firstSync=true;catalogReady=false;models=[];S.images=[];S.library=[];S.batches=[];S.collections=[];S.templates=[];$('#tabbar').hidden=true;$('#screens').innerHTML='';$('#layers').innerHTML='';vw.classList.remove('open');V.open=false;V.gen++;layers.splice(0);syncSurfaces();history.replaceState({depth:0},'');
+  function login(){lastDraftScope='';lastDraftValue='';network?.stop();S.network=null;templateFlight=null;templateLoaded=false;pendingGeneration=null;composerRequests.clear();composerChecks.clear();composerOutcomes.gen=composerOutcomes.up=null;const announcement=$('#composer-announcement');if(announcement)announcement.textContent='';globalThis.StudioFolders?.reset();globalThis.StudioFolderActions?.reset();globalThis.StudioStartup?.remember(false);stopViewerMotion();StudioSelection.reset();StudioChrome.leaveViewer();StudioDownloads.cancel();StudioZoom.reset();clearViewerImages();workPages.clear();batchOffset=0;batchTotal=0;historyRevision=null;auxReady.clear();assetsAttempted=false;account={};setup={};sessionEpoch++;bootVersion++;authenticated=false;hasPainted=false;cancelReads();csrf="";clearTimeout(polling);assets.clear();jobs.clear();batchMap.clear();details.clear();plans.clear();planPending.clear();collectionPages.clear();knownStates.clear();lastActive=new Set();firstSync=true;catalogReady=false;models=[];S.images=[];S.library=[];S.batches=[];S.collections=[];S.templates=[];$('#tabbar').hidden=true;$('#screens').innerHTML='';$('#layers').innerHTML='';vw.classList.remove('open');V.open=false;V.gen++;layers.splice(0);syncSurfaces();history.replaceState({depth:0},'');
     $('#page').innerHTML=`<div class="auth-wrap"><div class="auth-brand">${icon('sparkle',28)}<h1>Image Studio</h1><p>${authState?.initialized?'登录私人图片工作台':'设置私人图片工作台'}</p></div><form id="login-form" class="card"><div class="field-label">用户名</div><input class="input" name="username" autocomplete="username" minlength="2" maxlength="64" required><div class="field-label">密码</div><input class="input" name="password" type="password" autocomplete="${authState?.initialized?'current-password':'new-password'}" minlength="10" maxlength="256" required>${authState?.initialized?'':'<div class="field-label">初始化密钥</div><input class="input" name="setup_token" type="password" required>'}<p class="form-err" role="alert"></p><button class="primary" type="submit">${authState?.initialized?'登录':'创建工作台'}</button></form></div>`;
     bindPendingForm($('#login-form'),'form:login',async values=>{await post('/api/auth/'+(authState.initialized?'login':'setup'),values);authState=null;$('#page').innerHTML='<div class="boot-state"><span class="spin"></span>正在打开工作台</div>';firstSync=true;await boot();});
   }
@@ -360,10 +375,113 @@ const StudioService=(()=>{
     try{result=await post(path,body);}
     catch(error){if(tracked){if(error.status&&error.status<500)pendingGeneration=null;else network.check(true);}throw error;}
     if(tracked)pendingGeneration=null;holdBadge();onAccepted?.(result);try{await refreshData();}catch(error){syncFailed();toast('任务已提交，等待更新状态');}return result;}
-  async function generate(){if(!S.composer.prompt.trim()){toast('先写下画面要求');$('#prompt')?.focus();return;}const btn=$('#gen');if(btn?.disabled||btn?.classList.contains('done')||StudioFeedback.busy('generate'))return;
+  function isQueueReceipt(result){
+    return typeof result?.batch_id==='string'&&!!result.batch_id.trim();
+  }
+  function operationId(){
+    const crypto=globalThis.crypto;
+    if(crypto?.randomUUID)return crypto.randomUUID();
+    return crypto?.getRandomValues?[...crypto.getRandomValues(new Uint8Array(16))].map(n=>n.toString(16).padStart(2,'0')).join(''):null;
+  }
+  function composerInput(mode){
+    if(mode==='gen')return {path:'/api/jobs',body:jobInput()};
+    const {src,factor:f,inj}=S.upc;
+    const requirements=S.tab==='create'&&S.mode==='up'?$('#cu-inj')?.value:inj;
+    if(src)return {path:`/api/assets/${encodeURIComponent(src)}/upscale`,body:upscaleInput(src,f,(requirements||'').trim())};
+  }
+  const composerSignature=input=>input&&JSON.stringify([input.path,input.body]);
+  function composerState(mode){
+    const entry=composerRequests.get(mode),validation=composerChecks.get(mode);
+    if(entry?.sending)return {retrying:entry.retrying};
+    if(!entry&&!validation)return {};
+    const signature=composerSignature(composerInput(mode));
+    if(validation&&validation.signature===signature)return {issue:validation.issue};
+    if(!entry||entry.signature!==signature)return {};
+    return {retry:Boolean(entry.uncertain&&entry.id),blocked:Boolean(entry.uncertain&&!entry.id),issue:entry.issue};
+  }
+  function composerProblem(mode,error){
+    const detail=error.message?.trim().slice(0,120);
+    if(error.status===403)return {where:'params',text:detail&&!detail.startsWith('服务器返回异常')?detail:'当前无提交权限，请检查登录状态'};
+    if(error.field==='prompt')return {where:'prompt',text:'请填写有效的提示词（最多 24000 字）'};
+    if(mode==='up'&&['upscale_requirements','upscale_injection'].includes(error.field))return {where:'requirements',text:'请检查任务统一要求（最多 12000 字）'};
+    if(mode==='up'&&error.status===404)return {where:'source',text:'原图不可用，请重新选择'};
+    return {where:'params',text:detail||(error.status===422?'请检查创作参数':'未能提交')};
+  }
+  function showComposerIssue(mode,input,issue,origin){
+    composerChecks.set(mode,{signature:composerSignature(input),issue});
+    paintComposerButton();
+    if(origin)origin.focus();
+    else if(S.tab==='create'&&S.mode===mode)announceComposer(mode,issue.text);
+  }
+  function acceptComposer(mode,entry,result){
+    if(composerRequests.get(mode)!==entry||entry.epoch!==sessionEpoch||!isQueueReceipt(result))return false;
+    if(entry.receipt)return true;
+    entry.receipt=result;
+    if(!entry.sending)composerRequests.delete(mode);
+    const ids=new Set(Array.isArray(result.ids)?result.ids.filter(id=>typeof id==='string'&&id.trim()):[]);
+    setComposerOutcome(mode,{title:ids.size?`已入队 · ${ids.size} 项任务`:'已加入任务队列',batchId:result.batch_id});
+    // A queue snapshot can be slow; it must never extend the submission lock.
+    refreshData().catch(syncFailed);
+    return true;
+  }
+  async function recoverComposerReceipt(mode,entry){
+    if(entry.checking||entry.receipt)return;
+    entry.checking=true;
+    try{await recoverReceipt(entry.id,result=>acceptComposer(mode,entry,result));}
+    catch{/* An unavailable lookup changes neither the receipt nor the retry action. */}
+    finally{entry.checking=false;}
+  }
+  function submitComposer(mode,button,input){
+    const key=mode==='up'?'action:up-start:':'generate';
+    if(!button||button.disabled||StudioFeedback.busy(key))return;
+    const signature=composerSignature(input),previous=composerRequests.get(mode);
+    if(previous?.uncertain&&!previous.id&&previous.signature===signature)return;
+    const retry=Boolean(previous?.uncertain&&previous.id&&previous.signature===signature);
+    const entry=retry?previous:{signature,id:operationId(),epoch:sessionEpoch};
+    Object.assign(entry,{sending:true,retrying:retry});
+    composerChecks.delete(mode);
+    composerRequests.set(mode,entry);
+    paintComposerButton();
+    return StudioFeedback.run(key,button,()=>{
+      if(entry.receipt)return entry.receipt;
+      setComposerOutcome(mode,null);
+      return post(input.path,entry.id?{...input.body,operation_id:entry.id}:input.body);
+    },{localStatus:true,...(retry?{pendingText:'重试中…'}:{})}).then(result=>{
+      if(composerRequests.get(mode)!==entry||entry.epoch!==sessionEpoch)return entry.receipt||false;
+      if(acceptComposer(mode,entry,result))return result;
+      throw new Error('响应没有批次回执');
+    }).catch(error=>{
+      if(entry.receipt||composerRequests.get(mode)!==entry||entry.epoch!==sessionEpoch)return entry.receipt||false;
+      if(error.name==='AbortError')return false;
+      // Transport errors do not prove the write was rejected. A retry uses the same operation id.
+      entry.sending=false;
+      entry.uncertain=!error.status||error.status>=500||error.status===408;
+      if(!entry.uncertain)entry.issue=composerProblem(mode,error);
+      else if(!entry.id)entry.issue={where:'params',text:'提交未确认，请先到任务队列核对'};
+      if(S.tab==='create'&&S.mode===mode&&entry.signature===composerSignature(composerInput(mode))){
+        announceComposer(mode,entry.issue?.text||'提交未确认，可从按钮重试这次提交');
+      }
+      if(entry.uncertain&&entry.id)recoverComposerReceipt(mode,entry);
+      if(!error.status)network?.check(false);
+      return false;
+    }).finally(()=>{
+      if(entry.epoch!==sessionEpoch)return;
+      entry.sending=false;
+      if(entry.receipt&&composerRequests.get(mode)===entry)composerRequests.delete(mode);
+      if(S.tab==='create'&&S.mode==='up')updateUpCreate();
+      else updBp();
+    });
+  }
+  async function generate(){
+    const button=$('#gen[data-act="generate"]');if(!button||button.disabled||StudioFeedback.busy('generate'))return;
+    const input=composerInput('gen');
+    if(!input.body.prompt.trim()){
+      showComposerIssue('gen',input,{where:'prompt',text:'先写下画面要求'},$('#prompt'));
+      return;
+    }
     if(StudioQuickSettings.source()==='api'&&!StudioChannels.selected()&&!StudioImageProvider.current().configured){StudioImageProvider.open();return;}
-    const input=jobInput();
-    return StudioFeedback.run('generate',btn,()=>submit('/api/jobs',input,()=>{if(!btn.isConnected)return;$('#gen-done').textContent=`已加入 ${input.count} 张`;btn.classList.add('done');flyDot(btn,$('.tab[data-tab="queue"] .ti'));setTimeout(()=>btn.classList.remove('done'),1700);}));}
+    return submitComposer('gen',button,input);
+  }
   async function sendQuick(id,text){if(!text?.trim()||StudioFeedback.busy('quick:'+id))return false;return StudioFeedback.run('quick:'+id,null,async()=>{const result=await submit(`/api/assets/${id}/quick-edit`,{prompt:text.trim(),...(S.composer.imageBackend?{image_backend:S.composer.imageBackend}:{}),spec:{ratio:ratio(S.composer.ratio),size:size(S.composer.size)}});toast('速改已加入任务',{action:'查看任务',run:()=>goBatch(result.batch_id)});return true;});}
   function reroll(id,button=null){const key='reroll:'+id;if(StudioFeedback.busy(key))return false;return StudioFeedback.run(key,button,async()=>{await rerollRequest(id);return true;});}
   async function rerollRequest(id){const im=assets.get(id),data=await api('/api/assets/'+id+'/info'),j=data.job;if(!j)throw new Error('这张图片没有生成记录，请用作参考图创作');
@@ -390,14 +508,14 @@ const StudioService=(()=>{
     const revision=++state.revision;state.value=value;state.inputs.add(input);input.setAttribute('aria-busy','true');
     let status=fieldStatus.get(input);
     if(!status){status=document.createElement('button');status.type='button';status.className='field-save-state';status.setAttribute('aria-live','polite');input.insertAdjacentElement('afterend',status);fieldStatus.set(input,status);status.onclick=()=>editImage(input).catch(report);}
-    status.disabled=true;status.classList.remove('error');status.innerHTML='<span class="spin"></span>正在保存…';
+    status.disabled=true;status.classList.remove('error');status.dataset.savePhase='pending';status.textContent='正在保存…';
     const request=state.tail.catch(()=>{}).then(async()=>{
       try{
         const result=await api('/api/assets/'+id,{method:'PATCH',body:{[field]:value}}),asset=assets.get(id);if(asset)asset[field]=result[field];projectImages();
-        if(revision===state.revision){for(const element of state.inputs){const current=element.value===value,indicator=fieldStatus.get(element);if(indicator){indicator.textContent=current?'已保存':'尚有修改 · 点击保存';indicator.classList.remove('error');indicator.disabled=current;}if(current)element.value=result[field];}}
+        if(revision===state.revision){for(const element of state.inputs){const current=element.value===value,indicator=fieldStatus.get(element);if(indicator){indicator.dataset.savePhase=current?'saved':'unsaved';indicator.textContent=current?'已保存':'尚有修改 · 点击保存';indicator.classList.remove('error');indicator.disabled=current;}if(current)element.value=result[field];}}
         return result;
       }catch(error){
-        if(revision===state.revision){for(const element of state.inputs){const indicator=fieldStatus.get(element);if(indicator){indicator.textContent='保存失败 · 点击重试';indicator.classList.add('error');indicator.disabled=false;}}throw error;}
+        if(revision===state.revision){for(const element of state.inputs){const indicator=fieldStatus.get(element);if(indicator){indicator.dataset.savePhase='error';indicator.textContent='保存失败 · 点击重试';indicator.classList.add('error');indicator.disabled=false;}}throw error;}
       }finally{
         if(revision===state.revision){for(const element of state.inputs)element.setAttribute('aria-busy','false');if(fieldWrites.get(key)===state)fieldWrites.delete(key);}
       }
@@ -610,7 +728,16 @@ const StudioService=(()=>{
   function paintSheetPlan(L){if(!$('#up-plan',L))return;const im=assets.get(L.dataset.upSource),p=im&&getPlan(im,L.dataset.f);setHTML($('#up-plan',L),planHTML(im,L.dataset.f));const btn=$('[data-act="up-go"]',L);btn.disabled=!p?.stages;}
   function upscaleSheet(id){const im=assets.get(id);if(!im)return;const f=S.settings.upscale.factor,scope=StudioUpscalePrompts.newScope();
     return openSheet({title:'发送到超分',cls:'up-entry-sheet',html:`<div class="up-entry-workspace"><main><div class="up-src"><img src="${src(im)}" alt=""><div><b>${esc(im.name)}</b><span>${im.w} × ${im.h}</span></div></div><div class="field-label">面积倍率</div><div class="opts" id="upo">${Object.keys(FACTORS).map(v=>`<button class="opt tall${v===f?' on':''}" data-act="up-f" data-v="${v}">${v}<small>宽高 ×${2**FACTORS[v]} · ${FACTORS[v]} 级</small></button>`).join('')}</div><div id="up-plan"></div></main><aside><div class="field-label">任务统一要求</div><textarea class="input" id="up-inj" rows="3" maxlength="12000" placeholder="统一细节、材质与画风；留空按原图保真增强">${esc(S.settings.upscale.injection)}</textarea>${StudioUpscalePrompts.entry(scope,{source:id})}<p class="note">每级重新切图，通过验收后进入下一级。失败会保留已完成图块。</p><button class="primary" data-act="up-go" data-id="${id}" disabled>加入任务${icon('arrow',18)}</button></aside></div>`,onMount:L=>{L.dataset.f=f;L.dataset.upSource=id;L.dataset.promptScope=scope;L.cleanup=()=>StudioUpscalePrompts.release(scope);paintSheetPlan(L);}});}
-  async function startUpscale(id,f,inj,onAccepted,scope='upscale',promptOptions=null){const result=await submit(`/api/assets/${id}/upscale`,{factor:factor(f),...(S.composer.imageBackend?{image_backend:S.composer.imageBackend}:{}),tile_layouts:scope==='reroll'?(promptOptions?.tile_layouts||[]):StudioTilePlans.layouts(id,f),upscale_requirements:inj||'',...(promptOptions||StudioUpscalePrompts.entryValue(scope)),model:S.composer.model,effort:S.composer.effort},onAccepted);if(!onAccepted)toast(`${f} 超分已加入任务`,{action:'查看',run:()=>goBatch(result.batch_id)});return result;}
+  function upscaleInput(id,f,inj,scope='upscale',promptOptions=null){
+    return {factor:factor(f),...(S.composer.imageBackend?{image_backend:S.composer.imageBackend}:{}),
+      tile_layouts:scope==='reroll'?(promptOptions?.tile_layouts||[]):StudioTilePlans.layouts(id,f),upscale_requirements:inj||'',
+      ...(promptOptions||StudioUpscalePrompts.entryValue(scope)),model:S.composer.model,effort:S.composer.effort};
+  }
+  async function startUpscale(id,f,inj,onAccepted,scope='upscale',promptOptions=null){
+    const result=await submit(`/api/assets/${id}/upscale`,upscaleInput(id,f,inj,scope,promptOptions),onAccepted);
+    if(!onAccepted)toast(`${f} 超分已加入任务`,{action:'查看',run:()=>goBatch(result.batch_id)});
+    return result;
+  }
   function upDetail(id){return taskInfo(id);}
   async function cloneUpscale(id){
     const job=await api('/api/upscale/jobs/'+id),source=job.options.source_asset_id||job.source_image?.id;
@@ -624,6 +751,10 @@ const StudioService=(()=>{
 
   function avatar(){return account.avatar_url?`<img class="avatar-image" src="${esc(account.avatar_url)}" alt="">`:esc(account.username?.slice(0,1).toUpperCase());}
   function appearanceHTML(){return `<div class="s-row col">${lbl('主题色','选中项、开关与强调色')}<div class="accent-options">${['#5d7350','#3973bf','#8362b1','#bb5277','#b16b2d','#26807b'].map(color=>`<button class="accent-swatch" data-act="accent-set" data-color="${color}" data-layout="--swatch:${color}" aria-label="主题色 ${color}" aria-pressed="${S.settings.appearance.accent.toLowerCase()===color}">${icon('check',16)}</button>`).join('')}<label class="accent-custom">自定义<input type="color" id="accent-custom" aria-label="自定义主题色" value="${S.settings.appearance.accent}"></label></div><span class="accent-sample">已选择 · <span id="accent-value">${S.settings.appearance.accent}</span></span></div>`;}
+  function materialHTML(){
+    const mode=globalThis.StudioGlassDesign?.mode();
+    return mode ? `<div class="s-row col">${lbl('材质预览','只影响当前地址；实体模式立即停用折射。')}<div class="material-mode" role="group" aria-label="材质预览">${[['glass','玻璃'],['solid','实体']].map(([key,label])=>`<button type="button" data-act="material-mode" data-mode="${key}" aria-pressed="${key===mode}">${label}</button>`).join('')}</div></div>`+(globalThis.StudioCardWallpaper?.controlsHTML()||'') : '';
+  }
   function paintAccent(){for(const el of $$('[data-act="accent-set"]'))el.setAttribute('aria-pressed',String(el.dataset.color===S.settings.appearance.accent));const input=$('#accent-custom');if(input)input.value=S.settings.appearance.accent;const label=$('#accent-value');if(label)label.textContent=S.settings.appearance.accent;}
   function settingsHTML(){const st=S.settings,ef=(models.find(m=>m.id===config.model)?.efforts||[config.effort]).map(v=>[v,v]),qef=(models.find(m=>m.id===(st.quick.model||config.model))?.efforts||[st.quick.effort]).map(v=>[v,v]);
   return `<header class="top scr-top"><button class="icon-btn" data-act="scr-back" aria-label="返回">${icon("back")}</button><h1>设置</h1><span class="grow"></span><span class="saved" id="saved">${icon("check",14)}已保存</span></header>
@@ -639,7 +770,7 @@ ${group("set-upscale","超分",sSeg("upscale.factor",Object.keys(FACTORS).map(v=
 ${group("set-queue","任务队列",sStep("concurrency","并发会话","生成、速改与超分子块共用",1,4)+sStep("maxAttempts","单块最多尝试","临时错误退避重试；鉴权与额度错误立即停止",1,5)+sSwitch("notify","完成与失败提示"))}
 ${group("set-prompts","生成与润色提示词",['call','polish'].map(k=>sLink(PROMPT_META[k][0],`<span id="pb-${k}">${promptBadge(k)}</span>`,"prompt-edit",`data-k="${k}"`)).join(""),`<p class="g-foot">只影响之后的新任务；已提交的任务保留配置快照。</p>`)}
 ${group("set-upscale-prompts","超分系统提示词",StudioUpscalePrompts.settingsHTML(),`<p class="g-foot">图块、拼接格式、重试反馈、验收与产物协议分别配置，提交时冻结完整版本。</p>`)}
-${group("set-appearance","外观",sSeg("appearance.mode",[["system","跟随系统"],["light","浅色"],["dark","暗色"]],"颜色模式")+appearanceHTML())}
+${group("set-appearance","外观",sSeg("appearance.mode",[["system","跟随系统"],["light","浅色"],["dark","暗色"]],"颜色模式")+appearanceHTML()+materialHTML())}
 ${group("set-display","显示",sSeg("motion",[["system","跟随系统"],["reduce","减少动效"],["full","完整动效"]],"动效"))}
 ${group("set-storage","服务器存储",`<div id="server-storage"><p class="note">正在读取空间使用情况…</p></div>`)}
 ${group("set-portable","个人偏好",sLink("迁移偏好与提示词","JSON","portable-settings")+sLink("已固定的快捷设置",String(st.quickSettings?.length||0)+" 项","quick-review"))}
@@ -829,6 +960,12 @@ ${group("set-more","其他",sLink("最近删除","","trash")+sLink("安装应用
     switch(k){
       case 'boot-retry':await boot();break;
       case 'avatar-edit':StudioAvatar.open({api,current:()=>account.avatar_url,updated:url=>{account.avatar_url=url;$$('[data-user-avatar]').forEach(el=>el.innerHTML=avatar());},report});break;
+      case 'material-mode':{
+        if(!globalThis.StudioGlassDesign?.setMode(a.dataset.mode))break;
+        for(const button of $$('[data-act="material-mode"]',a.parentElement))
+          button.setAttribute('aria-pressed',String(button===a));
+        break;
+      }
       case 'accent-set':S.settings.appearance.accent=a.dataset.color;paintAccent();await settingChanged('appearance.accent');break;
       case 'settings':await back();openSettings();break;
       case 'open-channel-settings':await closeOverlays();openSettings('set-image-source');break;
@@ -903,6 +1040,13 @@ ${group("set-more","其他",sLink("最近删除","","trash")+sLink("安装应用
         if(next<0||next===previous)break;
         if(StudioSelection.active())await StudioSelection.leave();
         if(globalThis.StudioFolders?.active())StudioFolders.saveAnchor();
+        if(glassDesignOn()){
+          if(S.tab!=='works'||S.coll||!a.isConnected)break;
+          StudioGlassDesign.navigate(()=>{S.worksTab=tab;renderPage('#works-seg');});
+          // Loading is per filter. A completed request refreshes only its own visible pane.
+          if(tab!=='generated')try{await loadWorks(tab);}catch(error){if(S.tab==='works'&&!S.coll&&S.worksTab===tab)throw error;}
+          break;
+        }
         worksTransition(Math.sign(next-previous),()=>{S.worksTab=tab;renderPage();},previous);
         if(tab!=='generated')await loadWorks(tab);
         break;
@@ -920,7 +1064,14 @@ ${group("set-more","其他",sLink("最近删除","","trash")+sLink("安装应用
       case 'tile-repair':await StudioTilePlans.repair({api,post,asset:id=>assets.get(id),job:id=>details.get(id)||jobs.get(id),refreshData},a);break;
       case 'up-f':{const L=a.closest('.sheet-layer');L.dataset.f=a.dataset.v;$$('#upo .opt',L).forEach(b=>b.classList.toggle('on',b===a));paintSheetPlan(L);break;}
       case 'up-go':{const L=a.closest('.sheet-layer'),revision=L.dataset.revision;await startUpscale(id,L.dataset.f,$('#up-inj',L).value.trim(),null,L.dataset.promptScope);await closeOwnedSheet(L,revision);break;}
-      case 'up-start':{if(!S.upc.src)throw new Error('先选择要超分的原图');if(!getPlan(assets.get(S.upc.src),S.upc.factor)?.stages)throw new Error('请等待切图预算计算完成');a.disabled=true;try{const f=S.upc.factor;await startUpscale(S.upc.src,f,$('#cu-inj').value.trim(),()=>{if(!a.isConnected)return;$('#gen-done').textContent='已加入 '+f;a.classList.add('done');flyDot(a,$('.tab[data-tab="queue"] .ti'));setTimeout(()=>a.classList.remove('done'),1700);});}finally{a.disabled=false;}break;}
+      case 'up-start':{
+        if(a.disabled||StudioFeedback.busy('action:up-start:'))return false;
+        const {src,factor:f}=S.upc,img=assets.get(src);
+        if(!img)throw new Error('先选择要超分的原图');
+        if(!getPlan(img,f)?.stages)throw new Error('请等待切图预算计算完成');
+        await submitComposer('up',a,composerInput('up'));
+        break;
+      }
       case 'up-detail':await upDetail(id,a.dataset.inspectOnly==='true');break;
       case 'failure':await openFailure(a.dataset.t||id);break;
       case 'failure-job':await openFailure(id);break;
@@ -936,8 +1087,13 @@ ${group("set-more","其他",sLink("最近删除","","trash")+sLink("安装应用
     }
     saveDraft();return true;
   }
-  const guardedActions=new Set(['tpl-save','tpl-delete','pe-save','inj-save','storage-limit','sessions','pause','unpause','retry-task','retry-batch','retry-job','retry-coll','cancel-task','cancel-batch','coll-rename-save','coll-delete','up-go','up-start','rd-submit','fx-go','fx-cmp','fx-recover','task-info','log','up-detail','failure','failure-job','collection-more','batch-more','works-tab','works-more','im-fav','copy-prompt','cache-clear','logout','model-default','model-quick-save','params-default','accent-set']);
-  async function action(k,a,e){if(!guardedActions.has(k))return performAction(k,a,e);const key=StudioFeedback.keyFor(a);if(StudioFeedback.busy(key))return true;return StudioFeedback.run(key,a,()=>performAction(k,a,e));}
+  const guardedActions=new Set(['tpl-save','tpl-delete','pe-save','inj-save','storage-limit','sessions','pause','unpause','retry-task','retry-batch','retry-job','retry-coll','cancel-task','cancel-batch','coll-rename-save','coll-delete','up-go','rd-submit','fx-go','fx-cmp','fx-recover','task-info','log','up-detail','failure','failure-job','collection-more','batch-more','works-tab','works-more','im-fav','copy-prompt','cache-clear','logout','model-default','model-quick-save','params-default','accent-set']);
+  const taskWaitCopy={pause:'正在暂停调度…',unpause:'正在恢复调度…','cancel-task':'正在取消任务…','cancel-batch':'正在取消该批任务…',
+    'retry-task':'正在重投任务…','retry-batch':'正在重投该批任务…','retry-job':'正在重投任务…','retry-coll':'正在重投任务…',
+    'task-info':'正在读取任务…',log:'正在读取日志…','up-detail':'正在读取超分记录…','batch-more':'正在读取更多任务…',
+    'pe-save':'正在保存提示词…','inj-save':'正在保存提示词…','tpl-save':'正在保存模板…','up-go':'正在提交超分…',
+    'rd-submit':'正在提交重绘…','cache-clear':'正在清理缓存…'};
+  async function action(k,a,e){if(!guardedActions.has(k)||(k==='works-tab'&&glassDesignOn()&&!StudioSelection.active()))return performAction(k,a,e);const key=StudioFeedback.keyFor(a);if(StudioFeedback.busy(key))return true;return StudioFeedback.run(key,a,()=>performAction(k,a,e),{pendingText:k==='pause'&&S.paused?taskWaitCopy.unpause:taskWaitCopy[k]});}
   app.addEventListener('input',e=>{if(e.target.id==='accent-custom'){S.settings.appearance.accent=e.target.value;StudioTheme.apply(S.settings.appearance);paintAccent();}});
   app.addEventListener('change',e=>{if(e.target.id==='accent-custom')settingChanged('appearance.accent');});
   globalThis.studioBack=()=>{if(/^(INPUT|TEXTAREA)$/.test(document.activeElement?.tagName||'')){document.activeElement.blur();return true;}if(layers.length){back();return true;}return false;};
@@ -953,7 +1109,7 @@ ${group("set-more","其他",sLink("最近删除","","trash")+sLink("安装应用
   const safe=fn=>(...args)=>Promise.resolve().then(()=>fn(...args)).catch(report);
   return {boot,api,report,action,reloadPreferences,ensureTemplates,fetchTemplate,useFolderRecipe,refreshTasks:refreshData,asset:id=>assets.get(id),ingestLibrary:list=>{list.forEach(a=>rememberAsset(a));},
     pageConnection:ok=>network?.visibleData(ok),confirmTaskDeletion,makeUp,planHTML,settingsHTML,openSettings,connection:safe(connection),avatar,setComposerRefs,saveDraft,sessionScope:()=>authState?.cache_scope||'',saveQuickSettings:items=>api('/api/settings',{method:'PATCH',body:{quick_settings:items}}),taskInfo,cloneUpscale,username:()=>account.username||"",requestedRatio:id=>labelRatio(jobs.get(assets.get(id)?.job_id)?.options.ratio||"auto"),settingChanged,refreshSettings,modelName,backendLabel:()=>{if(StudioQuickSettings.source()==='api')return (StudioChannels.selected()?.name||'第三方 API')+' · '+(StudioChannels.selectedModel()||StudioImageProvider.label());const sub=typeof StudioChannels!=='undefined'?StudioChannels.selectedSubscription():null;const subName=sub&&((S.settings.codexAccounts||[]).length>1)?sub.name+' · ':'';return `${subName}${StudioQuickSettings.backend().image_model} · ${StudioQuickSettings.quality()}`;},models:()=>models,config:()=>config,loadCollection,batchMore:()=>batchOffset<batchTotal,
-    generate:safe(generate),reroll:safe(reroll),deleteImage:safe(deleteImage),loadTemplate:safe(loadTemplate),infoSheet:safe(infoSheet),applyPromptToComposer:safe(applyPromptToComposer),upscaleSheet,pickerSheet:safe(pickerSheet),meSheet,tplSheet,tplSaveForm,openFailure:safe(openFailure),fxView,fxSubmit:safe(fxSubmit),sendQuick,editImage,
+    composerState,generate:safe(generate),reroll:safe(reroll),deleteImage:safe(deleteImage),loadTemplate:safe(loadTemplate),infoSheet:safe(infoSheet),applyPromptToComposer:safe(applyPromptToComposer),upscaleSheet,pickerSheet:safe(pickerSheet),meSheet,tplSheet,tplSaveForm,openFailure:safe(openFailure),fxView,fxSubmit:safe(fxSubmit),sendQuick,editImage,
     workItems,workState,loadWorks,bulkAssets,stop(){network?.stop();stopped=true;sessionEpoch++;bootVersion++;clearTimeout(polling);cancelReads();for(const request of [...requests])request.cancel();}};
 })();
 const studioReady=StudioService.boot();

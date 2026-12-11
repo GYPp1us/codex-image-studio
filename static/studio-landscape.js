@@ -48,10 +48,12 @@ const StudioLandscape=(()=>{
     const body=`${metrics}
       <div class="ov-block"><div class="ov-block-head"><h3>进行中任务</h3><span>${active.length} 项</span></div>${activeCards||'<p class="ov-empty">当前没有进行中的任务</p>'}</div>
       <div class="ov-block"><div class="ov-block-head"><h3>最近完成</h3><span>近 ${done.length} 条</span></div>${doneCards||'<p class="ov-empty">还没有已完成的任务</p>'}</div>`;
+    const paused=glassDesignOn()&&S.paused;
+    const pauseCopy=paused?`<small class="queue-scheduler-copy">调度已暂停。${schedulerPauseEffect}</small>`:"";
     if(inline){
-      return `<details class="ov-mobile-disclosure" open><summary class="ov-mobile-summary"><b>工作概览</b><span>进行中 ${active.length} · 近完成 ${done.length}</span>${icon('chevd',16)}</summary><div class="ov-mobile-body">${body}</div></details>`;
+      return `<details class="ov-mobile-disclosure" open><summary class="ov-mobile-summary${paused?' has-scheduler-copy':''}"><b>工作概览</b><span>进行中 ${active.length} · 近完成 ${done.length}</span>${icon('chevd',16)}${pauseCopy}</summary><div class="ov-mobile-body">${body}</div></details>`;
     }
-    return `<div class="landscape-panel-heading"><b>工作概览</b><span>全部进行中 · 近 10 条已完成</span></div>${body}`;
+    return `<div class="landscape-panel-heading"><b>工作概览</b><span>全部进行中 · 近 10 条已完成</span></div>${pauseCopy}${body}`;
   }
   function overview(){
     const isWide=wide();

@@ -1,0 +1,40 @@
+/* One actionable system notice follows the page heading. Pausing the queue
+   belongs to its own switch and overview, not a second status surface. */
+html[data-material] #app #page>.banner-slot>.studio-notice {
+  --notice-button-inset:4px;--notice-rim:1px;
+  --notice-pad:calc(var(--notice-button-inset) - var(--notice-rim));
+  min-inline-size:0;min-block-size:44px;padding:var(--notice-pad) var(--notice-pad) var(--notice-pad) 11px;gap:8px;
+  border:var(--notice-rim) solid var(--g-rim);border-radius:var(--page-control-radius,var(--g-support-radius));
+  background-color:var(--g-panel);color:var(--g-fg);box-shadow:inset 0 1px 0 var(--g-highlight);
+  animation:none;
+}
+html[data-material] #page .studio-notice>svg {color:var(--g-note)}
+html[data-material] #page .studio-notice:is([data-notice-kind="subscription"],[data-notice-kind="offline"])>svg {color:var(--amber-ink)}
+.studio-notice-copy {min-inline-size:0;overflow-wrap:anywhere;line-height:1.42}
+html[data-material] #page .studio-notice>button:not(.icon-btn) {
+  flex:none;min-block-size:36px;padding:4px 10px;white-space:nowrap;text-align:center;
+  border-radius:calc(var(--page-control-radius,var(--g-support-radius)) - var(--notice-button-inset));
+  background:var(--g-active);color:var(--g-active-ink);
+}
+html[data-material] #page .studio-notice>button:not(.icon-btn):is(:hover,:active):not(:disabled) {
+  background:var(--g-intense);color:var(--g-deck);
+}
+html[data-material] #page .ov-mobile-summary.has-scheduler-copy {
+  display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-content:center;row-gap:2px;
+}
+html[data-material] #page .queue-scheduler-copy {
+  display:block;color:var(--g-fg);font-size:12.5px;line-height:1.45;overflow-wrap:anywhere;
+}
+html[data-material] #page .ov-mobile-summary>.queue-scheduler-copy {grid-column:1/-1}
+html[data-material] #page .queue-overview>.queue-scheduler-copy {margin:0 0 12px}
+@media (prefers-reduced-transparency:reduce),(prefers-contrast:more) {
+  html[data-material] #app #page>.banner-slot>.studio-notice {background-color:var(--g-paper);box-shadow:none}
+}
+@media (forced-colors:active) {
+  html[data-material] #app #page>.banner-slot>.studio-notice {
+    background-color:Canvas;color:CanvasText;border-color:CanvasText;box-shadow:none;
+  }
+  html[data-material] #page .studio-notice>button:not(.icon-btn) {
+    background:ButtonFace;color:ButtonText;border:1px solid ButtonText;
+  }
+}

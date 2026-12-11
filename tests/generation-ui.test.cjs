@@ -2,7 +2,7 @@ const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const fs=require('node:fs');const vm=require('node:vm');const {parseHTML}=require('linkedom');
 const tick=()=>new Promise(r=>setImmediate(r));
-function fixture({job={},pages=[]}={}){
+function fixture({job={},pages=[],taskDetail=false}={}){
  const {window}=parseHTML('<!doctype html><html><body><section id="root"></section></body></html>'),{document}=window;
  const sources=[],images=[],requests=[],timers=new Map();let hidden=false,nextTimer=0;
  Object.defineProperty(document,'hidden',{get:()=>hidden});
@@ -16,9 +16,10 @@ function fixture({job={},pages=[]}={}){
  const generation=vm.runInContext('StudioGeneration',context),root=document.querySelector('#root');
  const adapter={async api(path){requests.push(path);const offset=Number(new URL(path,'https://fixture').searchParams.get('offset'));return structuredClone(pages.find(p=>p.offset===offset)?.data||{items:[],total:0});}};
  const j={id:'job',status:'running',options:{},outputs:[],generation_calls:{items:[],total:0},...job};
- const session=generation.mount(root,j,adapter);
+ const liveHost=document.createElement('div');if(taskDetail)root.before(liveHost);
+ const session=generation.mount(root,j,adapter,taskDetail?{liveHost,hideFinalPreview:!!j.outputs?.length}:{});
  function openPicker(){root.querySelector('.generation-trigger').click();return layers.at(-1)?.sheet;}
- return {document,window,root,generation,session,sources,images,requests,openPicker,choose(id){openPicker().querySelector(`[data-call-id="${id}"]`).click();},advance(ms){let count=0;for(const [id,t] of [...timers])if(t.ms<=ms){count++;timers.delete(id);t.fn();}return count;},visibility(value){hidden=value;document.dispatchEvent(new window.Event('visibilitychange'));},send(value){sources.at(-1).send(value);},async settle(){await tick();await tick();}};
+ return {document,window,root,liveHost,generation,session,sources,images,requests,openPicker,choose(id){openPicker().querySelector(`[data-call-id="${id}"]`).click();},advance(ms){let count=0;for(const [id,t] of [...timers])if(t.ms<=ms){count++;timers.delete(id);t.fn();}return count;},visibility(value){hidden=value;document.dispatchEvent(new window.Event('visibilitychange'));},send(value){sources.at(-1).send(value);},async settle(){await tick();await tick();}};
 }
 function call(extra={}){return {id:'one',kind:'image',scope:'image-0',created:1,updated:1,status:'running',requested:{quality:'auto',size:'auto'},provider_reported:{},...extra};}
 
@@ -136,4 +137,29 @@ test('upstream error diagnostics render escaped http status, detail and request 
  assert.match(html,/HTTP 400/);
  assert.match(html,/invalid &lt;size&gt; 4096x2304/);
  assert.match(html,/Request ID: req-oneapi-42/);
+});
+
+test('task progress shows the current call; historical frames stay inside the call record',async()=>{
+ const old=call({id:'old',status:'failed',preview:{url:'/old'}}),current=call({id:'current',created:2,preview:{url:'/current'}});
+ const f=fixture({taskDetail:true,job:{generation:current,generation_calls:{items:[current,old],total:2}}});
+ f.images.at(-1).success();await f.settle();assert.equal(f.liveHost.querySelector('img').getAttribute('src'),'/current');
+ f.choose('old');f.images.at(-1).success();await f.settle();
+ assert.equal(f.liveHost.querySelector('img'),null);assert.equal(f.root.querySelector('img').getAttribute('src'),'/old');
+});
+test('a recorded partial frame is not promoted to a second final image',async()=>{
+ const saved=call({status:'succeeded',preview:{url:'/partial'}});
+ const f=fixture({taskDetail:true,job:{status:'succeeded',outputs:[{preview:'/final'}],generation:saved,generation_calls:{items:[saved],total:1}}});
+ assert.deepEqual(f.images.map(image=>image.url),['/partial']);
+ assert.match(f.root.querySelector('.generation-frame-badge').textContent,/非最终作品/);
+ assert.equal(f.liveHost.querySelector('img'),null);
+});
+
+test('queued, orphaned and previous-attempt frames never become current progress',async()=>{
+ const previous=call({id:'previous',scope:'image-1',status:'running',preview:{url:'/previous'}});
+ for(const job of [{status:'retrying',generation:previous},{status:'running',attempt:2,generation:previous},{status:'running',generation:{}}]){
+   const f=fixture({taskDetail:true,job:{...job,generation_calls:{items:[previous],total:1}}});
+   f.images.at(-1).success();await f.settle();
+   assert.equal(f.liveHost.querySelector('img'),null);
+   assert.equal(f.root.querySelector('img').getAttribute('src'),'/previous');
+ }
 });

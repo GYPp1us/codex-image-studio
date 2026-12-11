@@ -19,6 +19,7 @@ const StudioPipeline = (() => {
   let mobileSheet = null;
   let focusEditor = null;
   let resizeObs = null;
+  let lastTrack = null;
   let cardPress = null;
   let suppressCardClickUntil = 0;
   let artThumbPress = null;
@@ -30,6 +31,8 @@ const StudioPipeline = (() => {
   let verMatchOnly = false;
 
   const current = () => list.find(p => p.id === activeId) || list[0] || null;
+  const materialStage = () => !!document.documentElement.dataset.material;
+  const orderLabel = step => String(step.manual_order).padStart(2, "0");
   const assetOf = (p, aid) => p?.assets?.[aid] || (typeof img === "function" ? img(aid) : null);
   const thumbOf = (p, aid) => {
     const a = assetOf(p, aid);
@@ -162,6 +165,8 @@ const StudioPipeline = (() => {
     const p = current();
     const snapCount = p?.snapshots?.length || 0;
     const title = p ? esc(p.name) : "编排";
+    const material = materialStage();
+    const ribbon = '<div class="pipe-mini-ribbon" id="pipe-mini-ribbon"></div>';
     return `<header class="top pipe-top">
       <button class="avatar" data-user-avatar data-act="me" aria-label="账户">${StudioService.avatar()}</button>
       <button type="button" class="pipe-proj-btn" data-pipe="projects" aria-label="切换或管理编排"><span>${title}</span>${icon("chevd", 14)}</button>
@@ -173,12 +178,13 @@ const StudioPipeline = (() => {
     </header>
     <div class="banner-slot"></div>
     <div class="pipe-shell" id="pipe-shell">
-      <div class="pipe-mini-ribbon" id="pipe-mini-ribbon"></div>
+      ${material ? "" : ribbon}
       <div class="pipe-left-col" id="pipe-left-col">
+        ${material ? `<div class="pipe-stage-head"><h2>步骤轨道</h2><span id="pipe-stage-count"></span></div>${ribbon}` : ""}
         <div class="pipe-canvas-wrap" id="pipe-canvas">
           <div class="pipe-dag" id="pipe-dag">
             <svg class="pipe-svg" id="pipe-svg" aria-hidden="true"></svg>
-            <div class="pipe-rows" id="pipe-rows"></div>
+            <div class="pipe-rows" id="pipe-rows"${material ? ' role="list" aria-label="编排步骤，按执行顺序"' : ""}></div>
           </div>
           <div class="pipe-add-row">
             <button type="button" class="pipe-add-btn" data-pipe="add-step" data-mode="parallel">${icon("plus", 13)}并行步骤</button>
@@ -202,6 +208,7 @@ const StudioPipeline = (() => {
 
   function cardHTML(p, s, laneOf, lin, isMobile) {
     const core = C();
+    const material = materialStage();
     const sp = core.activeSpecOf(s);
     const art = core.activeArtOf(s);
     const lane = laneOf.get(s.id) ?? 0;
@@ -219,7 +226,7 @@ const StudioPipeline = (() => {
     else if (isUpFresh) badgeTone = "sage";
     const badgeAttr = `data-lane="${lane % 4}"${badgeTone ? ` data-tone="${badgeTone}"` : ""}`;
 
-    const depsHTML = (sp.deps || []).length ? `<div class="pipe-deps">${sp.deps.map(did => {
+    const depsHTML = (sp.deps || []).length ? `<div class="pipe-deps">${material ? '<span class="pipe-deps-label">上游</span>' : ""}${sp.deps.map(did => {
       const srcStep = p.steps.find(x => x.id === did);
       if (!srcStep) return "";
       const sl = laneOf.get(did) ?? 0;
@@ -293,7 +300,24 @@ const StudioPipeline = (() => {
 
     const linCls = isUpStale ? " lineage-stale" : (isUpFresh ? " lineage-up" : "");
     const promptTxt = (sp.prompt || "").trim();
-    return `<article class="pipe-card${isSel ? " selected" : ""}${isStale ? " stale" : ""}${linCls}" data-pipe="select" data-id="${esc(s.id)}">
+    const cardAttrs = `class="pipe-card${isSel ? " selected" : ""}${isStale ? " stale" : ""}${linCls}" data-pipe="select" data-id="${esc(s.id)}"`;
+    if (material) {
+      return `<article ${cardAttrs} role="listitem">
+        <div class="pipe-card-in">
+          <div class="pipe-clip-head">
+            <button type="button" class="pipe-clip-select" data-pipe="select" data-id="${esc(s.id)}" aria-pressed="${isSel}" aria-label="选择第 ${s.manual_order} 步 ${esc(s.id)}，${KIND_LABEL[s.kind] || "生图"}" ${isMobile ? 'aria-haspopup="dialog"' : 'aria-controls="pipe-inspector"'}>
+              <span class="pipe-clip-identity"><span class="pipe-order">${orderLabel(s)}</span><span class="pipe-step-id" ${badgeAttr}>${laneIcon(lane)}${esc(s.id)}</span>${isSel ? '<span class="pipe-active-label">已选</span>' : ""}</span>
+              <span class="pipe-prompt${promptTxt ? "" : " is-empty"}">${esc(promptTxt || "点击编写本步提示词…")}</span>
+            </button>
+            ${verControl}
+            <button type="button" class="pipe-clip-menu" data-pipe="card-menu" data-id="${esc(s.id)}" aria-label="步骤 ${esc(s.id)} 的更多操作">${icon("more", 16)}</button>
+          </div>
+          ${depsHTML}
+          ${footHTML}
+        </div>
+      </article>`;
+    }
+    return `<article ${cardAttrs}>
       <div class="pipe-card-in">
         <div class="pipe-card-head">
           <span class="pipe-step-id" ${badgeAttr}>${laneIcon(lane, 9.5)}${esc(s.id)}${kindSuffix}</span>
@@ -342,10 +366,12 @@ const StudioPipeline = (() => {
   }
 
   function closeRefPopover(repaintBtn = true) {
+    const trigger = refPopoverAnchor;
     refMenuOpen = false;
     refPopoverAnchor = null;
     if (refPopoverEl) {
-      refPopoverEl.remove();
+      if (globalThis.StudioCardDisclosures) StudioCardDisclosures.exitPopover(refPopoverEl, repaintBtn ? trigger : null);
+      else refPopoverEl.remove();
       refPopoverEl = null;
     }
     if (repaintBtn) {
@@ -418,6 +444,7 @@ const StudioPipeline = (() => {
       refPopoverEl.setAttribute("role", "dialog");
       refPopoverEl.setAttribute("aria-label", "添加参考图或前置步骤");
       app.append(refPopoverEl);
+      globalThis.StudioCardDisclosures?.enterPopover(refPopoverEl);
     }
     refPopoverEl.innerHTML = inner;
     hydrateIcons(refPopoverEl);
@@ -428,6 +455,15 @@ const StudioPipeline = (() => {
       refPopoverAnchor = anchor;
       positionRefPopover(refPopoverEl, anchor);
     }
+  }
+
+  function outputProofHTML(p, s) {
+    const art = C().activeArtOf(s);
+    const preview = art?.asset_id ? thumbOf(p, art.asset_id) : "";
+    return preview ? `<button type="button" class="pipe-output-proof" data-pipe="preview-asset" data-id="${esc(s.id)}" data-asset="${esc(art.asset_id)}" aria-label="放大步骤 ${esc(s.id)} 的当前产物 v${s.active_spec}/${art.m}">
+      <img src="${esc(preview)}" alt="" loading="lazy" decoding="async">
+      <span class="pipe-proof-caption">当前产物 ${verHTML(s.active_spec, art.m)}</span><span class="pipe-proof-zoom" aria-hidden="true">${icon("expand", 16)}</span>
+    </button>` : "";
   }
 
   function inspectorBodyHTML(p, s, laneOf) {
@@ -511,6 +547,7 @@ const StudioPipeline = (() => {
     }
 
     const curSize = sp.params?.size && sp.params.size !== "auto" ? sp.params.size : "自动";
+    const proof = materialStage() ? outputProofHTML(p, s) : "";
     const promptLen = (sp.prompt || "").length;
     const staleBanner = staleDeps.length ? `<div class="pipe-stale-banner">
       <b>${staleDeps.map(d => `<span class="pipe-inline-tag">${laneIcon(laneOf.get(d) ?? 0, 9.5)}${esc(d)}</span>`).join("、")} 已更新</b>
@@ -519,6 +556,7 @@ const StudioPipeline = (() => {
 
     return `<div class="pipe-editor-body">
       ${staleBanner}
+      ${materialStage() ? `<div data-proof-step="${esc(s.id)}" data-head="${core.headKey(s)}"${proof ? "" : " hidden"}>${proof}</div>` : ""}
       <div class="pipe-composer">
         <div class="pipe-composer-top">
           <span class="lbl">提示词</span>
@@ -529,7 +567,8 @@ const StudioPipeline = (() => {
           </div>
           <button type="button" class="pipe-tpl-btn" data-pipe="load-tpl" data-id="${esc(s.id)}">${icon("book", 13)}加载模板 ${icon("chevd", 11)}</button>
         </div>
-        <textarea class="pipe-ta" data-pipe-prompt="${esc(s.id)}" rows="4" maxlength="24000" placeholder="描述这一步的画面、局部参考或修改要求…">${esc(sp.prompt || "")}</textarea>
+        <textarea class="pipe-ta" data-pipe-prompt="${esc(s.id)}"${materialStage() ? ` aria-label="步骤 ${esc(s.id)} 的提示词"` : ""} rows="4" maxlength="24000" placeholder="描述这一步的画面、局部参考或修改要求…">${esc(sp.prompt || "")}</textarea>
+        ${materialStage() ? `<div class="pipe-input-label">参考图<span>${core.normalizeRefOrder(sp.deps || [], sp.static_refs || [], sp.ref_order).length}</span></div>` : ""}
         <div class="pipe-ref-strip" data-pipe-ref-strip="${esc(s.id)}">
           ${refStripInnerHTML(p, s, laneOf)}
         </div>
@@ -576,7 +615,8 @@ const StudioPipeline = (() => {
         : `M ${from.x} ${from.y} L ${from.x} ${to.y - span} C ${from.x} ${to.y - span * 0.4}, ${to.x} ${to.y - span * 0.6}, ${to.x} ${to.y}`;
     };
 
-    let basePaths = "", hiPaths = "", dots = "";
+    const material = materialStage();
+    let basePaths = "", hiPaths = "", dots = "", pins = "";
     for (const srcStep of p.steps) {
       const from = pos.get(srcStep.id);
       if (!from) continue;
@@ -590,13 +630,13 @@ const StudioPipeline = (() => {
         const isDownFromSel = srcStep.id === selectedId && lin.down.has(kid.id);
 
         if (isStaleEdge) {
-          hiPaths += `<path d="${d}" fill="none" stroke="var(--amber-ink)" stroke-width="${isMobile ? 2.2 : 2.5}" stroke-linecap="round"/>`;
+          hiPaths += `<path d="${d}" fill="none" stroke="var(--amber-ink)" stroke-width="${isMobile ? 2.2 : 2.5}" stroke-linecap="round"${material ? ' stroke-dasharray="1 4"' : ""}/>`;
         } else if (isUpToSel) {
           hiPaths += `<path d="${d}" fill="none" stroke="var(--sage-ink)" stroke-width="${isMobile ? 2.2 : 2.5}" stroke-linecap="round"/>`;
         } else if (isDownFromSel) {
           hiPaths += `<path d="${d}" fill="none" stroke="var(--sage-ink)" stroke-width="${isMobile ? 1.9 : 2.1}" stroke-linecap="round" stroke-dasharray="4 3" opacity=".78"/>`;
         } else {
-          basePaths += `<path d="${d}" fill="none" stroke="${laneBg(from.lane)}" stroke-width="${isMobile ? 2.2 : 2.5}" stroke-linecap="round"/>`;
+          basePaths += `<path d="${d}" fill="none" stroke="${material ? "var(--pipe-wire)" : laneBg(from.lane)}" stroke-width="${material ? 1.55 : (isMobile ? 2.2 : 2.5)}" stroke-linecap="round"/>`;
         }
       }
     }
@@ -625,9 +665,16 @@ const StudioPipeline = (() => {
         col = "var(--amber-ink)"; fill = "var(--amber)";
       }
       const sizePx = isMobile ? (isSel ? 13.4 : 11.4) : (isSel ? 15 : 12.8);
+      if (material) {
+        pins += `<path d="M ${pt.x} ${pt.y} H ${trackW - 1}" fill="none" stroke="${isSel ? col : "var(--pipe-wire)"}" stroke-width="${isSel ? 2.5 : 1.2}" stroke-linecap="round"/>`;
+      }
       dots += trackNodeSVG(pt.lane, pt.x, pt.y, sizePx, fill, col, "var(--surface)", ring);
     }
-    svg.innerHTML = basePaths + hiPaths + dots;
+    const drawing = pins + basePaths + hiPaths + dots;
+    if (lastTrack?.svg !== svg || lastTrack.drawing !== drawing) {
+      svg.innerHTML = drawing;
+      lastTrack = { svg, drawing };
+    }
   }
 
   function hydrateStepEditors(root, p, curStep) {
@@ -685,6 +732,22 @@ const StudioPipeline = (() => {
     return `${selBtn}${batchBtn}${deriveBtn}`;
   }
 
+  // The keyed renderer keeps the clip, not its buttons. Keep keyboard focus on
+  // the equivalent real control when selecting a step or reordering its inputs.
+  function rememberStageFocus() {
+    if (!materialStage()) return null;
+    const el = document.activeElement;
+    const scope = el?.closest("#pipe-rows,#pipe-mini-ribbon,#pipe-insp-body,#pipe-ctl-bar,.pipe-mobile-sheet-body");
+    if (!scope || !el.matches("button[data-pipe],[data-pipe-ref]")) return null;
+    const keys = ["data-pipe", "data-pipe-ref", "data-id", "data-v", "data-d", "data-step-id", "data-asset", "data-dep", "data-m"];
+    const selector = el.localName + keys.filter(k => el.hasAttribute(k)).map(k => `[${k}="${CSS.escape(el.getAttribute(k))}"]`).join("");
+    return () => {
+      if (!el.isConnected && document.activeElement === document.body) {
+        scope.querySelector(selector)?.focus({ preventScroll: true });
+      }
+    };
+  }
+
   function paint() {
     if (S.tab !== "pipeline") return;
     const p = current();
@@ -703,6 +766,10 @@ const StudioPipeline = (() => {
     const { laneOf, laneCount } = core.assignLanes(p.steps);
     const lin = core.lineageOf(p.steps, selectedId);
     const isMobile = !(typeof StudioLandscape !== "undefined" && StudioLandscape.wide());
+    const material = materialStage();
+    const restoreFocus = rememberStageFocus();
+    const countLabel = $("#pipe-stage-count");
+    if (countLabel) countLabel.textContent = `${p.steps.length} 步 · ${laneCount} 轨`;
 
     const projSpan = $(".pipe-proj-btn > span");
     if (projSpan) projSpan.textContent = p.name;
@@ -716,7 +783,7 @@ const StudioPipeline = (() => {
       const rHtml = p.steps.map(s => {
         const isStale = core.staleDepsOf(p.steps, s).length > 0;
         const l = laneOf.get(s.id) ?? 0;
-        return `<button type="button" class="pipe-mini-node${selectedId === s.id ? " on" : ""}${isStale ? " stale" : ""}" data-lane="${l % 4}" data-pipe="select-only" data-id="${esc(s.id)}">${laneIcon(l, 8.5)}${esc(s.id)} ${verHTML(s.active_spec, s.active_art || 0)}</button>`;
+        return `<button type="button" class="pipe-mini-node${selectedId === s.id ? " on" : ""}${isStale ? " stale" : ""}" data-lane="${l % 4}" data-pipe="select-only" data-id="${esc(s.id)}"${material ? ` aria-pressed="${selectedId === s.id}" aria-label="定位步骤 ${esc(s.id)}${isStale ? '，须更新' : ''}"` : ""}>${laneIcon(l, 8.5)}${esc(s.id)} ${verHTML(s.active_spec, s.active_art || 0)}</button>`;
       }).join("");
       if (ribbon.dataset.h !== rHtml) { ribbon.innerHTML = rHtml; ribbon.dataset.h = rHtml; }
     }
@@ -729,10 +796,16 @@ const StudioPipeline = (() => {
       const curLane = laneOf.get(curStep.id) ?? 0;
       const curStale = core.staleDepsOf(p.steps, curStep).length > 0;
       const titleEl = $("#pipe-insp-title");
-      if (titleEl) titleEl.innerHTML = `<span class="pipe-step-id" data-lane="${curLane % 4}" data-tone="${curStale ? "amber" : "sage"}">${laneIcon(curLane, 9.5)}${esc(curStep.id)}</span>`;
+      if (titleEl) {
+        const tag = `<span class="pipe-step-id" data-lane="${curLane % 4}" data-tone="${curStale ? "amber" : "sage"}">${laneIcon(curLane, 9.5)}${esc(curStep.id)}</span>`;
+        titleEl.innerHTML = material ? `<span class="pipe-inspector-position">步骤 ${orderLabel(curStep)} / ${String(p.steps.length).padStart(2, "0")}</span><span class="pipe-inspector-name">${tag}${KIND_LABEL[curStep.kind] || "生图"}</span>` : tag;
+      }
       const verTab = $("#pipe-tab-ver");
       if (verTab) verTab.innerHTML = `版本 ${verHTML(curStep.active_spec, curStep.active_art || 0)}`;
-      $$('[data-pipe="insp-tab"]').forEach(b => b.classList.toggle("on", b.dataset.v === inspTab));
+      $$('[data-pipe="insp-tab"]').forEach(b => {
+        b.classList.toggle("on", b.dataset.v === inspTab);
+        if (material) b.setAttribute("aria-pressed", String(b.dataset.v === inspTab));
+      });
 
       const inspBody = $("#pipe-insp-body");
       if (inspBody && (!inspBody.contains(document.activeElement) || !document.activeElement.classList?.contains("pipe-ta"))) {
@@ -771,6 +844,7 @@ const StudioPipeline = (() => {
     if (typeof StudioFeedback !== "undefined") StudioFeedback.hydrate($("#page"));
 
     syncRefPopover();
+    restoreFocus?.();
     requestAnimationFrame(() => drawFloatingTrack(p, laneOf, laneCount, lin));
     if (typeof updateChrome === "function") updateChrome();
   }
@@ -926,7 +1000,7 @@ const StudioPipeline = (() => {
     openSheet({ stack: true, title: `步骤 ${s.id} · 参数覆写`, html });
   }
 
-  function runLocked(key, triggerEl, fn, { cooldown = 0, flyToQueue = false } = {}) {
+  function runLocked(key, triggerEl, fn, { flyToQueue = false } = {}) {
     if (typeof StudioFeedback !== "undefined") {
       if (StudioFeedback.busy(key)) return Promise.resolve();
       const target = triggerEl instanceof Element ? triggerEl : null;
@@ -938,11 +1012,8 @@ const StudioPipeline = (() => {
           if (origin && queueTab) flyDot(origin, queueTab);
           if (typeof holdBadge === "function") holdBadge();
         }
-        if (cooldown > 0 && res !== false) {
-          await new Promise(r => setTimeout(r, cooldown));
-        }
         return res;
-      });
+      }, {pendingText: flyToQueue ? "正在提交编排…" : undefined, receipt: result => flyToQueue && result === true ? "已加入任务队列" : ""});
     }
     return Promise.resolve().then(fn);
   }
@@ -1046,6 +1117,9 @@ const StudioPipeline = (() => {
         $(`.pipe-card[data-id="${id}"]`)?.scrollIntoView({ block: "nearest", behavior: RM ? "auto" : "smooth" });
         break;
       }
+      case "card-menu":
+        if (id) openCardActionMenu(id);
+        break;
       case "ver-filter":
         verMatchOnly = el.dataset.v === "match";
         paint();
@@ -1317,7 +1391,7 @@ const StudioPipeline = (() => {
           StudioService.refreshTasks?.().catch(() => {});
           toast(`步骤 ${id} 已提交到任务队列`);
           return true;
-        }, { cooldown: 450, flyToQueue: true });
+        }, { flyToQueue: true });
         break;
       }
       case "run-stale": {
@@ -1338,7 +1412,7 @@ const StudioPipeline = (() => {
             toast(res.skipped[0].reason || "当前没有可直接运行的步骤");
           }
           return false;
-        }, { cooldown: 450, flyToQueue: true });
+        }, { flyToQueue: true });
         break;
       }
       case "projects":
@@ -1798,6 +1872,15 @@ const StudioPipeline = (() => {
       const verPill = $(`.pipe-card[data-id="${sid}"] .open-v`);
       const s = p.steps.find(x => x.id === sid);
       if (verPill && s) verPill.innerHTML = verHTML(s.active_spec, s.active_art || 0);
+      if (s && materialStage()) {
+        const head = C().headKey(s);
+        $$("[data-proof-step]").forEach(slot => {
+          if (slot.dataset.proofStep !== sid || slot.dataset.head === head) return;
+          slot.dataset.head = head;
+          slot.innerHTML = outputProofHTML(p, s);
+          slot.hidden = !slot.firstElementChild;
+        });
+      }
       if (res.reusedSpec) toast(`配方哈希匹配，已复用 v${res.v}`);
       scheduleSave();
     });

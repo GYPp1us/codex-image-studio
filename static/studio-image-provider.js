@@ -466,15 +466,17 @@ const StudioChannels = (() => {
     if (subDef && !subDef.disabled) {
       event.preventDefault();
       const id = subDef.dataset.subDefault;
-      subDef.disabled = true;
       try {
-        await StudioService.api('/api/settings/codex-accounts/' + id + '/select', { method: 'POST' });
-        await StudioService.reloadPreferences();
-        S.composer.imageBackend = null;
-        StudioService.saveDraft();
-        reconcileOpenParams();
-        refresh();
-        toast('已切换默认订阅账号');
+        await StudioFeedback.runButton(subDef, async () => {
+          subDef.disabled = true;
+          await StudioService.api('/api/settings/codex-accounts/' + id + '/select', { method: 'POST' });
+          await StudioService.reloadPreferences();
+          S.composer.imageBackend = null;
+          StudioService.saveDraft();
+          reconcileOpenParams();
+          refresh();
+          toast('已切换默认订阅账号');
+        }, {manageDisabled: false});
       } catch (error) {
         StudioService.report(error);
         subDef.disabled = false;
@@ -485,19 +487,21 @@ const StudioChannels = (() => {
     if (defBtn && !defBtn.disabled) {
       event.preventDefault();
       const id = defBtn.dataset.channelDefault;
-      defBtn.disabled = true;
       try {
-        if (id === 'subscription') {
-          await StudioService.api('/api/settings', { method: 'PATCH', body: { image_backend: { source: 'subscription' } } });
-        } else {
-          await StudioService.api('/api/settings/providers/image/' + id + '/select', { method: 'POST' });
-        }
-        await StudioService.reloadPreferences();
-        S.composer.imageBackend = null;
-        StudioService.saveDraft();
-        reconcileOpenParams();
-        refresh();
-        toast('已切换默认图片渠道');
+        await StudioFeedback.runButton(defBtn, async () => {
+          defBtn.disabled = true;
+          if (id === 'subscription') {
+            await StudioService.api('/api/settings', { method: 'PATCH', body: { image_backend: { source: 'subscription' } } });
+          } else {
+            await StudioService.api('/api/settings/providers/image/' + id + '/select', { method: 'POST' });
+          }
+          await StudioService.reloadPreferences();
+          S.composer.imageBackend = null;
+          StudioService.saveDraft();
+          reconcileOpenParams();
+          refresh();
+          toast('已切换默认图片渠道');
+        }, {manageDisabled: false});
       } catch (error) {
         StudioService.report(error);
         defBtn.disabled = false;
@@ -507,11 +511,13 @@ const StudioChannels = (() => {
     const textDef = event.target?.closest?.('[data-text-default]');
     if (textDef && !textDef.disabled) {
       event.preventDefault();
-      textDef.disabled = true;
       try {
-        await StudioService.api('/api/settings/providers/text/' + textDef.dataset.textDefault + '/select', { method: 'POST' });
-        await StudioService.reloadPreferences();
-        toast('已切换默认语言模型');
+        await StudioFeedback.runButton(textDef, async () => {
+          textDef.disabled = true;
+          await StudioService.api('/api/settings/providers/text/' + textDef.dataset.textDefault + '/select', { method: 'POST' });
+          await StudioService.reloadPreferences();
+          toast('已切换默认语言模型');
+        }, {manageDisabled: false});
       } catch (error) {
         StudioService.report(error);
         textDef.disabled = false;
@@ -832,14 +838,16 @@ const StudioChannels = (() => {
           delBtn.textContent = `确认移除「${p.name}」？`;
           return;
         }
-        delBtn.disabled = true;
         try {
-          await StudioService.api(`/api/settings/providers/${kind}/${p.id}`, { method: 'DELETE' });
-          await StudioService.reloadPreferences();
-          StudioImageProvider.paint();
-          await traverseHistory(() => topSheet() === layer ? 1 : 0);
-          onDone?.();
-          toast('档位已移除');
+          await StudioFeedback.runButton(delBtn, async () => {
+            delBtn.disabled = true;
+            await StudioService.api(`/api/settings/providers/${kind}/${p.id}`, { method: 'DELETE' });
+            await StudioService.reloadPreferences();
+            StudioImageProvider.paint();
+            await traverseHistory(() => topSheet() === layer ? 1 : 0);
+            onDone?.();
+            toast('档位已移除');
+          }, {manageDisabled: false});
         } catch (error) {
           show(error.message, 'failed');
           delBtn.disabled = false;
@@ -921,12 +929,14 @@ const StudioChannels = (() => {
 
     async function run(test, sample = false) {
       if (controller) return;
+      let peers;
       try {
         const data = payload();
         if (!data) return;
         controller = new AbortController();
         const { signal } = controller;
-        for (const btn of f.querySelectorAll('button')) btn.disabled = true;
+        peers = [...f.querySelectorAll('button')].map(button => [button, button.disabled]);
+        for (const [button] of peers) button.disabled = true;
         if (sample) data.sample = true;
         show(sample ? '正在验证生成与带图编辑…' : test ? '正在查询供应商与模型目录…' : '正在保存…');
         const path = shortcut && test ? '/api/settings/' + kind + '-api/test' : '/api/settings/providers/' + kind + (test ? '/test' : p.id ? '/' + p.id : '');
@@ -952,14 +962,17 @@ const StudioChannels = (() => {
         if (error.name !== 'AbortError') show(error.message, 'failed');
       } finally {
         controller = null;
-        for (const btn of f.querySelectorAll('button')) btn.disabled = false;
+        for (const [button, disabled] of peers || []) button.disabled = disabled;
       }
     }
 
-    f.onsubmit = e => { e.preventDefault(); run(false); };
-    f.querySelectorAll('[data-channel-test]').forEach(btn => { btn.onclick = () => run(true); });
+    // This form owns its peer locks and already announces the specific provider probe.
+    const runFrom = (button, test, sample) => StudioFeedback.runButton(button, () => run(test, sample),
+      {manageDisabled: false, localStatus: true});
+    f.onsubmit = e => { e.preventDefault(); return runFrom(e.submitter || f.querySelector('[type=submit]'), false); };
+    f.querySelectorAll('[data-channel-test]').forEach(btn => { btn.onclick = () => runFrom(btn, true); });
     const sampleBtn = f.querySelector('[data-channel-sample]');
-    if (sampleBtn) sampleBtn.onclick = () => run(true, true);
+    if (sampleBtn) sampleBtn.onclick = () => runFrom(sampleBtn, true, true);
     layer.cleanup = () => { controller?.abort(); get('api_key').value = ''; };
   }
 
@@ -999,13 +1012,15 @@ const StudioChannels = (() => {
         return;
       }
       if (act === 'probe') {
-        btn.disabled = true;
-        show('正在提交生图检查任务…');
         try {
-          await StudioService.api('/api/setup/probe?account_id=' + encodeURIComponent(acc.id), { method: 'POST', body: {} });
-          await StudioService.refreshTasks();
-          show('检查任务已加入队列，请前往任务页查看结果', 'ok');
-          toast('生图检查已加入任务');
+          await StudioFeedback.runButton(btn, async () => {
+            btn.disabled = true;
+            show('正在提交生图检查任务…');
+            await StudioService.api('/api/setup/probe?account_id=' + encodeURIComponent(acc.id), { method: 'POST', body: {} });
+            await StudioService.refreshTasks();
+            show('检查任务已加入队列，请前往任务页查看结果', 'ok');
+            toast('生图检查已加入任务');
+          }, {manageDisabled: false, localStatus: true});
         } catch (error) {
           show(error.message, 'failed');
         } finally {
@@ -1014,13 +1029,15 @@ const StudioChannels = (() => {
         return;
       }
       if (act === 'logout') {
-        btn.disabled = true;
         try {
-          await StudioService.api('/api/settings/codex-accounts/' + acc.id + '/logout', { method: 'POST' });
-          await StudioService.reloadPreferences();
-          onDone?.();
-          show('已清除该账号登录凭据', 'unverified');
-          toast('已退出该订阅账号');
+          await StudioFeedback.runButton(btn, async () => {
+            btn.disabled = true;
+            await StudioService.api('/api/settings/codex-accounts/' + acc.id + '/logout', { method: 'POST' });
+            await StudioService.reloadPreferences();
+            onDone?.();
+            show('已清除该账号登录凭据', 'unverified');
+            toast('已退出该订阅账号');
+          }, {manageDisabled: false});
         } catch (error) {
           show(error.message, 'failed');
         } finally {
@@ -1034,13 +1051,15 @@ const StudioChannels = (() => {
           btn.textContent = `确认移除「${acc.name}」并清理其隔离目录？`;
           return;
         }
-        btn.disabled = true;
         try {
-          await StudioService.api('/api/settings/codex-accounts/' + acc.id, { method: 'DELETE' });
-          await StudioService.reloadPreferences();
-          await traverseHistory(() => topSheet() === layer ? 1 : 0);
-          onDone?.();
-          toast('订阅账号已移除');
+          await StudioFeedback.runButton(btn, async () => {
+            btn.disabled = true;
+            await StudioService.api('/api/settings/codex-accounts/' + acc.id, { method: 'DELETE' });
+            await StudioService.reloadPreferences();
+            await traverseHistory(() => topSheet() === layer ? 1 : 0);
+            onDone?.();
+            toast('订阅账号已移除');
+          }, {manageDisabled: false});
         } catch (error) {
           show(error.message, 'failed');
           btn.disabled = false;
@@ -1054,21 +1073,23 @@ const StudioChannels = (() => {
       if (!f.reportValidity()) return;
       const name = f.elements.namedItem('name').value.trim();
       const submitBtn = f.querySelector('[type=submit]');
-      submitBtn.disabled = true;
       try {
-        if (isNew) {
-          const created = await StudioService.api('/api/settings/codex-accounts', { method: 'POST', body: { name } });
-          await StudioService.reloadPreferences();
-          await traverseHistory(() => topSheet() === layer ? 1 : 0);
-          onDone?.();
-          StudioService.connection(created.id);
-        } else {
-          await StudioService.api('/api/settings/codex-accounts/' + acc.id, { method: 'PATCH', body: { name } });
-          await StudioService.reloadPreferences();
-          await traverseHistory(() => topSheet() === layer ? 1 : 0);
-          onDone?.();
-          toast('订阅账号名称已保存');
-        }
+        await StudioFeedback.runButton(submitBtn, async () => {
+          submitBtn.disabled = true;
+          if (isNew) {
+            const created = await StudioService.api('/api/settings/codex-accounts', { method: 'POST', body: { name } });
+            await StudioService.reloadPreferences();
+            await traverseHistory(() => topSheet() === layer ? 1 : 0);
+            onDone?.();
+            StudioService.connection(created.id);
+          } else {
+            await StudioService.api('/api/settings/codex-accounts/' + acc.id, { method: 'PATCH', body: { name } });
+            await StudioService.reloadPreferences();
+            await traverseHistory(() => topSheet() === layer ? 1 : 0);
+            onDone?.();
+            toast('订阅账号名称已保存');
+          }
+        }, {manageDisabled: false});
       } catch (error) {
         show(error.message, 'failed');
         submitBtn.disabled = false;
@@ -1126,27 +1147,29 @@ const StudioChannels = (() => {
         status.innerHTML = `移除后，该档位的待执行任务将需要重新配置。历史记录保留。 <button type="button" class="pill-btn danger" data-confirm="${esc(profile.id)}">确认移除 ${esc(profile.name)}</button>`;
         return;
       }
-      btn.disabled = true;
       try {
-        if (subPick) {
-          await StudioService.api('/api/settings/codex-accounts/' + subPick + '/select', { method: 'POST' });
-          S.composer.imageBackend = null;
-          StudioService.saveDraft();
-        } else if (confirm) {
-          await StudioService.api(path + confirm, { method: 'DELETE' });
-        } else if (id === 'subscription') {
-          await StudioService.api('/api/settings', { method: 'PATCH', body: { image_backend: { source: 'subscription' } } });
-          S.composer.imageBackend = null;
-          StudioService.saveDraft();
-        } else {
-          await StudioService.api(path + id + '/select', { method: 'POST' });
-          S.composer.imageBackend = null;
-          StudioService.saveDraft();
-        }
-        await StudioService.reloadPreferences();
-        reconcileOpenParams();
-        render();
-        refresh();
+        await StudioFeedback.runButton(btn, async () => {
+          btn.disabled = true;
+          if (subPick) {
+            await StudioService.api('/api/settings/codex-accounts/' + subPick + '/select', { method: 'POST' });
+            S.composer.imageBackend = null;
+            StudioService.saveDraft();
+          } else if (confirm) {
+            await StudioService.api(path + confirm, { method: 'DELETE' });
+          } else if (id === 'subscription') {
+            await StudioService.api('/api/settings', { method: 'PATCH', body: { image_backend: { source: 'subscription' } } });
+            S.composer.imageBackend = null;
+            StudioService.saveDraft();
+          } else {
+            await StudioService.api(path + id + '/select', { method: 'POST' });
+            S.composer.imageBackend = null;
+            StudioService.saveDraft();
+          }
+          await StudioService.reloadPreferences();
+          reconcileOpenParams();
+          render();
+          refresh();
+        }, {manageDisabled: false});
       } catch (error) {
         box.querySelector('[role=status]').textContent = error.message;
       } finally {
@@ -1172,9 +1195,10 @@ const StudioChannels = (() => {
     });
     const status = layer.querySelector('[role=status]'), submit = layer.querySelector('[data-import]');
     let documentData = null;
-    layer.querySelector('[data-export]').onclick = async () => {
+    const exportButton = layer.querySelector('[data-export]');
+    exportButton.onclick = async () => {
       try {
-        const result = await StudioService.api('/api/settings/preferences/export');
+        const result = await StudioFeedback.runButton(exportButton, () => StudioService.api('/api/settings/preferences/export'));
         const objectURL = URL.createObjectURL(new Blob([JSON.stringify(result, null, 2)], { type: 'application/json' }));
         const a = document.createElement('a');
         a.href = objectURL;
@@ -1208,12 +1232,14 @@ const StudioChannels = (() => {
     };
     submit.onclick = async () => {
       if (!documentData) return;
-      submit.disabled = true;
       try {
-        await StudioService.api('/api/settings/preferences/import', { method: 'POST', body: documentData });
-        await StudioService.reloadPreferences();
-        status.textContent = '偏好和提示词已保存';
-        toast('偏好和提示词已保存');
+        await StudioFeedback.runButton(submit, async () => {
+          submit.disabled = true;
+          await StudioService.api('/api/settings/preferences/import', { method: 'POST', body: documentData });
+          await StudioService.reloadPreferences();
+          status.textContent = '偏好和提示词已保存';
+          toast('偏好和提示词已保存');
+        }, {manageDisabled: false});
       } catch (error) {
         status.textContent = error.message;
         submit.disabled = false;
@@ -1284,11 +1310,13 @@ const StudioChannels = (() => {
     });
     layer.querySelector('[data-proxy-test]').onclick = async e => {
       const btn = e.currentTarget;
-      btn.disabled = true;
-      show('正在经代理测试公网连通性…');
       try {
-        const res = await StudioService.api('/api/settings/outbound-proxy/test', { method: 'POST', body: draft() });
-        show(res.message || '代理测试完成', res.status === 'ok' ? 'ok' : 'failed');
+        await StudioFeedback.runButton(btn, async () => {
+          btn.disabled = true;
+          show('正在经代理测试公网连通性…');
+          const res = await StudioService.api('/api/settings/outbound-proxy/test', { method: 'POST', body: draft() });
+          show(res.message || '代理测试完成', res.status === 'ok' ? 'ok' : 'failed');
+        }, {manageDisabled: false, localStatus: true});
       } catch (error) {
         show(error.message, 'failed');
       } finally {
@@ -1298,14 +1326,16 @@ const StudioChannels = (() => {
     f.onsubmit = async e => {
       e.preventDefault();
       const submitBtn = f.querySelector('[type=submit]');
-      submitBtn.disabled = true;
-      show('正在保存…');
       try {
-        await StudioService.api('/api/settings', { method: 'PATCH', body: { outbound_proxy: draft() } });
-        await StudioService.reloadPreferences();
-        document.querySelectorAll('[data-proxy-summary]').forEach(el => { el.textContent = proxySummary(); });
-        await traverseHistory(() => topSheet() === layer ? 1 : 0);
-        toast('出站代理设置已保存');
+        await StudioFeedback.runButton(submitBtn, async () => {
+          submitBtn.disabled = true;
+          show('正在保存…');
+          await StudioService.api('/api/settings', { method: 'PATCH', body: { outbound_proxy: draft() } });
+          await StudioService.reloadPreferences();
+          document.querySelectorAll('[data-proxy-summary]').forEach(el => { el.textContent = proxySummary(); });
+          await traverseHistory(() => topSheet() === layer ? 1 : 0);
+          toast('出站代理设置已保存');
+        }, {manageDisabled: false, localStatus: true});
       } catch (error) {
         show(error.message, 'failed');
       } finally {

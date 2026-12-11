@@ -1,0 +1,409 @@
+/* The editor has one backing plate, work surfaces and a small group of controls above each surface. */
+.glass-scenes{display:none}
+html[data-material]{
+  --g-panel:#edf1eb;--g-raised:#f7faf5;--g-muted:#dce6db;--g-rim:rgba(62,91,79,.21);
+  --g-highlight:rgba(255,255,255,.90);--g-shadow:0 14px 34px rgba(32,62,50,.12);
+  --g-active:#d3ecdf;--g-active-ink:#18372b;
+  --g-radius:24px;--g-support-radius:18px;--g-control-radius:20px;--g-set-radius:14px;--g-media-radius:12px;--g-border:1px;--g-inset:5px;
+  --g-child-radius:calc(var(--g-control-radius) - var(--g-inset));
+  --g-gap:clamp(10px,1.45vw,20px);
+  --g-paper:#f5f8f3;--g-note:#4b6054;
+  --g-deck:#e5ebe5;--g-intense:#2f5848;--g-focus:#245e88;--g-fg:#1e3027;
+  --g-choice-base:#e9f1eb;--g-choice-ink:#394f43;--g-choice-on:#cce6d6;--g-choice-on-ink:#143c2c;
+  --g-choice-lift:#d4eddf;--g-choice-rim:#91ab9c;--g-choice-shine:#ffffff;
+  --g-toast-radius:18px;--g-toast-inset:7px;--g-toast-surface:#233a31;--g-toast-ink:#f1fcf4;
+}
+html[data-material][data-theme="dark"]{
+  --g-panel:#263530;--g-raised:#2e3e38;--g-muted:#324a43;--g-rim:rgba(195,232,217,.23);
+  --g-highlight:rgba(240,255,248,.24);--g-shadow:0 14px 34px rgba(0,0,0,.30);
+  --g-active:#43685b;--g-active-ink:#edfff5;--g-paper:#283832;--g-note:#b9cfc2;--g-deck:#1a2b27;--g-intense:#bacdba;--g-focus:#a6d6ff;--g-fg:#eef7f3;
+  --g-choice-base:#334740;--g-choice-ink:#dfebe4;--g-choice-on:#172f27;--g-choice-on-ink:#b4f7d0;
+  --g-choice-lift:#29493d;--g-choice-rim:#729485;--g-choice-shine:#c3e9db;
+}
+html[data-material] .app{background:var(--g-deck)}
+/* At the top of a route, each boundary is owned once: header, optional
+   notice slot, and then the first group. Scroll panes don't add another inset. */
+html[data-material] #page{
+  --page-edge:16px;--page-leading:calc(var(--page-edge) + var(--safe-left));
+  --page-trailing:calc(var(--page-edge) + var(--safe-right));
+  --page-section-gap:12px;--page-top-inset:6px;--page-control-hit:44px;
+  --page-control-radius:var(--g-support-radius);--page-control-inset:3px;
+  --page-control-inner:calc(var(--page-control-radius) - var(--page-control-inset));
+}
+html[data-material] #page>.top{
+  height:auto;min-width:0;min-height:calc(var(--page-control-hit) + 2 * var(--page-control-inset));
+  margin:calc(var(--safe-top) + var(--page-top-inset)) var(--page-trailing) var(--page-section-gap) var(--page-leading);
+  padding:0;gap:8px;border:0;border-radius:0;background:transparent;box-shadow:none;
+}
+html[data-material] #page>.top>.avatar{
+  flex:none;width:36px;height:36px;
+}
+html[data-material] #page>.top>.grow{min-width:0}
+html[data-material] #page>.top.dir-heading>h1{
+  min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;
+}
+html[data-material] #page>.top.dir-heading>[data-dir="up"]{
+  flex:none;border-radius:var(--page-control-inner);
+}
+html[data-material] #page>.banner-slot:not(:empty){
+  flex:none;min-width:0;margin:0 var(--page-trailing) var(--page-section-gap) var(--page-leading);
+}
+html[data-material] #page>.banner-slot>.banner{margin:0}
+html[data-material] #page>:is(.scroll,.pipe-shell),
+html[data-material] #page .queue-scroll,html[data-material] #page .dir-scroll{
+  padding-block-start:0;padding-inline:var(--page-leading) var(--page-trailing);
+}
+html[data-material] #page .queue-overview-inline{margin-block:0 var(--page-section-gap)}
+html[data-material] #page .paused-note{margin-block-end:var(--page-section-gap)}
+@media(min-width:600px) and (min-aspect-ratio:4/3){
+  html[data-material] #page{--page-edge:20px;--page-leading:var(--page-edge)}
+  html[data-material] #page .queue-scroll{padding-inline-end:var(--page-edge)}
+  html[data-material] #page .queue-overview{
+    margin:0 var(--page-trailing) var(--page-edge) 0;padding:12px 16px 24px;min-height:0;
+  }
+  html[data-material] #page>.pipe-shell{max-width:none}
+}
+@media(min-width:860px) and (min-aspect-ratio:4/3){
+  html[data-material] #page .dir-side{
+    margin:0 0 var(--page-edge) var(--page-leading);
+    border-radius:var(--g-support-radius);
+  }
+}
+@media(max-width:459px){html[data-material] #page{--page-edge:12px}}
+@media(max-height:440px) and (orientation:landscape){
+  html[data-material] #page{--page-section-gap:8px;--page-top-inset:2px}
+}
+html[data-material] #page>.top h1{font-size:clamp(20px,2.4vw,25px);letter-spacing:-.025em}
+html[data-material] :is(.glass-header-actions,.glass-compose-dock,.gen-bar>:is(.sum,.gen-btn),#selection-toolbar){
+  color:var(--g-fg);
+}
+html[data-material] :is(.glass-header-actions,.glass-compose-dock,#selection-toolbar){
+  display:flex;align-items:center;min-width:0;gap:4px;padding:calc(var(--g-inset) - var(--g-border));
+  border-radius:var(--g-control-radius);background:var(--g-panel);border:var(--g-border) solid var(--g-rim);box-shadow:inset 0 1px 0 var(--g-highlight),0 4px 14px rgba(26,44,34,.10);
+}
+html[data-material] .glass-header-actions :is(.ghost-btn,.seg,.icon-btn){background:transparent;box-shadow:none}
+html[data-material] #page>.top .glass-header-actions{
+  flex:none;gap:2px;
+  padding:calc(var(--page-control-inset) - var(--g-border));border-radius:var(--page-control-radius);
+}
+html[data-material] #page>.top .glass-header-actions :is(.ghost-btn,.icon-btn,.pause-ctl,.send-pipe-btn){
+  flex:none;min-width:var(--page-control-hit);min-height:var(--page-control-hit);border-radius:var(--page-control-inner);
+}
+html[data-material] .glass-header-actions .send-pipe-btn{background:none;border:0;padding-inline:8px}
+html[data-material] .glass-header-actions .send-pipe-btn:is(:hover,:active){background:var(--g-active);color:var(--g-active-ink)}
+html[data-material] .glass-header-actions :is(.ghost-btn,.pause-ctl){padding-inline:10px}
+html[data-material] #page .icon-btn{color:var(--g-fg)}
+html[data-material] #page :is(button,.tab):focus-visible,
+html[data-material] :is(#tabbar,#layers,#screens) button:focus-visible{
+  outline:2px solid var(--g-focus);outline-offset:2px;
+}
+html[data-material] #tabbar{
+  background:var(--g-panel);border:1px solid var(--g-rim);box-shadow:inset 0 1px 0 var(--g-highlight),0 -4px 18px rgba(20,50,37,.10);
+  border-radius:22px 22px 0 0;
+}
+html[data-material] #tabbar .tab.active,
+html[data-material] #tabbar .tab-ind::before{background:var(--g-active);color:var(--g-active-ink)}
+html[data-material] .app:not(.landscape-workspace) #tabbar .tab.active{background:none}
+html[data-material] .landscape-workspace #tabbar{border-radius:0 18px 18px 0}
+html[data-material] #page [data-glass-surface="writing"]{
+  background:var(--g-raised);border-color:transparent;border-radius:var(--plate-radius,var(--g-radius));
+  box-shadow:inset 0 1px 0 var(--g-highlight),var(--g-shadow);padding:18px 18px 13px;
+}
+html[data-material] #prompt::placeholder{color:var(--ink-2)}
+html[data-material] #prompt-card .prompt-head{border-bottom:1px solid var(--g-rim);padding:0 0 8px;margin-bottom:12px}
+html[data-material] #prompt-card .composer-destination{
+  width:100%;margin:10px 0 0;padding:8px 5px;border-radius:0;border-top:1px solid var(--g-rim);
+}
+html[data-material] #page .gen-bar{
+  background:none;border:0;flex-wrap:wrap;box-shadow:none;gap:6px;
+}
+html[data-material] .glass-compose-dock{
+  flex:1 1 100%;min-width:0;justify-content:space-between;
+}
+html[data-material] .glass-compose-dock .sum{
+  background:none;border:0;border-radius:var(--g-child-radius);box-shadow:none;height:46px;
+}
+html[data-material] .glass-compose-dock .sum span{color:var(--ink-2)}
+html[data-material] .glass-compose-dock .gen-btn{
+  background:var(--g-intense);color:var(--g-raised);width:clamp(88px,38%,132px);height:46px;border-radius:var(--g-child-radius);box-shadow:inset 0 1px 0 var(--g-highlight);
+}
+html[data-material][data-theme="dark"] .glass-compose-dock .gen-btn{color:var(--g-deck)}
+html[data-material] #page :is(.landscape-parameters,.dir-side){
+  background:var(--g-panel);border-color:var(--g-rim);box-shadow:inset 0 1px 0 var(--g-highlight);
+}
+html[data-material] #page :is(.tpl,.batch){
+  background:var(--g-raised);border-color:transparent;
+  box-shadow:inset 0 1px 0 var(--g-highlight),0 3px 12px rgba(24,42,34,.09);
+}
+html[data-material] #page .tpl{min-height:76px;align-items:center}
+html[data-material="solid"] #page .tpl.inspected,
+html[data-material="solid"] #page .batch.open{box-shadow:inset 3px 0 0 var(--g-intense),inset 0 1px 0 var(--g-highlight)}
+html[data-material] #page :is(.seg,.works-segments){background:var(--g-panel);border-radius:999px}
+html[data-material] #page :is(.seg,.works-segments) .ind{background:var(--g-raised);box-shadow:inset 0 1px 0 var(--g-highlight)}
+html[data-material] #page .glass-gallery-label{margin:18px 0 8px}
+html[data-material] #page .colls{gap:8px;margin-bottom:16px}
+html[data-material] #layers .sheet-layer>.sheet{
+  --sheet-content-gutter:20px;
+  border-radius:var(--g-radius) var(--g-radius) 0 0;border:1px solid var(--g-rim);background:var(--g-raised);
+  box-shadow:inset 0 1px 0 var(--g-highlight),var(--g-shadow);
+}
+html[data-material] #layers .sheet-layer:last-child>.sheet>.sheet-head{
+  background:transparent;border-bottom:1px solid var(--g-rim);margin-inline:0;padding-inline:var(--sheet-content-gutter);
+}
+html[data-material] #layers .sheet-layer>.sheet>.sheet-body {padding-inline:var(--sheet-content-gutter)}
+html[data-material] #screens>.screen{
+  background:var(--g-raised);box-shadow:inset 0 1px 0 var(--g-highlight),var(--g-shadow);
+}
+html[data-material] .glass-scenes{display:none}
+html[data-material] #page .glass-gallery-label:has(+ .colls:empty){display:none}
+html[data-material] .landscape-workspace #layers .sheet-layer>.sheet{border-radius:var(--g-radius)}
+@supports ((-webkit-backdrop-filter:blur(8px)) or (backdrop-filter:blur(8px))){
+  html[data-material="glass"][data-theme="light"]{--g-panel:rgba(239,248,242,.73);--g-raised:rgba(252,255,251,.88)}
+  html[data-material="glass"][data-theme="dark"]{--g-panel:rgba(42,61,55,.78);--g-raised:rgba(44,63,57,.92)}
+  html[data-material="glass"] .glass-scenes{display:block;position:absolute;inset:0;pointer-events:none;overflow:hidden}
+  html[data-material="glass"] .glass-scenes>i{
+    position:absolute;inset:0;opacity:0;pointer-events:none;
+    background:radial-gradient(ellipse at 12% 12%,var(--route-tint),transparent 67%),
+               radial-gradient(ellipse at 93% 92%,rgba(77,141,159,.11),transparent 58%);
+  }
+  html[data-material="glass"] .glass-scenes>i[data-scene="create"]{--route-tint:rgba(126,194,156,.25)}
+  html[data-material="glass"] .glass-scenes>i[data-scene="pipeline"]{--route-tint:rgba(143,177,221,.31)}
+  html[data-material="glass"] .glass-scenes>i[data-scene="works"]{--route-tint:rgba(118,191,202,.25)}
+  html[data-material="glass"] .glass-scenes>i[data-scene="queue"]{--route-tint:rgba(213,186,130,.26)}
+  html[data-material="glass"] .glass-scenes>i[data-scene="templates"]{--route-tint:rgba(190,170,220,.27)}
+  html[data-material="glass"] .app[data-page="create"] .glass-scenes>i[data-scene="create"],
+  html[data-material="glass"] .app[data-page="pipeline"] .glass-scenes>i[data-scene="pipeline"],
+  html[data-material="glass"] .app[data-page="works"] .glass-scenes>i[data-scene="works"],
+  html[data-material="glass"] .app[data-page="queue"] .glass-scenes>i[data-scene="queue"],
+  html[data-material="glass"] .app[data-page="templates"] .glass-scenes>i[data-scene="templates"]{opacity:1}
+  html[data-material="glass"]:not(.rm) .glass-scenes>i{transition:opacity var(--d2) var(--e-std)}
+  html[data-material="glass"] #tabbar,
+  html[data-material="glass"] .glass-compose-dock{
+    -webkit-backdrop-filter:blur(12px) saturate(1.12);backdrop-filter:blur(12px) saturate(1.12);
+  }
+  html[data-material="glass"][data-material-layer="sheet"] :is(#tabbar,.glass-compose-dock),
+  html[data-material="glass"][data-material-layer="screen"] :is(#tabbar,.glass-compose-dock),
+  html[data-material="glass"][data-material-layer="viewer"] :is(#tabbar,.glass-compose-dock){
+    -webkit-backdrop-filter:none;backdrop-filter:none;
+  }
+  html[data-material="glass"] #layers .sheet-layer:not(:last-child)>.sheet{
+    -webkit-backdrop-filter:none;backdrop-filter:none;
+  }
+  html[data-material="glass"] #layers .sheet-layer:last-child>.sheet{
+    background:var(--g-raised);
+    -webkit-backdrop-filter:blur(14px) saturate(1.12);backdrop-filter:blur(14px) saturate(1.12);
+  }
+}
+@media(max-width:460px){
+  html[data-material] #page>.top{gap:6px}
+}
+@media(prefers-reduced-motion:reduce){
+  html[data-material] .glass-scenes>i{transition:none!important}
+}
+@media(prefers-reduced-transparency:reduce),(prefers-contrast:more),(forced-colors:active){
+  html[data-material="glass"][data-theme="light"]{--g-panel:#edf1eb;--g-raised:#fffefa}
+  html[data-material="glass"][data-theme="dark"]{--g-panel:#263530;--g-raised:#2e3e38}
+  html[data-material="glass"] .glass-scenes{display:none}
+  html[data-material="glass"] :is(#tabbar,.glass-compose-dock,#layers .sheet-layer:last-child>.sheet){
+    -webkit-backdrop-filter:none;backdrop-filter:none;
+  }
+}
+@media(forced-colors:active){
+  html[data-material] :is(.glass-header-actions,.glass-compose-dock,#tabbar,#layers>.sheet-layer>.sheet){
+    border-color:CanvasText;color:CanvasText;background:Canvas;box-shadow:none;
+  }
+}
+/* Two scroll panes and one dock use grid tracks, never overlapping absolute heights. */
+html[data-material] .app[data-page="create"]>#page {
+  --work-bottom:var(--tab-h);
+  display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:auto auto minmax(0,1fr) auto;
+  grid-template-areas:"heading" "notice" "work" "dock";column-gap:var(--g-gap);
+  padding:0 var(--page-trailing) calc(var(--work-bottom) + var(--g-gap)) var(--page-leading);
+}
+html[data-material] .app.typing[data-page="create"]>#page {--work-bottom:var(--safe-bottom)}
+html[data-material] .app[data-page="create"]>#page>.top {
+  grid-area:heading;margin-inline:0;
+}
+html[data-material] .app[data-page="create"]>#page>.top h1 {white-space:nowrap}
+html[data-material] .app[data-page="create"]>#page>.banner-slot:not(:empty){grid-area:notice;margin-inline:0}
+html[data-material] .app[data-page="create"]>#page>#scroll {
+  grid-area:work;min-width:0;min-height:0;width:auto;padding:0 0 4px;scroll-padding-block:8px;
+}
+html[data-material] .app[data-page="create"][data-mode="gen"]>#page>#scroll {
+  display:flex;flex-direction:column;gap:8px;
+}
+html[data-material] #page [data-glass-surface]#prompt-card {
+  flex:1 0 auto;display:flex;flex-direction:column;margin:0;min-width:0;
+  border-color:var(--g-rim);box-shadow:inset 0 1px 0 var(--g-highlight);
+}
+html[data-material] #prompt-card .prompt-head {min-width:0;gap:4px}
+html[data-material] #prompt-card #into {max-width:min(53%,280px)}
+html[data-material] #prompt-card :is(.ghost-btn,.into-prefix) {white-space:nowrap}
+html[data-material] #prompt-card #prompt {
+  flex:1 0 auto;min-height:clamp(96px,22dvh,220px);max-height:clamp(320px,70dvh,760px);
+}
+html[data-material] #prompt-card:focus-within {border-color:var(--g-focus)}
+html[data-material] #prompt-card :is(.ref,.ref-add) {border-radius:var(--g-set-radius)}
+html[data-material] #prompt-card .ref-strip {flex:none}
+html[data-material] .app[data-page="create"]>#page>.gen-bar {
+  grid-area:dock;position:relative;inset:auto;width:auto;padding:var(--g-gap) 0 0;min-width:0;
+  justify-content:stretch;row-gap:0;
+}
+html[data-material] .app[data-page="create"]>#page>.gen-bar>.bp {
+  position:static;flex:1 1 100%;width:auto;min-width:0;min-height:30px;height:auto;
+  padding:5px 8px 8px;margin:0;border:0;border-bottom:1px solid var(--g-rim);
+  border-radius:0;background:none;box-shadow:none;color:var(--g-note);
+}
+html[data-material] .app[data-page="create"]>#page>.gen-bar>.bp:not(.hide) {
+  background:var(--g-panel);border:1px solid var(--g-rim);border-radius:var(--g-control-radius) var(--g-control-radius) 0 0;
+  border-bottom:0;padding:6px 14px;
+}
+html[data-material] .app[data-page="create"]>#page>.gen-bar>.bp:not(.hide)+.glass-compose-dock {border-radius:0 0 var(--g-control-radius) var(--g-control-radius)}
+html[data-material] #page .gen-bar>.bp.hide{display:none}
+html[data-material] :is(.landscape-parameters,.param-sheet,.quick-settings) .opts {
+  --g-option-inset:4px;
+  padding:var(--g-option-inset);gap:var(--g-option-inset);background:var(--g-muted);border-radius:var(--g-set-radius);
+}
+html[data-material] :is(.landscape-parameters,.param-sheet,.quick-settings) .opt {
+  background:transparent;border-color:transparent;box-shadow:none;
+  border-radius:calc(var(--g-set-radius) - var(--g-option-inset,4px));min-width:0;white-space:normal;
+}
+html[data-material] :is(.landscape-parameters,.param-sheet,.quick-settings) .opt.on {
+  color:var(--g-active-ink);background:var(--g-active);font-weight:680;
+  box-shadow:inset 0 1px 0 var(--g-highlight),inset 0 -2px 0 var(--g-intense);
+}
+html[data-material] :is(.landscape-parameters,.param-sheet) :is(.field-label,.note,.rl small,.channel-inline-note,.landscape-panel-heading>span) {
+  color:var(--g-note);
+}
+html[data-material] :is(.landscape-parameters,.param-sheet) :is(input,textarea):focus-visible {outline:2px solid var(--g-focus);outline-offset:-2px}
+@media(max-width:360px) {
+  html[data-material] #page #prompt-card {padding:12px 12px 8px}
+  html[data-material] #prompt-card .prompt-head {margin-bottom:7px;padding-bottom:5px}
+  html[data-material] #prompt-card .ref-strip :is(.ref,.ref-add) {width:56px;height:56px}
+  html[data-material] #prompt-card .composer-destination {margin-top:5px}
+}
+@media(min-width:600px) and (min-aspect-ratio:4/3) {
+  html[data-material] .app[data-page="create"]>#page {
+    --work-bottom:var(--safe-bottom);
+    grid-template-columns:minmax(0,1fr) minmax(min(100%,244px),clamp(244px,34%,394px));
+    grid-template-areas:"heading heading" "notice notice" "work params" "work dock";
+  }
+  html[data-material] .app[data-page="create"][data-mode="gen"]>#page>.landscape-parameters {
+    grid-area:params;position:relative;inset:auto;min-height:0;width:auto;min-width:0;height:auto;
+    padding:14px 13px 16px;background:var(--g-paper);border:var(--g-border) solid var(--g-rim);
+    border-radius:var(--plate-radius,var(--g-support-radius));scrollbar-width:thin;scroll-padding-block:12px;
+  }
+  html[data-material] .app[data-page="create"][data-mode="up"]>#page>#scroll {
+    grid-column:1 / -1;grid-row:3;min-height:0;padding:0 0 4px;
+  }
+}
+@media(max-height:640px) {
+  html[data-material] #prompt-card #prompt:placeholder-shown {
+    flex:1 1 62px;min-height:62px;height:auto!important;
+  }
+}
+@media(min-width:600px) and (min-aspect-ratio:4/3) and (max-width:860px) {
+  html[data-material] .landscape-parameters .opts.c5 {grid-template-columns:repeat(3,minmax(0,1fr))}
+  html[data-material] .landscape-parameters .btn-row>.secondary {font-size:12px;padding-inline:7px;white-space:nowrap}
+}
+@media(min-width:600px) and (min-aspect-ratio:4/3) and (max-height:440px) {
+  html[data-material] #page #prompt-card {padding:12px 12px 8px}
+  html[data-material] #prompt-card #prompt {min-height:72px}
+  html[data-material] #prompt-card #prompt:placeholder-shown {flex-basis:50px;min-height:50px}
+  html[data-material] #prompt-card .prompt-head {margin-bottom:7px;padding-bottom:5px}
+  html[data-material] #prompt-card .composer-destination {margin-top:5px}
+  html[data-material] #prompt-card .ref-strip :is(.ref,.ref-add) {width:46px;height:46px}
+}
+html[data-material] .app[data-page="create"][data-mode="up"] #page #scroll>.card{
+  border-color:transparent;background:var(--g-raised);border-radius:var(--plate-radius,var(--g-radius));
+  box-shadow:inset 0 1px 0 var(--g-highlight),var(--g-shadow);
+}
+html[data-material] #page #cu-f{
+  padding:4px;gap:4px;background:var(--g-muted);border-radius:var(--g-set-radius);
+}
+html[data-material] #page #cu-f .opt{background:transparent;border-color:transparent;box-shadow:none;border-radius:calc(var(--g-set-radius) - 4px)}
+html[data-material] #page #cu-f .opt.on{
+  background:var(--g-active);color:var(--g-active-ink);font-weight:680;
+  box-shadow:inset 0 1px 0 var(--g-highlight),inset 0 -2px 0 var(--g-intense);
+}
+html[data-material] #page #cu-src .cu-empty{
+  background:var(--g-panel);border-color:var(--g-rim);border-radius:var(--g-control-radius);
+}
+/* Dense drawers keep the edge translucent without ghosting underlying text. */
+@supports ((-webkit-backdrop-filter:blur(8px)) or (backdrop-filter:blur(8px))){
+  html[data-material="glass"] #layers>.sheet-layer:last-child>.sheet:is(.pipe-step-sheet,.param-sheet){background:rgba(251,253,248,.985)}
+  html[data-material="glass"][data-theme="dark"] #layers>.sheet-layer:last-child>.sheet:is(.pipe-step-sheet,.param-sheet){background:rgba(31,44,39,.985)}
+}
+@media(prefers-reduced-transparency:reduce),(prefers-contrast:more){
+  html[data-material="glass"] #layers>.sheet-layer:last-child>.sheet:is(.pipe-step-sheet,.param-sheet),
+  html[data-material="glass"][data-theme="dark"] #layers>.sheet-layer:last-child>.sheet:is(.pipe-step-sheet,.param-sheet){background:rgb(var(--mat-rgb))}
+}
+@media(forced-colors:active){
+  html[data-material="glass"] #layers>.sheet-layer:last-child>.sheet:is(.pipe-step-sheet,.param-sheet),
+  html[data-material="glass"][data-theme="dark"] #layers>.sheet-layer:last-child>.sheet:is(.pipe-step-sheet,.param-sheet){background:Canvas}
+}
+
+/* The same visible inset defines both curves. Only these exclusive groups move. */
+html[data-material] #page [data-glass-choice] {
+  --g-choice-gap:var(--page-control-inset);
+  --g-choice-hit:var(--page-control-hit);
+  --g-choice-inner-radius:var(--page-control-inner);
+  --g-choice-radius:var(--page-control-radius);
+  display:flex;align-items:stretch;min-width:0;padding:var(--g-choice-gap);border:0;
+  position:relative;isolation:isolate;overflow:visible;border-radius:var(--g-choice-radius);
+  background:var(--g-choice-base);box-shadow:inset 0 0 0 1px var(--g-rim);
+}
+html[data-material] #page #works-seg{
+  align-self:flex-start;
+  width:min(520px,calc(100% - var(--page-leading) - var(--page-trailing)));
+  margin:0 var(--page-trailing) var(--page-section-gap) var(--page-leading);
+}
+html[data-material] #page #qseg{width:min(100%,520px);margin-block:0 var(--page-section-gap)}
+html[data-material] #page #mode-seg{margin:0}
+html[data-material] .app[data-page="create"]>#page>.top .glass-header-actions{padding:0;border:0;background:none;box-shadow:none}
+html[data-material] .app[data-page="create"]>#page>.top .create-top-actions{gap:6px}
+html[data-material] .app[data-page="create"]>#page>.top .send-pipe-btn{
+  padding-inline:8px;border-radius:var(--page-control-radius);
+  background:var(--g-panel);box-shadow:inset 0 0 0 1px var(--g-rim);
+}
+html[data-material] .app[data-page="create"]>#page>.top .send-pipe-btn:is(:active,:hover){background:var(--g-active);color:var(--g-active-ink)}
+html[data-material] #page [data-glass-choice]>.ind {display:none}
+html[data-material] #page [data-glass-choice]>button {
+  position:relative;z-index:3;display:grid;place-items:center;flex:1 1 0;min-width:0;
+  padding:0 6px;height:var(--g-choice-hit);border-radius:var(--g-choice-inner-radius);
+  color:var(--g-choice-ink);font-size:13px;font-weight:580;white-space:nowrap;transition:none;
+}
+html[data-material] #page #mode-seg>button {padding-inline:9px}
+html[data-material] #page [data-glass-choice]>button.on {
+  color:var(--g-choice-on-ink);background:var(--g-choice-on);font-weight:650;
+}
+html[data-material] #page [data-glass-choice]>button:focus-visible{outline-offset:-2px}
+html[data-material] #page .choice-ink{display:inline-flex;align-items:center;justify-content:center;gap:5px;line-height:1.15;pointer-events:none}
+html[data-material] #page #works-seg .choice-ink{flex-direction:column;gap:3px}
+html[data-material] #page .choice-ink em{font-variant-numeric:tabular-nums;color:inherit;margin:0}
+html[data-material] #page .choice-ink em:empty{display:none}
+html[data-material] #page .choice-base,
+html[data-material] #page .choice-lens{display:none;position:absolute;left:0;top:0;pointer-events:none}
+html[data-material="glass"] #page [data-choice-optics]{background:none;box-shadow:none;touch-action:pan-y pinch-zoom}
+html[data-material="glass"] #page [data-choice-optics]>button.on{background:none}
+html[data-material="glass"] #page [data-choice-optics] :is(.choice-label,em){color:transparent}
+html[data-material="glass"] #page [data-choice-optics] .choice-ink>svg{opacity:0}
+html[data-material="glass"] #page [data-choice-optics]>.choice-base{display:block;width:100%;height:100%;z-index:0}
+html[data-material="glass"] #page [data-choice-optics]>.choice-lens{display:block;z-index:2;will-change:transform}
+html[data-material] #toast>.toast{
+  --toast-pad:calc(var(--g-toast-inset) - 1px);
+  padding:var(--toast-pad) var(--toast-pad) var(--toast-pad) 15px;
+  border:1px solid rgba(191,231,211,.32);border-radius:var(--g-toast-radius);
+  background:var(--g-toast-surface);color:var(--g-toast-ink);
+}
+html[data-material] #toast>.toast:not(:has(button)){padding-right:15px;pointer-events:none}
+html[data-material] #toast>.toast button{border-radius:calc(var(--g-toast-radius) - var(--g-toast-inset));color:#d5f4de}
+html[data-material] #toast>.toast button:focus-visible{outline:2px solid currentColor;outline-offset:-1px}
+@media(max-width:370px){html[data-material] #page .choice-ink>svg{display:none}}
+@media(forced-colors:active){
+  html[data-material] #page [data-glass-choice],html[data-material] #toast>.toast{
+    background:Canvas;color:CanvasText;outline:1px solid CanvasText;
+  }
+  html[data-material] #page [data-glass-choice]>button.on {background:Highlight;color:HighlightText}
+  html[data-material] #page [data-glass-choice]>button:focus-visible {outline-color:Highlight}
+}

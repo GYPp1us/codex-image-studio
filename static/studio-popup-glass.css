@@ -1,0 +1,114 @@
+/* One thick foreground plane, one legible face and one scrim. Geometry stays with the sheet. */
+html[data-material="glass"] {
+  --popup-solid:var(--g-paper);
+  --popup-face:rgb(240 247 243 / .81);
+  --popup-depth:rgb(23 39 33 / .37);
+  --popup-rim:rgb(59 92 78 / .31);
+  --popup-glint:rgb(255 255 255 / .96);
+  --popup-lowlight:rgb(43 85 67 / .16);
+  --popup-recess:rgb(84 123 105 / .17);
+  --popup-control:rgb(249 253 250 / .37);
+  --popup-lens:rgb(222 249 235 / .43);
+  --popup-lens-glint:rgb(255 255 255 / .96);
+  --popup-lens-lowlight:rgb(51 107 81 / .34);
+  --popup-lens-meniscus:rgb(248 255 251 / .42);
+}
+html[data-material="glass"][data-theme="dark"] {
+  --popup-face:rgb(37 55 49 / .87);
+  --popup-depth:rgb(6 14 12 / .56);
+  --popup-rim:rgb(202 244 225 / .34);
+  --popup-glint:rgb(232 255 243 / .44);
+  --popup-lowlight:rgb(3 15 11 / .66);
+  --popup-recess:rgb(5 18 13 / .40);
+  --popup-control:rgb(185 232 210 / .10);
+  --popup-lens:rgb(118 188 155 / .28);
+  --popup-lens-glint:rgb(218 255 238 / .69);
+  --popup-lens-lowlight:rgb(6 29 19 / .57);
+  --popup-lens-meniscus:rgb(211 251 228 / .25);
+}
+html[data-material="glass"] #studio-popup-fields {
+  position:absolute;inset:0 auto auto 0;pointer-events:none;
+}
+html[data-material="glass"] #layers>.sheet-layer:last-child>.scrim {
+  background-color:var(--popup-depth);
+}
+html[data-material="glass"][data-theme] #layers>.sheet-layer:last-child>.sheet[role="dialog"] {
+  background-color:var(--popup-solid);border-color:var(--popup-rim);
+  box-shadow:inset 0 1px 0 var(--popup-glint),inset 0 -1px 0 var(--popup-lowlight),0 18px 50px var(--mat-shadow);
+  -webkit-backdrop-filter:none;backdrop-filter:none;
+}
+html[data-material="glass"] #layers>.sheet-layer[inert]>.sheet[role="dialog"] {
+  -webkit-backdrop-filter:none;backdrop-filter:none;
+}
+html[data-material="glass"] #layers>.sheet-layer:last-child>.sheet[role="dialog"]>.sheet-head,
+html[data-material="glass"] #layers .reference-picker .pk-footer {
+  background-color:transparent;border-bottom-color:transparent;
+}
+html[data-material="glass"] #layers .reference-picker .pk-footer {
+  border-top-color:var(--popup-rim);
+}
+html[data-material="glass"] #pk-seg {
+  background-color:var(--popup-recess);
+}
+html[data-material="glass"] #pk-seg>button {color:var(--g-choice-ink)}
+html[data-material="glass"] #pk-seg>button.on {
+  background-color:transparent;color:var(--g-choice-on-ink);font-weight:680;
+}
+html[data-material="glass"] #pk-seg>.ind {
+  background-color:var(--g-active);
+  box-shadow:inset 0 1px 0 var(--popup-lens-glint),inset 0 2px 4px var(--popup-lens-meniscus),
+             inset 0 -2px 4px var(--popup-lens-lowlight),0 2px 5px var(--mat-shadow);
+  transition:transform var(--d3) var(--e-emph),scale var(--d1) var(--e-std);
+}
+html[data-material="glass"] .reference-picker :is(.pk-hint-inline,.pk-sec-head .small,.pk-tree-empty,.pk-folder-info small,.pk-footer-row>span),
+html[data-material="glass"] .reference-picker .pk-search-box input::placeholder {color:var(--g-note)}
+html[data-material="glass"] .reference-picker :is(.pk-upload:not([data-pending]),.pk-search-box,.pk-freq-section) {
+  background-color:var(--popup-control);
+}
+html[data-material="glass"] .reference-picker :is(.pk-upload:not([data-pending]),.pk-search-box:not(:focus-within),.pk-freq-section) {
+  border-color:var(--popup-rim);
+}
+html[data-material="glass"] .reference-picker :is(.pk-chip:not(.on):not(:disabled),.pk-folder-card:not(:hover):not(:active)) {
+  background-color:var(--popup-control);border-color:transparent;
+}
+@media (prefers-reduced-transparency:no-preference) and (prefers-contrast:no-preference) and (forced-colors:none) {
+  @supports ((backdrop-filter:blur(8px)) or (-webkit-backdrop-filter:blur(8px))) {
+    html[data-material="glass"][data-theme] #layers>.sheet-layer:last-child>.sheet[role="dialog"] {
+      background-color:var(--popup-face);
+    }
+    html[data-material="glass"][data-theme] #layers>.sheet-layer:last-child:not([inert])>.sheet[role="dialog"] {
+      -webkit-backdrop-filter:blur(12px) saturate(1.08);
+      backdrop-filter:blur(12px) saturate(1.08);
+    }
+    html[data-material="glass"] #pk-seg>.ind {
+      background-color:var(--popup-lens);
+    }
+    html[data-material="glass"] #layers>.sheet-layer:last-child:not([inert]) #pk-seg>.ind {
+      -webkit-backdrop-filter:brightness(1.08);
+      backdrop-filter:brightness(1.08);
+    }
+  }
+  @supports (backdrop-filter:url("#studio-popup-bevel")) {
+    html[data-material="glass"][data-theme] #layers>.sheet-layer:last-child:not([inert])>.sheet[role="dialog"][data-popup-bevel] {
+      backdrop-filter:blur(7px) saturate(1.08) url("#studio-popup-bevel");
+    }
+    html[data-material="glass"] #layers>.sheet-layer:last-child:not([inert]) #pk-seg>.ind[data-popup-bevel] {
+      backdrop-filter:brightness(1.08) url("#studio-popup-lens");
+    }
+  }
+}
+@media (prefers-reduced-motion:no-preference) {
+  html[data-material="glass"]:not(.rm) #pk-seg:has(>button:active:not(:disabled))>.ind {scale:.98 .91}
+}
+@media (prefers-reduced-motion:reduce) {
+  html[data-material="glass"] #pk-seg>.ind {transition:none}
+}
+html[data-material="glass"].rm #pk-seg>.ind {transition:none}
+@media (forced-colors:active) {
+  html[data-material="glass"][data-theme] #layers>.sheet-layer:last-child>.sheet[role="dialog"] {
+    background-color:Canvas;border-color:CanvasText;box-shadow:none;
+  }
+  html[data-material="glass"] #pk-seg>button.on {background-color:Highlight;color:HighlightText}
+  html[data-material="glass"] #pk-seg>.ind {background-color:transparent;box-shadow:none}
+  html[data-material="glass"] .reference-picker .pk-folder-card:not(:hover):not(:active) {border-color:ButtonText}
+}
