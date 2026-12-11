@@ -4,7 +4,7 @@ html[data-material]{
   --g-panel:#edf1eb;--g-raised:#f7faf5;--g-muted:#dce6db;--g-rim:rgba(62,91,79,.21);
   --g-highlight:rgba(255,255,255,.90);--g-shadow:0 14px 34px rgba(32,62,50,.12);
   --g-active:#d3ecdf;--g-active-ink:#18372b;
-  --g-radius:24px;--g-control-radius:20px;--g-set-radius:14px;--g-border:1px;--g-inset:5px;
+  --g-radius:24px;--g-support-radius:18px;--g-control-radius:20px;--g-set-radius:14px;--g-border:1px;--g-inset:5px;
   --g-child-radius:calc(var(--g-control-radius) - var(--g-inset));
   --g-gap:clamp(10px,1.45vw,20px);--g-pad:clamp(12px,1.5vw,22px);
   --g-paper:#f5f8f3;--g-note:#4b6054;
@@ -52,7 +52,7 @@ html[data-material] #tabbar .tab-ind::before{background:var(--g-active);color:va
 html[data-material] .app:not(.landscape-workspace) #tabbar .tab.active{background:none}
 html[data-material] .landscape-workspace #tabbar{border-radius:0 18px 18px 0}
 html[data-material] #page [data-glass-surface="writing"]{
-  background:var(--g-raised);border-color:transparent;border-radius:var(--g-radius);
+  background:var(--g-raised);border-color:transparent;border-radius:var(--plate-radius,var(--g-radius));
   box-shadow:inset 0 1px 0 var(--g-highlight),var(--g-shadow);padding:18px 18px 13px;
 }
 html[data-material] #prompt::placeholder{color:var(--ink-2)}
@@ -78,7 +78,7 @@ html[data-material] #page :is(.landscape-parameters,.dir-side){
   background:var(--g-panel);border-color:var(--g-rim);box-shadow:inset 0 1px 0 var(--g-highlight);
 }
 html[data-material] #page :is(.tpl,.batch){
-  background:var(--g-raised);border-color:transparent;border-radius:18px;
+  background:var(--g-raised);border-color:transparent;
   box-shadow:inset 0 1px 0 var(--g-highlight),0 3px 12px rgba(24,42,34,.09);
 }
 html[data-material] #page .tpl{min-height:76px;align-items:center}
@@ -87,7 +87,7 @@ html[data-material] #page .batch.open{box-shadow:inset 3px 0 0 var(--g-intense),
 html[data-material] #page :is(.seg,.works-segments){background:var(--g-panel);border-radius:999px}
 html[data-material] #page :is(.seg,.works-segments) .ind{background:var(--g-raised);box-shadow:inset 0 1px 0 var(--g-highlight)}
 html[data-material] #page .glass-gallery-label{margin:18px 0 8px}
-html[data-material] #page .colls{gap:5px 11px;margin-bottom:16px}
+html[data-material] #page .colls{gap:8px;margin-bottom:16px}
 html[data-material] #layers .sheet-layer>.sheet{
   border-radius:var(--g-radius) var(--g-radius) 0 0;border:1px solid var(--g-rim);background:var(--g-raised);
   box-shadow:inset 0 1px 0 var(--g-highlight),var(--g-shadow);
@@ -241,7 +241,7 @@ html[data-material] :is(.landscape-parameters,.param-sheet) :is(input,textarea):
   html[data-material] .app[data-page="create"][data-mode="gen"]>#page>.landscape-parameters {
     grid-area:params;position:relative;inset:auto;min-height:0;width:auto;min-width:0;height:auto;
     padding:14px 13px 16px;background:var(--g-paper);border:var(--g-border) solid var(--g-rim);
-    border-radius:var(--g-radius);scrollbar-width:thin;scroll-padding-block:12px;
+    border-radius:var(--plate-radius,var(--g-support-radius));scrollbar-width:thin;scroll-padding-block:12px;
   }
   html[data-material] .app[data-page="create"][data-mode="up"]>#page>#scroll {
     grid-column:1 / -1;grid-row:3;min-height:0;padding:0 0 4px;
@@ -266,7 +266,7 @@ html[data-material] :is(.landscape-parameters,.param-sheet) :is(input,textarea):
   html[data-material] #prompt-card .ref-strip :is(.ref,.ref-add) {width:46px;height:46px}
 }
 html[data-material] .app[data-page="create"][data-mode="up"] #page #scroll>.card{
-  border-color:transparent;background:var(--g-raised);border-radius:var(--g-radius);
+  border-color:transparent;background:var(--g-raised);border-radius:var(--plate-radius,var(--g-radius));
   box-shadow:inset 0 1px 0 var(--g-highlight),var(--g-shadow);
 }
 html[data-material] #page #cu-f{

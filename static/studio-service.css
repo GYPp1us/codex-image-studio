@@ -75,6 +75,12 @@ html[data-theme="dark"] #prompt::placeholder,html[data-theme="dark"] .input::pla
 .reference-picker>.grab{display:none}.reference-picker>.sheet-head{padding:calc(var(--safe-top) + 8px) 12px 6px 20px;min-height:52px}.reference-picker .sheet-body{display:flex;flex-direction:column;flex:1;min-height:0;overflow:hidden;padding:0 16px}
 .pk-topbar{display:flex;align-items:center;gap:8px;flex:none;margin:0 0 8px}
 .reference-picker .seg{flex:1;min-width:0;margin:0}
+html[data-material] .reference-picker .seg{
+  --pk-inset:3px;--pk-radius:12px;padding:var(--pk-inset);border-radius:var(--pk-radius);
+}
+html[data-material] .reference-picker .seg :is(button,.ind){border-radius:calc(var(--pk-radius) - var(--pk-inset))}
+html[data-material] .reference-picker .seg .ind{inset:var(--pk-inset) auto var(--pk-inset) var(--pk-inset);width:calc(50% - var(--pk-inset));pointer-events:none}
+html[data-material] .reference-picker .seg [data-v="works"].on~.ind{transform:translateX(100%)}
 .pk-upload{flex:none;width:auto;height:38px;padding:0 12px;margin:0;border-radius:12px;font-size:13px;justify-content:center}
 .pk-body{display:flex;flex:1;min-height:0;overflow:hidden;gap:14px}
 .pk-folder-side{display:none}
@@ -110,7 +116,7 @@ html[data-theme="dark"] #prompt::placeholder,html[data-theme="dark"] .input::pla
 .coll .cover{position:relative;grid-template:1fr / 1fr;gap:0;place-items:center;color:var(--ink-3)}
 .coll .cover>img{position:absolute;inset:0;grid-area:auto}
 .cover img+svg,.pk-folder-cover img+svg{visibility:hidden}
-.pk-folder-cover{flex:none;width:44px;height:44px;border-radius:9px;overflow:hidden;background:var(--surface-2);display:grid;grid-template:minmax(0,1fr) / minmax(0,1fr);place-items:center;color:var(--ink-3)}
+.pk-folder-cover{flex:none;width:44px;height:44px;border-radius:var(--folder-cover-radius,9px);overflow:hidden;background:var(--surface-2);display:grid;grid-template:minmax(0,1fr) / minmax(0,1fr);place-items:center;color:var(--ink-3)}
 .pk-folder-cover>*{grid-area:1/1}
 .pk-folder-cover img{width:100%;height:100%;object-fit:cover;display:block;min-width:0;min-height:0}
 .pk-folder-info{min-width:0;flex:1;display:grid;gap:2px}

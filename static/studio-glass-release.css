@@ -3,12 +3,12 @@
 #main-choice .choice-ink{display:flex;flex-direction:column;align-items:center;gap:inherit;pointer-events:none}
 #tabbar[hidden]{display:none}
 html[data-material] #page .dir-card{
-  background:var(--g-panel);border-color:var(--g-rim);border-radius:16px;
+  background:var(--g-panel);border-color:var(--g-rim);
   box-shadow:inset 0 1px 0 var(--g-highlight);
 }
 html[data-material] #page .dir-card:active{background:var(--g-active);color:var(--g-active-ink)}
 html[data-material] #page .dir-card .coll-meta{color:var(--g-note)}
-html[data-material] #page :is(.dir-card-mark,.dir-card-sample){border-radius:10px}
+html[data-material] #page .dir-card-mark{border-radius:10px}
 html[data-material] #page .dir-index-title{margin:6px 0 4px}
 .material-mode{display:grid;grid-template-columns:1fr 1fr;gap:6px}
 .material-mode button{min-height:44px;border-radius:10px;background:var(--surface-2);color:var(--ink)}

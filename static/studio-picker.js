@@ -19,7 +19,7 @@ const StudioPicker=(()=>{
       cls:'reference-picker',
       title:opt.title||'选择参考图',
       html:`<div class="pk-topbar">
-          <div class="seg" id="pk-seg"><span class="ind"></span><button type="button" data-pk="tab" data-v="lib">参考图库</button><button type="button" data-pk="tab" data-v="works">作品</button></div>
+          <div class="seg" id="pk-seg"><button type="button" data-pk="tab" data-v="lib">参考图库</button><button type="button" data-pk="tab" data-v="works">作品</button><span class="ind" aria-hidden="true"></span></div>
           <button type="button" class="secondary pk-upload" data-pk="upload" aria-label="从相册上传">${icon('upload',16)}<span class="pk-upload-label">上传</span></button>
           <input type="file" id="pk-file" hidden accept="image/png,image/jpeg,image/webp,image/tiff" ${single?'':'multiple'}>
         </div>
@@ -213,7 +213,7 @@ const StudioPicker=(()=>{
       grid.inert=uploading&&single;
       paintSelectedStrip();
       $$('#pk-seg button',L).forEach(b=>b.classList.toggle('on',b.dataset.v===tab));
-      placeInd($('#pk-seg',L),true);
+      if(!document.documentElement.dataset.material)placeInd($('#pk-seg',L),true);
     }
 
     async function loadFrequent(){

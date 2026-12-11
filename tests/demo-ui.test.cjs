@@ -108,6 +108,19 @@ test('legacy works cover uses the first returned asset only; unrelated suffix up
  art.dispatchEvent(new f.document.defaultView.Event('error',{bubbles:true}));
  assert.equal(card.querySelector('img'),null);assert.ok(card.querySelector('.cover svg'));
 });
+for(const material of ['glass','solid']){
+ test(`reference picker tracks both choices without pinning the indicator to measured pixels in ${material} mode`,async()=>{
+  const f=await fixture({gallery:true});f.document.documentElement.dataset.material=material;
+  await f.service.pickerSheet();
+  const seg=f.document.querySelector('#pk-seg'),indicator=seg.querySelector('.ind');
+  for(const value of ['works','lib']){
+   await clickPersonal(f,`#pk-seg [data-v="${value}"]`);
+   assert.equal(seg.querySelector('button.on').dataset.v,value);
+   assert.equal(indicator.style.width||'','');
+   assert.equal(indicator.style.transform||'','');
+  }
+ });
+}
 test('reference picker appends pages without replacing decoded images or losing selection',async()=>{
  const f=await fixture({gallery:true,paginated:true});await f.service.pickerSheet();assert.equal(f.document.querySelectorAll('#pk-grid .pick').length,40);
  const image=f.document.querySelector('#pk-grid img');await clickPersonal(f,'[data-pk="select"][data-id="reference"]');assert.equal(f.document.querySelector('#pk-grid img'),image);

@@ -1,7 +1,7 @@
 /* The request is a control state, never a progress badge or a result. */
-:where(button[data-act],button[data-pipe],button[data-pending-key],button.primary,button.secondary):active:where(:not(:disabled):not(:focus-visible)){outline:1px solid color-mix(in srgb,currentColor 28%,transparent);outline-offset:-2px}
+:where(button[data-act],button[data-pipe],button[data-pending-key],button.primary,button.secondary):active:where(:not(:disabled):not(:focus-visible)){outline:var(--action-press-outline,1px solid color-mix(in srgb,currentColor 28%,transparent));outline-offset:-2px}
 [data-pending="1"]{cursor:progress!important;opacity:1!important}
-button[data-pending="1"]:not([data-wait-copy]){outline:1px solid color-mix(in srgb,currentColor 38%,transparent);outline-offset:-2px}
+button[data-pending="1"]:not([data-wait-copy]){outline:var(--action-wait-outline,1px solid color-mix(in srgb,currentColor 38%,transparent));outline-offset:-2px}
 button[data-pending="1"]:focus-visible{outline:2px solid var(--g-focus,currentColor);outline-offset:2px}
 .gen-btn[data-wait-copy][data-pending="1"],html[data-material] .glass-compose-dock .gen-btn[data-wait-copy][data-pending="1"]{
   background:transparent;color:var(--g-fg,var(--ink));box-shadow:inset 0 0 0 1px var(--g-rim,var(--ink-3));filter:none;transition-property:transform

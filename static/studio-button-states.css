@@ -1,0 +1,77 @@
+/* On glass the face, the ink and (for image picks) the check convey state.
+   A frame is not a second state marker. Keep the solid and contrast themes
+   and all keyboard indicators independent of this pointer treatment. */
+@media (forced-colors:none) and (prefers-contrast:no-preference) {
+  html[data-material="glass"] {
+    --action-press-outline:none;
+    --action-wait-outline:none;
+    --action-face:var(--g-active);
+    --action-light:linear-gradient(145deg,var(--card-shine),transparent 55%);
+  }
+  @supports (color:color-mix(in srgb, white, transparent)) {
+    html[data-material="glass"] {
+      --action-face:color-mix(in srgb,var(--g-active) 88%,transparent);
+      --action-light:linear-gradient(145deg,color-mix(in srgb,var(--card-shine) 44%,transparent),transparent 58%);
+    }
+  }
+
+  /* A selected text control reads as one tinted surface. Do not paint over
+     the independent canvas lenses on navigation or the main mode switches. */
+  html[data-material="glass"] :is(.landscape-parameters,.param-sheet,.quick-settings) .opt.on,
+  html[data-material="glass"] #page #cu-f .opt.on,
+  html[data-material="glass"] :is(.opt.on,.mini-seg button.on,.quick-choices button.on,
+      .quick-unit[data-quick-kind=single]:has(>.quick-single.on),
+      .pk-chip.on,.generation-choice[aria-pressed=true],.channel-pill.on,.channel-model-pill.on,
+      .composition-choice.on,.card-wall-modes button[aria-pressed=true],.material-mode button[aria-pressed=true],
+      .pipe-insp-subtabs button.on,.pipe-sub-row.on,.pipe-ver-filter.on,.pipe-art-cell.on,.pipe-sheet-item.on) {
+    border-color:transparent;box-shadow:none;background:var(--action-light),var(--action-face);
+    color:var(--g-active-ink);
+  }
+  html[data-material="glass"] :is(.opt,.mini-seg button,.pk-chip):hover:not(.on):not(:disabled) {
+    border-color:transparent;
+  }
+  html[data-material="glass"] .pipe-mini-node.on {border-color:transparent;box-shadow:none}
+  html[data-material="glass"] .pipe-mini-node.stale.on {background:var(--amber)!important;color:var(--amber-ink)!important}
+  html[data-material="glass"] .pipe-card.selected {border-color:transparent;box-shadow:0 2px 6px var(--mat-shadow)}
+  html[data-material="glass"] :is(.dir-tree-row.on,.dir-tree-home[aria-current]) {
+    background:var(--action-light),var(--action-face);
+  }
+  html[data-material="glass"] :is(.dir-tree-row.on,.dir-tree-home[aria-current])::before {content:none}
+
+  /* Keep the photo, its selection check, and the task output's numbered
+     caption; the frame is redundant. Photo geometry and hit boxes don't move. */
+  html[data-material="glass"] .selecting .tile.batch-selected,
+  html[data-material="glass"] .accent-swatch[aria-pressed=true] {box-shadow:none}
+  html[data-material="glass"] .task-filmstrip button[aria-pressed=true] {border-color:transparent}
+  html[data-material="glass"] .task-filmstrip button[aria-pressed=true] span {
+    background:var(--g-active-ink);color:var(--g-active);
+  }
+  html[data-material="glass"] .task-filmstrip button[aria-pressed=true] span::before {content:"✓ " / ""}
+  html[data-material="glass"] .pipe-foot-strip .pipe-thumb.picked {border-color:transparent;box-shadow:none}
+  html[data-material="glass"] :is(.batch .b-thumb-btn,button.ov-thumb,.info-ref-thumb):hover {
+    box-shadow:0 2px 6px var(--mat-shadow);
+  }
+
+  /* Pressure/hold is a local change of light, not an extra perimeter. Never
+     put a paint layer above a refracting canvas or alter a warning's ink. */
+  html[data-material="glass"] :where(button[data-act],button[data-pipe],button[data-pending-key],button.primary,button.secondary):active:where(
+      :not(:disabled):not(:focus-visible):not([data-wait-copy]):not([data-viewer-lens]):not([data-glass-choice]>button)),
+  html[data-material="glass"] button[data-pending="1"]:not([data-wait-copy]) {
+    background-image:var(--action-light);
+  }
+  html[data-material="glass"] .glass-compose-dock .gen-btn[data-wait-copy][data-pending="1"],
+  html[data-material="glass"] #page .gen-btn[data-submit-retry]:not([data-pending]),
+  html[data-material="glass"] #viewer :is(.v-act,.v-native,.qe-meta):active:not(:disabled) {box-shadow:none}
+  html[data-material="glass"] .reference-pressing .ref-preview:not(:focus-visible)::after,
+  html[data-material="glass"] .reference-drag-ghost .ref-preview:not(:focus-visible)::after {
+    border-color:transparent;box-shadow:none;background:var(--action-light);
+  }
+  html[data-material="glass"] :is(.quick-holding,.pipe-card-holding) {box-shadow:var(--g-shadow)!important}
+  html[data-material="glass"] :is(.quick-drag-ghost,.reference-drag-ghost,.pipe-thumb.pipe-thumb-holding) {
+    border-color:transparent;box-shadow:var(--g-shadow);
+  }
+}
+
+@media (prefers-reduced-transparency:reduce) {
+  html[data-material="glass"] {--action-face:var(--g-active);--action-light:none}
+}
