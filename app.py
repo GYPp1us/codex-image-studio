@@ -1716,8 +1716,13 @@ def record_generated_image(jid, source):
     options=json.loads(query('SELECT options FROM jobs WHERE id=?',(jid,),True)['options'])
     if options.get('region'):
         from local_edit import compose
+        from stitch_engine import save_json
         original=query('SELECT path FROM assets WHERE id=?',(options['source_asset_id'],),True)
-        source=compose(original['path'],source,options['region'],DATA/'jobs'/jid/'edited.png')
+        alignment = {}
+        folder = DATA / 'jobs' / jid
+        source = compose(original['path'], source, options['region'], folder / 'edited.png',
+                         diagnostics=alignment)
+        save_json(folder / 'local-alignment.json', alignment)
     if job_cancelled(jid):return
     kind='局部重绘' if options.get('region') or options.get('regions') else '速改' if options.get('quick_edit') else '生成作品'
     result, _ = store_image_path(source,f"{kind}-{jid[:8]}.png",'generated',jid)

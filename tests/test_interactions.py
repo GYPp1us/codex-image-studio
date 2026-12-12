@@ -223,6 +223,43 @@ class InteractionTests(unittest.TestCase):
         self.assertGreater(int(result[60,60,2]),200)
         self.assertEqual(self.studio.CALL_POOL.snapshot()['active'],0)
 
+    def test_touching_edits_register_to_the_unmodified_source(self):
+        import region_workflow
+        fixture = io.BytesIO()
+        source = np.full((288, 384, 3), 255, dtype=np.uint8)
+        source[:, 166:169] = 0
+        Image.fromarray(source).save(fixture, 'PNG')
+        asset = self.client.post('/api/assets', files={'file': ('line.png', fixture.getvalue(), 'image/png')},
+                                 headers=self.headers).json()['asset']
+        regions = [dict(x=97, y=20, width=190, height=75, prompt='blue'),
+                   dict(x=97, y=95, width=190, height=138, prompt='green')]
+        response = self.post(f"/api/assets/{asset['id']}/inpaint", {'regions': regions})
+        jid = response.json()['ids'][0]
+        self.studio.write("UPDATE jobs SET status='running',max_attempts=1 WHERE id=?", (jid,))
+
+        async def generate(studio, job, folder, name, instruction, refs, *args, **kwargs):
+            with Image.open(refs[0]) as context:
+                output = Image.new('RGB', context.size, 'blue' if folder.name == '0' else 'white')
+                if folder.name == '1':
+                    output.paste(context, (12, 0))
+                    output.paste('green', (152, 64, 175, 90))
+            path = folder / 'synthetic.png'
+            output.save(path)
+            return path
+
+        async def execute():
+            with patch('region_workflow.cli_call', generate):
+                await region_workflow.run(self.studio, jid)
+        self.client.portal.call(execute)
+        job = self.client.get('/api/jobs/' + jid).json()
+        self.assertEqual(job['status'], 'succeeded', job.get('error'))
+        state = json.loads((self.studio.DATA / 'jobs' / jid / 'regions.json').read_text())
+        self.assertEqual(state['regions'][1]['alignment']['offset'], [12, 0])
+        result = np.array(Image.open(io.BytesIO(self.client.get(job['outputs'][0]['url']).content)))
+        np.testing.assert_array_equal(result[58, 167], [0, 0, 255])
+        np.testing.assert_array_equal(result[130, 167], [0, 0, 0])
+        np.testing.assert_array_equal(result[130, 209], [0, 128, 0])
+
     def test_failed_region_keeps_completed_peer_for_retry_and_publishes_no_partial_result(self):
         import region_workflow
         jid,_=self.region_job();calls=[];fail=True
