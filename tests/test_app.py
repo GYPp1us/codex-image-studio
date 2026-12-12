@@ -680,6 +680,8 @@ elif 'exec' in sys.argv:
         self.assertEqual(job['image_dimensions']['source'],job['image_dimensions']['result'])
         self.assertEqual(job['source_image']['id'],asset['id'])
         self.assertIn('reference-3.png',job['call_instruction']);self.assertNotIn('Act as an art director',job['call_instruction'])
+        alignment = json.loads((self.appmod.DATA / 'jobs' / jid / 'local-alignment.json').read_text())
+        self.assertEqual(alignment['reason'], 'insufficient_context')
         np.testing.assert_array_equal(np.array(Image.open(io.BytesIO(self.client.get(asset['url']).content)).convert('RGB')),source)
 
     def test_29_job_dimensions_distinguish_upscale_source_target_and_actual_output(self):

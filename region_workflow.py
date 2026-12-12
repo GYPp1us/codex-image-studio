@@ -92,7 +92,11 @@ async def run(studio, jid):
             asset = studio.query('SELECT width,height FROM assets WHERE id=?', (options['source_asset_id'],), True)
             studio.STORAGE.require(asset['width'] * asset['height'] * 4, '合成区域结果')
             destination = folder / f'composed-{index}.png'
-            await asyncio.to_thread(compose, source, folder / 'regions' / str(index) / 'return.png', region, destination)
+            alignment = {}
+            await asyncio.to_thread(compose, source, folder / 'regions' / str(index) / 'return.png',
+                                    region, destination, reference=original['path'] if index else None,
+                                    diagnostics=alignment)
+            state['regions'][index]['alignment'] = alignment
             if source.parent == folder and source.name.startswith('composed-'):
                 source.unlink(missing_ok=True)
             source = destination
