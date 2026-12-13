@@ -17,6 +17,7 @@ def main():
     parser.add_argument("--rc2", action="store_true")
     parser.add_argument("--channels", action="store_true")
     parser.add_argument("--viewer", action="store_true")
+    parser.add_argument("--index", action="store_true")
     parser.add_argument("--mobile", action="store_true")
     args = parser.parse_args()
     sys.path.insert(0, os.environ.get("STUDIO_QA_APP_ROOT") or str(Path(__file__).resolve().parents[1]))
@@ -47,6 +48,10 @@ def main():
             for t in ("A","B"):
                 c.execute("INSERT INTO templates(id,title,text,created,updated) VALUES (?,?,?,1000,1000)",(t,t,"配方 "+t))
             c.executemany("INSERT INTO folders(id,name,created) VALUES (?,?,?)",((f"g{i}",f"目录 {i}",i) for i in range(0 if args.mobile else 197)))
+            if args.index:
+                c.executemany("UPDATE folders SET parent_id=? WHERE id=?",
+                              (("tpl-A","g196"),("g196","g195"),("g195","g194")))
+                c.executemany("UPDATE folders SET parent_id='g192' WHERE id=?", ((f"g{i}",) for i in range(42)))
             c.execute("""INSERT INTO jobs(id,batch_id,status,collection_id,template_id,prompt,refs,options,created)
                 VALUES ('source','batch','succeeded','tpl-A','A','月色','[]',?,0)""",(json.dumps({"stitch":0,"ratio":"1:1","template_title":"A"}),))
             for i in range(6 if args.mobile else 5000):

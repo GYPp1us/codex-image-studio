@@ -7,8 +7,9 @@ const root=path.join(__dirname,'..');
 const port=Number(process.env.STUDIO_QA_PORT||18788),base='http://127.0.0.1:'+port;
 const pause=ms=>new Promise(r=>setTimeout(r,ms));
 async function run(){
+  const index=process.argv.includes('--index');
   const rc2=process.argv.some(arg=>arg==='--rc2'||arg==='--rc3')?require('./rc2-browser.cjs'):null;
-  const server=cp.spawn(process.env.STUDIO_QA_PYTHON||'python',['tests/library_browser_fixture.py','--port',String(port),...(rc2?['--rc2']:[])],{cwd:root,windowsHide:true,stdio:['ignore','ignore','inherit']});
+  const server=cp.spawn(process.env.STUDIO_QA_PYTHON||'python',['tests/library_browser_fixture.py','--port',String(port),...(rc2?['--rc2']:[]),...(index?['--index']:[])],{cwd:root,windowsHide:true,stdio:['ignore','ignore','inherit']});
   let browser;
   try{
     for(let i=0;i<120;i++){if(server.exitCode!==null)throw Error('fixture exited '+server.exitCode);try{if((await fetch(base+'/api/health')).ok)break;}catch{}await pause(100);}
@@ -50,6 +51,15 @@ async function run(){
     }
     await page.goto(base);await page.locator('#prompt').waitFor();
     assert.ok(!reads.includes('/api/collections')&&!reads.includes('/api/library'),'composer fetched library at startup');
+    if(index){
+      const exercise=require('./library-index.cjs'),ids={first:'tpl-A',second:'g196',current:'g195',leaf:'g194',rootLeaf:'g193',paged:'g192'};
+      for(const [width,height,reduce] of [[1176,796,false],[390,844,true]]){
+        await page.setViewportSize({width,height});await page.emulateMedia({reducedMotion:reduce?'reduce':'no-preference'});
+        await page.goto(base);await page.locator('#prompt').waitFor();
+        console.log(await page.evaluate(exercise,{...ids,reduce}));
+      }
+      assert.deepEqual(errors,[]);return;
+    }
     if(process.argv.includes('--quality')){await require('./library-quality.cjs').quality(page,context,base);assert.deepEqual(errors,[]);return;}
     if(process.argv.includes('--panels')){
       await require('./library-panels.cjs').panels(page);

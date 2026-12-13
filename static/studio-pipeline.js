@@ -296,10 +296,15 @@ const StudioPipeline = (() => {
     return `<article class="pipe-card${isSel ? " selected" : ""}${isStale ? " stale" : ""}${linCls}" data-pipe="select" data-id="${esc(s.id)}">
       <div class="pipe-card-in">
         <div class="pipe-card-head">
-          <span class="pipe-step-id" ${badgeAttr}>${laneIcon(lane, 9.5)}${esc(s.id)}${kindSuffix}</span>
-          <p class="pipe-prompt${promptTxt ? "" : " is-empty"}">${esc(promptTxt || "点击编写本步提示词…")}</p>
+          <button type="button" class="pipe-select-step" data-pipe="select" data-id="${esc(s.id)}" aria-pressed="${isSel}" aria-label="选择第 ${s.manual_order} 步 ${esc(s.id)}，${KIND_LABEL[s.kind] || "生图"}" ${isMobile ? 'aria-haspopup="dialog"' : 'aria-controls="pipe-inspector"'}>
+            <span class="pipe-order">${String(s.manual_order).padStart(2, "0")}</span>
+            <span class="pipe-step-id" ${badgeAttr}>${laneIcon(lane, 9.5)}${esc(s.id)}${kindSuffix}</span>
+            ${isSel ? '<span class="pipe-current">已选</span>' : ""}
+          </button>
           ${verControl}
+          <button type="button" class="pipe-more" data-pipe="card-menu" data-id="${esc(s.id)}" aria-label="步骤 ${esc(s.id)} 的更多操作" aria-haspopup="dialog">${icon("more", 17)}</button>
         </div>
+        <p class="pipe-prompt${promptTxt ? "" : " is-empty"}">${esc(promptTxt || "点击编写本步提示词…")}</p>
         ${depsHTML}
         ${footHTML}
       </div>
@@ -1029,6 +1034,7 @@ const StudioPipeline = (() => {
     const id = el.dataset.id;
 
     switch (act) {
+      case "card-menu": return openCardActionMenu(id);
       case "select": {
         if (!p || !id) return;
         selectedId = id;

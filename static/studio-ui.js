@@ -234,7 +234,7 @@ function upModeHTML(){const u=S.upc;return `${topBar("创作",modeSeg())}
   <section class="card" id="up-requirements-card"><div class="card-head"><span class="label">任务统一要求</span><span class="muted small">各级一致</span></div><textarea class="input" id="cu-inj" rows="2" maxlength="12000" placeholder="统一细节、材质与画风，留空按原图保真增强">${esc(u.inj)}</textarea>${StudioUpscalePrompts.entry('upscale')}</section>
   <p class="note" data-layout="margin:0 4px">每级逐块补绘并行进行，通过验收才进入下一级；失败会保留已完成的块，可在任务里选块重绘。</p>
 </div>
-<div class="gen-bar"><button class="bp hide" id="bp" data-act="bp"></button><div class="sum static"><span class="st"><b id="sum1"></b><span id="sum2"></span></span></div><button class="gen-btn" id="gen" data-act="up-start"><span class="lab a">开始超分${icon("arrow",18)}</span><span class="lab b">${icon("check",18)}<span id="gen-done">已加入</span></span></button></div>`;}
+<div class="gen-bar"><button class="bp hide" id="bp" data-act="bp"></button><div class="sum static"><span class="st"><b id="sum1"></b><span id="sum2"></span></span></div><button class="gen-btn" id="gen" data-act="up-start"><span class="lab a"><span data-submit-label="开始超分">开始超分</span>${icon("arrow",18)}</span></button></div>`;}
 function planHTML(...args){return StudioService.planHTML(...args);}
 function setHTML(el,h){if(el&&el.dataset.h!==h){if(typeof StudioProgress!=='undefined')StudioProgress.preserve(el,()=>{el.innerHTML=h;});else el.innerHTML=h;el.dataset.h=h;}}
 function syncChannelSlot(){
@@ -280,7 +280,7 @@ function genHTML(){const c=S.composer;return `${topBar("创作",modeSeg())}
 <div class="gen-bar">
   <button class="bp hide" id="bp" data-act="bp"></button>
   <button class="sum" data-act="params"><span class="st"><b id="sum1"></b><span id="sum2"></span></span>${icon("sliders",18)}</button>
-  <button class="gen-btn" id="gen" data-act="generate"><span class="lab a">生成${icon("arrow",18)}</span><span class="lab b">${icon("check",18)}<span id="gen-done">已加入</span></span></button>
+  <button class="gen-btn" id="gen" data-act="generate"><span class="lab a"><span data-submit-label="生成">生成</span>${icon("arrow",18)}</span></button>
 </div>`;}
 function bigrams(s){s=s.replace(/[\s，。,.、·]/g,"");const o=new Set();for(let i=0;i<s.length-1;i++)o.add(s.slice(i,i+2));return o;}
 function similarity(a,b){const A=bigrams(a),B=bigrams(b);if(!A.size||!B.size)return 1;let n=0;A.forEach(x=>B.has(x)&&n++);return n/Math.min(A.size,B.size);}
@@ -341,6 +341,7 @@ function updateCreate(){
   if(typeof StudioQuickSettings!=='undefined')StudioQuickSettings.render();
 }
 function updBp(){
+  StudioService.paintSubmissions();
   const act=S.batches.filter(b=>b.tasks.some(t=>t.status==="queued"||t.status==="running")),bp=$("#bp");
   if(act.length){const n=act.reduce((s,b)=>s+b.tasks.filter(t=>t.status==="queued"||t.status==="running").length,0),b=act[0];
     const h=`<span class="spin"></span><span><b>${n} 项进行中</b>${act.length>1?` · ${act.length} 批`:""}</span>${segBar(act.flatMap(x=>x.tasks.flatMap(units)),48)}<span class="to">${esc(coll(b.coll)?.name||"")}${icon("chevr",14)}</span>`;
@@ -378,6 +379,15 @@ function worksHTML(){
 }
 const liveIn=cid=>S.batches.filter(b=>b.coll===cid).flatMap(b=>b.tasks).filter(t=>t.status==="queued"||t.status==="running").length;
 const tileHTML=(im,list)=>`<button class="tile${im.fav?" fav":""}"${im.badge?` data-badge="${esc(im.badge)}"`:""} data-act="img" data-id="${im.id}" data-list="${list}" aria-label="${esc(im.name)}"><img loading="lazy" decoding="async" src="${src(im)}" alt="" draggable="false"></button>`;
+// Library folders return ordered IDs, whereas legacy collections return asset objects.
+function folderCoverImage(first, className=""){
+  const url=typeof first==="string" && first ? `/media/${encodeURIComponent(first)}?thumbnail=1` : src(first);
+  return url?`<img data-folder-cover${className?` class="${className}"`:""} src="${esc(url)}" loading="lazy" decoding="async" alt="">`:"";
+}
+// Failed art reveals the existing folder glyph; never fetch a different item in its place.
+document.addEventListener("error",event=>{
+  if(event.target?.matches?.("img[data-folder-cover]"))event.target.remove();
+},true);
 function updateWorks(){
   if(S.worksTab!=="generated"){
     const tab=S.worksTab,items=StudioService.workItems(tab),state=StudioService.workState(tab);
@@ -388,8 +398,8 @@ function updateWorks(){
   syncList($("#recent"),S.images.slice(0,10),i=>i.id,im=>tileHTML(im,"recent"));
   const cs=S.collections;
   $("#coll-count").textContent=`${cs.length} 个`;
-  syncList($("#colls"),cs,c=>c.id,c=>{const ims=c.covers||imagesOf(c.id),live=c.active||0,k=Math.min(3,ims.length);
-    return `<button class="coll" data-act="coll" data-id="${c.id}"><div class="cover n${k}">${ims.slice(0,3).map(i=>`<img src="${src(i)}" alt="">`).join("")}</div><div class="coll-name">${esc(c.name)}</div><div class="coll-meta"><span>${c.image_count??ims.length} 张</span>${live?`<span class="live">${live} 生成中</span>`:""}</div></button>`;});
+  syncList($("#colls"),cs,c=>c.id,c=>{const ims=c.covers||imagesOf(c.id),live=c.active||0;
+    return `<button type="button" class="coll" data-act="coll" data-id="${esc(c.id)}"><div class="cover" aria-hidden="true">${folderCoverImage(ims[0])}${icon(c.template||c.template_id?"book":"folder",24)}</div><div class="coll-name">${esc(c.name)}</div><div class="coll-meta"><span>${c.image_count??ims.length} 张</span>${live?`<span class="live">${live} 生成中</span>`:""}</div></button>`;});
 }
 function collHTML(){const c=coll(S.coll),first=imagesOf(c.id)[0];return `<header class="top coll-top"><button class="icon-btn" data-act="coll-back" aria-label="返回">${icon("back")}</button><div class="hero" id="hero">${first?`<img src="${src(first)}" alt="">`:""}</div><div class="ct"><h1>${esc(c.name)}</h1><span id="coll-sub"></span></div><button class="icon-btn" data-act="coll-more" aria-label="更多">${icon("more")}</button></header><div class="banner-slot"></div>
 <div class="scroll"><div id="live"></div><div class="grid" id="grid"></div><p class="hint">长按图片可收藏、删除或直接执行操作</p></div>`;}
@@ -1034,7 +1044,7 @@ function animateStep(output,direction){
   if(!RM)output.animate([{transform:`translateY(${direction>0?6:-6}px)`,opacity:.3},{transform:"none",opacity:1}],{duration:D(200),easing:E.emph});
 }
 function paramsSheet(){
-  const layer=openSheet({title:"生成参数",html:paramsBody()});
+  const layer=openSheet({title:"生成参数",html:paramsBody(),cls:"param-sheet"});
   StudioQuickSettings.paintParameters(layer);
 }
 function paramsBody(){
@@ -1243,6 +1253,10 @@ app.addEventListener("input",e=>{
   if(e.target.id==="rd-text")rdInput();
 });
 app.addEventListener("change",e=>{if(e.target.dataset.edit)StudioService.editImage(e.target).catch(StudioService.report);});
+// Blurring the prompt before mouseup moves the bar by the navigation height.
+app.addEventListener("mousedown",e=>{
+  if(e.button===0&&document.activeElement?.id==="prompt"&&e.target.closest("#gen"))e.preventDefault();
+});
 app.addEventListener("focusin",e=>{if(e.target.id==="prompt"){app.classList.add("typing");placeToast();}});
 app.addEventListener("focusout",e=>{if(e.target.id==="prompt"){app.classList.remove("typing");placeToast();}});
 

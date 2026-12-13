@@ -1388,6 +1388,7 @@ async def add_jobs(body: JobInput, session=Depends(require_user)):
 
 
 class UpscaleInput(BaseModel):
+    operation_id: str | None = Field(default=None, min_length=8, max_length=100)
     image_backend: generation_runtime.ImageSettings | None = None
     tile_layouts: list[dict] | None = Field(default=None, max_length=3)
     factor: Literal[4,16,64] = 4
@@ -1429,7 +1430,7 @@ async def upscale_asset(aid: str, body: UpscaleInput, session=Depends(require_us
     options=json.loads(origin['options']) if origin else {}
     template=origin.get('template_id') if origin else None
     if template and not query('SELECT id FROM templates WHERE id=?',(template,),True):template=None
-    request=JobInput(prompt=f"保真超分 · {asset['name']}",source_description=body.source_description if body.source_description is not None else ((origin.get('polished_prompt') or origin['prompt']) if origin else ''),refs=[aid],stitch=body.factor,
+    request=JobInput(operation_id=body.operation_id,prompt=f"保真超分 · {asset['name']}",source_description=body.source_description if body.source_description is not None else ((origin.get('polished_prompt') or origin['prompt']) if origin else ''),refs=[aid],stitch=body.factor,
         tile_layouts=body.tile_layouts,upscale_injection=body.upscale_injection,upscale_requirements=body.upscale_requirements,upscale_policy=body.upscale_policy,expected_prompt_revision=body.expected_prompt_revision,
         source_asset_id=aid,model=body.model or options.get('model') or setting('model',MODEL),effort=body.effort or options.get('effort') or setting('effort',EFFORT),template_id=template,transparent=options.get('transparent',False),image_backend=body.image_backend)
     return await add_jobs(request,session)

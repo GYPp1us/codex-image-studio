@@ -5,11 +5,11 @@ const html=fs.readFileSync('static/index.html','utf8');
 const prompt='Generate an image using {prompt}, preserving the requested native dimensions.';
 const baseAsset={id:'asset',width:900,height:1200,name:'山色.png',kind:'generated',bytes:1234,created:1000,job_id:'job',url:'/media/asset',thumbnail:'/media/asset?thumbnail=1',preview:'/media/asset?preview=1',favorite:0,tags:''};
 function makeJob(id,extra={}){return {id,batch_id:'batch',prompt:'静谧山色',status:'queued',created:1000,collection_id:'untemplated',template_id:'',refs:[],references:[],outputs:[],attempt:0,max_attempts:3,error:'',model:'gpt-test',effort:'high',options:{ratio:'1:1',size:'auto',model:'gpt-test',effort:'high',stitch:0},progress:{stage:'queued',label:'等待调度'},...extra};}
-async function fixture({unauth=false,failQuick=false,huge=false,delayInfo=null,failSync=false,legacyDraft=null,gallery=false,paginated=false,systemReduce=true,motion='reduce',legacyMotion=false,systemDark=false,avatarURL='',quickGate=null,settingsFail=false,bigFailure=false,chained=false,chainStatus='failed',defaultInjection='',rerollUpscale=false,rerollBackend=null,savedDraft=null,previewGate=null,accountGate=null,loginGate=null,restoreGate=null,accountFail=false,loginFail=false,restoreFail=false,trashPaged=false,trashPageGate=null,connectGate=null,uploadGate=null,assetGate=null,renameGate=null,avatarGate=null,renameFail=false,passwordFail=false,staleStatusGate=null,settingsGate=null,logText="ACTUAL LOG LINE"}={}){
+async function fixture({unauth=false,failQuick=false,huge=false,delayInfo=null,failSync=false,legacyDraft=null,gallery=false,paginated=false,systemReduce=true,motion='reduce',legacyMotion=false,systemDark=false,avatarURL='',quickGate=null,settingsFail=false,bigFailure=false,chained=false,chainStatus='failed',defaultInjection='',rerollUpscale=false,rerollBackend=null,savedDraft=null,previewGate=null,accountGate=null,loginGate=null,restoreGate=null,accountFail=false,loginFail=false,restoreFail=false,trashPaged=false,trashPageGate=null,connectGate=null,uploadGate=null,assetGate=null,renameGate=null,avatarGate=null,renameFail=false,passwordFail=false,staleStatusGate=null,settingsGate=null,logText="ACTUAL LOG LINE",detail={}}={}){
  const {window}=parseHTML(html),{document}=window;const requests=[],timers=new Map(),stored={};let timerId=0,stateReads=0,statusReads=0;
  if(savedDraft)stored['studio-demo-composer:fixture']=JSON.stringify(savedDraft);
  const asset=huge?{...baseAsset,width:12000,height:8000,tile_template:'/api/assets/asset/tiles/{level}/{x}/{y}'}:baseAsset;
- const dataJobs=[makeJob('job',{status:'succeeded',outputs:[asset]}),...Array.from({length:19},(_,i)=>makeJob('job'+i))];
+ const dataJobs=[makeJob('job',{status:'succeeded',outputs:[asset],...detail}),...Array.from({length:19},(_,i)=>makeJob('job'+i))];
  if(rerollBackend)dataJobs[0].options.generation={schema:1,image_backend:rerollBackend};
  const plan={factor:4,input_size:[900,1200],output_size:[1800,2400],budget:{images:3,reviews:1,max_calls:10},stages:[{index:1,input_size:[900,1200],output_size:[1800,2400],columns:1,rows:3,tile_count:3,status:'failed',cuts:{x:[],y:[400,800]},budget:{images:3,reviews:1,max_calls:10},diagnostic_available:true}]};
  if(bigFailure)plan.stages[0].tile_count=5000;
@@ -75,6 +75,7 @@ async function fixture({unauth=false,failQuick=false,huge=false,delayInfo=null,f
  window.HTMLElement.prototype.setPointerCapture=function(){};window.HTMLElement.prototype.blur=function(){};
  const mediaListeners=[],media={matches:systemReduce,addEventListener:(type,listener)=>{if(type==='change')mediaListeners.push(listener);}};
  const context=vm.createContext({document,window,console,Headers,FormData,AbortController,fetch,history,location:{href:'http://fixture/'},navigator:{clipboard:{writeText:async()=>{}},vibrate(){}},localStorage:{getItem:key=>stored[key]??(key==='studio_draft'&&legacyDraft?JSON.stringify(legacyDraft):null),setItem(key,value){stored[key]=value;}},matchMedia:query=>query.includes('color-scheme')?{matches:systemDark,addEventListener(){}}:media,performance,addEventListener,requestAnimationFrame:fn=>setImmediate(()=>fn(performance.now())),cancelAnimationFrame:clearImmediate,setTimeout(fn,ms){timers.set(++timerId,{fn,ms});return timerId;},clearTimeout:id=>timers.delete(id),MutationObserver:window.MutationObserver,getComputedStyle:()=>({opacity:'1',getPropertyValue:()=> '0px'}),StudioImages:{status:async()=>({bytes:0,count:0}),clear:async()=>{}},Image:function(){const image=document.createElement("img");Object.defineProperty(image,"src",{get(){return image.getAttribute("src")||"";},set(value){image.setAttribute("src",value);queueMicrotask(()=>image.onload?.());}});Object.defineProperty(image,"naturalWidth",{value:512});Object.defineProperty(image,"naturalHeight",{value:512});image.decode=()=>Promise.resolve();return image;},devicePixelRatio:1,visualViewport:null});
+ context.crypto=require('node:crypto').webcrypto;
  for(const file of ['tile-geometry.js','studio-tile-editor.js','studio-tile-plans.js','studio-theme.js','studio-layout.js','studio-feedback.js','studio-progress.js','studio-ui.js','studio-failure-map.js','studio-chrome.js','studio-zoom.js','studio-native-download.js','studio-download.js','studio-references.js','studio-picker.js','studio-avatar.js','studio-selection.js','studio-generation.js','studio-tasks.js','studio-upscale-prompts.js','studio-recovery.js','studio-quick-settings.js','studio-image-provider.js','studio-service.js'])vm.runInContext(fs.readFileSync('static/'+file,'utf8'),context,{filename:file});
  await vm.runInContext('studioReady',context);
  return {context,document,requests,stored,setSystemReduce(value){media.matches=value;mediaListeners.forEach(fn=>fn({matches:value}));},flushTimers(ms){for(const [id,t] of [...timers])if(t.ms===ms){timers.delete(id);t.fn();}},run:code=>vm.runInContext(code,context),service:vm.runInContext('StudioService',context),prefs,plan};
@@ -148,6 +149,86 @@ test('task log is loaded inside the existing task detail and does not open anoth
   assert.equal(f.document.querySelectorAll('.screen-layer').length,screenCount);
   assert.equal(f.requests.filter(r=>r.path==='/api/jobs/job/log').length,1);
 });
+test('task folio keeps the selected result, brief and open audit when refreshing',async()=>{
+  const call={id:'call',kind:'image',status:'succeeded',scope:'image-1',requested:{quality:'max'},provider_reported:{quality:'high'}};
+  const second={...baseAsset,id:'other',name:'另一张',width:600,height:300,preview:'/preview/other'};
+  const f=await fixture({detail:{outputs:[baseAsset,second],polished_prompt:'润色稿',attempts:[{started:1000}],generation:call,generation_calls:{items:[call],total:1}}});
+  const screen=await f.service.taskInfo('job'),q=selector=>screen.querySelector(selector);
+  assert.equal(q('.task-plate img').getAttribute('src'),baseAsset.preview);
+  assert.equal(f.requests.some(r=>r.path.endsWith('/log')),false);
+  assert.match(q('#task-prompt').textContent,/原始提示词.*静谧山色/s);
+  q('[data-task-output=other]').click();
+  assert.equal(q('.task-plate').dataset.id,'other');
+  assert.match(q('.task-caption').textContent,/600 × 300/);
+  q('.task-quality-note').click();assert.equal(q('#task-calls').open,true);
+  assert.match(q('#task-calls .generation-compare').textContent,/max.*high/s);
+  q('[data-task-refresh]').click();await tick();await tick();
+  assert.equal(q('.task-plate').dataset.id,'other');
+  assert.equal(q('#task-calls').open,true);
+  assert.equal(q('[data-task-log]').open||false,false);
+});
+test('a quality warning selects the image call, not a newer review or the previous selection',async()=>{
+  const image={id:'render',kind:'image',scope:'image-2',created:1,status:'succeeded',requested:{quality:'high'},provider_reported:{quality:'low'}};
+  const review={id:'review',kind:'inspection',created:2,status:'succeeded',requested:{response_model:'judge'}};
+  const f=await fixture({detail:{generation:review,generation_calls:{items:[review,image],total:2}}});
+  const screen=await f.service.taskInfo('job'),q=selector=>screen.querySelector(selector);
+  assert.deepEqual([...screen.querySelectorAll('.task-jumpbar button')].map(b=>b.textContent),['结果与进度','创作输入','执行记录']);
+  assert.match(q('.generation-compare').textContent,/judge/);
+  q('.task-quality-note').click();
+  assert.match(q('.generation-compare').textContent,/high.*low/s);
+  assert.equal(q('#task-calls').open,true);
+  assert.ok(!f.requests.some(r=>r.path.endsWith('/log')));
+  q('[data-task-refresh]').click();await tick();await tick();
+  assert.match(q('.generation-compare').textContent,/high.*low/s);
+});
+test('a matching tile does not mask a mismatch on this attempt or revive one from a previous attempt',async()=>{
+  const matched={id:'match',kind:'image',scope:'tile-b',created:4,status:'succeeded',requested:{quality:'high'},provider_reported:{quality:'high'}};
+  const different={...matched,id:'different',scope:'tile-a',created:2,provider_reported:{quality:'low'}};
+  for(const started of [1,3]){
+    const f=await fixture({detail:{generation:matched,attempts:[{started}],generation_calls:{items:[matched,different],total:2}}});
+    const screen=await f.service.taskInfo('job'),note=screen.querySelector('.task-quality-note');
+    if(started===3){assert.equal(note,null);continue;}
+    assert.equal(note.dataset.taskCall,'different');
+    note.click();
+    assert.match(screen.querySelector('.generation-compare').textContent,/high.*low/s);
+    assert.doesNotMatch(screen.querySelector('.task-overview-badges').textContent,/回显质量/);
+  }
+});
+test('automatic quality, missing reports and matching quality produce no mismatch',async()=>{
+  for(const [requested,reported] of [['auto','low'],['high',null],['high','high']]){
+    const call={id:'render',kind:'image',requested:{quality:requested},provider_reported:{quality:reported}};
+    const f=await fixture({detail:{generation:call,generation_calls:{items:[call],total:1}}});
+    const screen=await f.service.taskInfo('job');
+    assert.equal(screen.querySelector('.task-quality-note'),null);
+  }
+});
+test('active tasks show live evidence above diagnostics; a finished legacy job invents no channel',async()=>{
+  const call={id:'new',kind:'image',scope:'image-1',status:'running',preview:{url:'/partial'},requested:{quality:'max'}};
+  const f=await fixture({detail:{status:'running',outputs:[],generation:call,generation_calls:{items:[call],total:1},progress:{label:'等待并发名额',steps:[]}}});
+  const screen=await f.service.taskInfo('job');await tick();
+  assert.ok(screen.querySelector('[data-task-live] .generation-image'));
+  assert.match(screen.querySelector('[data-task-board]').textContent,/等待并发名额/);
+  assert.equal(screen.querySelector('.task-quality-note'),null);
+  const legacy=await fixture();const old=await legacy.service.taskInfo('job');
+  assert.doesNotMatch(old.querySelector('.task-facts').textContent,/ChatGPT 订阅|图片渠道/);
+  assert.match(old.querySelector('#task-calls').textContent,/旧任务没有结构化请求记录/);
+});
+test('log shortcut reads once inside the existing screen; recovery review does not retry',async()=>{
+  const call={id:'unconfirmed',kind:'image',status:'failed',ambiguous:true,error_detail:'timeout'};
+  const f=await fixture({detail:{status:'failed',outputs:[],error:'等待响应超时',generation:call,generation_calls:{items:[call],total:1}}});
+  const screen=await f.service.taskInfo('job');
+  assert.match(screen.querySelector('.task-uncertain').textContent,/重新执行前/);
+  screen.querySelector('.task-recovery-actions [data-task-jump]').click();
+  assert.equal(screen.querySelector('#task-calls').open,true);
+  assert.match(screen.querySelector('#task-calls').textContent,/timeout/);
+  assert.equal(f.requests.some(r=>r.path.endsWith('/retry')),false);
+  const button=f.document.createElement('button');button.dataset.id='job';
+  await f.service.action('log',button);await tick();await tick();
+  assert.equal(f.document.querySelector('.task-details-workspace'),screen);
+  assert.equal(screen.querySelector('[data-task-log]').open,true);
+  assert.match(screen.querySelector('[data-log-content]').textContent,/ACTUAL LOG LINE/);
+  assert.equal(f.requests.filter(r=>r.path.endsWith('/log')).length,1);
+});
 test('all seven editable system templates appear and a rejected save preserves the draft',async()=>{
   const f=await fixture({settingsFail:true});
   f.run("document.querySelector('#app').insertAdjacentHTML('beforeend',StudioUpscalePrompts.settingsHTML())");
@@ -178,6 +259,7 @@ test('asset sheet entry sends its own selected policy and typed requirements',as
   await f.service.action('up-go',button);await tick();
   const req=f.requests.find(r=>r.path==='/api/assets/asset/upscale'&&r.method==='POST');assert.ok(req);
   assert.equal(req.body.upscale_requirements,'SHEET-REQUIREMENT');
+  assert.match(req.body.operation_id,/^[a-f0-9-]{32,36}$/i);
   assert.deepEqual(req.body.upscale_policy,{append_system:true,include_source_context:true});
 });
 
@@ -190,6 +272,7 @@ test('standalone upscale entry sends its own policy and task requirements',async
   await f.service.action('up-start',button);await tick();
   const req=f.requests.find(r=>r.path==='/api/assets/asset/upscale'&&r.method==='POST');assert.ok(req);
   assert.equal(req.body.upscale_requirements,'STANDALONE-REQUIREMENT');
+  assert.match(req.body.operation_id,/^[a-f0-9-]{32,36}$/i);
   assert.deepEqual(req.body.upscale_policy,{append_system:false,include_source_context:true});
 });
 test('preview and actual-call screens display server text and disclosed disabled components',async()=>{

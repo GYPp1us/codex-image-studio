@@ -136,9 +136,8 @@ const StudioPicker=(()=>{
       $('#pk-folders-title',L).textContent=w.folder?'子文件夹':'文件夹';
       $('#pk-folders-count',L).textContent=`${list.length} 个`;
       const html=list.map(f=>{
-        const covers=f.covers||[];
         return `<button type="button" class="pk-folder-card" data-pk="works-folder" data-id="${esc(f.id)}">
-          <span class="pk-folder-cover n${Math.min(3,covers.length)}">${covers.length?covers.slice(0,3).map(cid=>`<img src="/media/${encodeURIComponent(cid)}?thumbnail=1" alt="" loading="lazy" decoding="async">`).join(''):icon(f.template_id?'book':'folder',22)}</span>
+          <span class="pk-folder-cover" aria-hidden="true">${folderCoverImage(f.covers?.[0])}${icon(f.template_id?'book':'folder',22)}</span>
           <span class="pk-folder-info"><b>${esc(f.name)}</b><small>${f.image_count??0} 张</small></span>
         </button>`;
       }).join('');

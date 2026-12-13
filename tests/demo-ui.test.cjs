@@ -54,6 +54,7 @@ async function fixture({unauth=false,failQuick=false,huge=false,delayInfo=null,r
  window.HTMLElement.prototype.setPointerCapture=function(){};window.HTMLElement.prototype.blur=function(){};
  const mediaListeners=[],media={matches:systemReduce,addEventListener:(type,listener)=>{if(type==='change')mediaListeners.push(listener);}};
  const context=vm.createContext({document,window,console,Headers,FormData,AbortController,DOMException,fetch,history,location:{href:'http://fixture/'},navigator:{clipboard:{writeText:async()=>{}},vibrate(){}},localStorage:{getItem:key=>stored.get(key)??(key==='studio_draft'&&legacyDraft?JSON.stringify(legacyDraft):null),setItem:(key,value)=>stored.set(key,value)},matchMedia:query=>query.includes('color-scheme')?{matches:systemDark,addEventListener(){}}:query.includes('min-aspect-ratio')?{matches:false,addEventListener(){}}:media,performance,addEventListener,requestAnimationFrame:fn=>setImmediate(()=>fn(performance.now())),cancelAnimationFrame:clearImmediate,setTimeout(fn,ms){timers.set(++timerId,{fn,ms,at:clock+ms});return timerId;},clearTimeout:id=>timers.delete(id),MutationObserver:window.MutationObserver,getComputedStyle:()=>({opacity:'1',getPropertyValue:()=> '0px'}),StudioImages:{status:async()=>({bytes:0,count:0}),clear:async()=>{}},Image:function(){const image=document.createElement("img");Object.defineProperty(image,"src",{get(){return image.getAttribute("src")||"";},set(value){image.setAttribute("src",value);queueMicrotask(()=>image.onload?.());}});Object.defineProperty(image,"naturalWidth",{value:512});Object.defineProperty(image,"naturalHeight",{value:512});image.decode=()=>Promise.resolve();return image;},devicePixelRatio:1,visualViewport:null});
+ context.crypto=require('node:crypto').webcrypto;
  for(const file of ['tile-geometry.js','studio-tile-editor.js','studio-tile-plans.js','studio-theme.js','studio-layout.js','studio-feedback.js','studio-progress.js','studio-ui.js','studio-chrome.js','studio-zoom.js','studio-native-download.js','studio-download.js','studio-references.js','studio-picker.js','studio-avatar.js','studio-selection.js','studio-tasks.js','studio-upscale-prompts.js','studio-landscape.js','studio-failure-map.js','studio-recovery.js','studio-quick-settings.js','studio-image-provider.js','studio-service.js'])vm.runInContext(fs.readFileSync('static/'+file,'utf8'),context,{filename:file});
  if(skipReady){for(let i=0;i<8;i++)await new Promise(resolve=>setImmediate(resolve));}else await vm.runInContext('studioReady',context);
  return {context,document,requests,stored,emit(name,event={}){eventListeners[name]?.forEach(fn=>fn(event));},advance(ms){clock+=ms;for(const [id,t] of [...timers])if(t.at<=clock){timers.delete(id);t.fn();}},setSystemReduce(value){media.matches=value;mediaListeners.forEach(fn=>fn({matches:value}));},flushTimers(ms){let count=0;for(const [id,t] of [...timers])if(t.ms===ms){count++;timers.delete(id);t.fn();}return count;},run:code=>vm.runInContext(code,context),service:vm.runInContext('StudioService',context),prefs,plan};
@@ -225,7 +226,59 @@ test('a late redraw response leaves a newly opened viewer sheet in place',async(
 test('native-pixel view loads only visible bounded DZI tiles and returns to fit',async()=>{const f=await fixture({huge:true});f.run('openViewer("asset","recent");StudioZoom.toggleNative()');await new Promise(resolve=>setImmediate(resolve));const surface=f.document.querySelector('.zoom-plane');assert.ok(surface);assert.ok(Math.abs(Number(surface.style.transform.match(/scale\(([^)]+)\)/)[1])*390-12000)<.001);const tiles=f.document.querySelectorAll('.native-tiles img');assert.ok(tiles.length>0&&tiles.length<=56);for(const image of tiles)assert.match(image.src,/\/tiles\/14\//);f.run('StudioZoom.fit()');assert.equal(f.document.querySelector('.slide img').style.width,'390px');assert.equal(f.document.querySelectorAll('.native-tiles img').length,0);});
 
 test('late image info cannot replace a panel opened while the request was pending',async()=>{let release;const waiting=new Promise(resolve=>release=resolve),f=await fixture({delayInfo:waiting});const pending=f.service.infoSheet('asset');await new Promise(resolve=>setImmediate(resolve));f.run('openSheet({title:"新的操作",html:"保留当前面板"})');release();await pending;assert.equal(f.document.querySelector('.sheet-head h2').textContent,'新的操作');assert.match(f.document.querySelector('.sheet-body').textContent,/保留当前面板/);});
-test('an accepted generation stays accepted when the subsequent status poll fails',async()=>{const f=await fixture({failSync:true});f.run('S.composer.prompt="山谷"');await f.service.generate();assert.equal(f.requests.filter(r=>r.path==='/api/jobs'&&r.method==='POST').length,1);assert.equal(f.document.querySelector('#gen').classList.contains('done'),true);assert.match(f.document.querySelector('#toast').textContent,/任务已提交/);});
+test('an accepted generation stays accepted when the subsequent status poll fails',async()=>{const f=await fixture({failSync:true});f.run('S.composer.prompt="山谷"');await f.service.generate();assert.equal(f.requests.filter(r=>r.path==='/api/jobs'&&r.method==='POST').length,1);assert.equal(f.document.querySelector('#gen').disabled,false);assert.match(f.document.querySelector('#toast').textContent,/生成任务已入队/);});
+test('timeout, 503 and unusable receipts preserve one operation across reversible draft edits',async()=>{
+ const f=await fixture(),fetch=f.context.fetch,requests=[],btn=f.document.querySelector('#gen');
+ const replies=[null,503,{}, {batch_id:3}, {batch_id:'  '}, {batch_id:'batch'}, {batch_id:'batch'}];
+ f.context.fetch=async(path,opt)=>{
+   if(path.startsWith('/api/jobs/receipts/'))return new Response('{}',{status:404});
+   if(path!=='/api/jobs')return fetch(path,opt);
+   requests.push(JSON.parse(opt.body));const value=replies.shift();
+   if(value===null)return new Promise(()=>{});
+   return new Response(JSON.stringify(value),{status:value===503?503:200});
+ };
+ f.run("S.composer.prompt='first'");
+ const request=f.service.generate();await previewTick();
+ assert.equal(btn.disabled,true);assert.match(btn.textContent,/提交中/);
+ await f.service.generate();assert.equal(requests.length,1);
+ assert.ok(f.flushTimers(45000));await request;
+ for(let i=0;i<5;i++){
+   assert.equal(btn.disabled,false);assert.equal(btn.dataset.submitState,'retry');
+   assert.doesNotMatch(f.document.querySelector('#toast').textContent,/入队/);
+   f.run("S.composer.prompt='second';updateCreate()");assert.equal(btn.textContent,'生成');
+   f.run("S.composer.prompt='first';updateCreate()");assert.equal(btn.textContent,'重试');
+   await f.service.generate();
+ }
+ assert.match(f.document.querySelector('#toast').textContent,/已入队/);
+ assert.equal(new Set(requests.map(v=>v.operation_id)).size,1);
+ assert.match(requests[0].operation_id,/^[a-f0-9-]{32,36}$/i);
+ await f.service.generate();assert.notEqual(requests.at(-1).operation_id,requests[0].operation_id);
+});
+test('late receipt wins over a failed retry, without announcing twice',async()=>{
+ const f=await fixture(),fetch=f.context.fetch,ids=[];
+ let lookup,finish;
+ f.context.fetch=async(path,opt)=>{
+   if(path.startsWith('/api/jobs/receipts/'))return new Promise(resolve=>{lookup=resolve;});
+   if(path!=='/api/jobs')return fetch(path,opt);
+   ids.push(JSON.parse(opt.body).operation_id);
+   if(ids.length===2)await new Promise(resolve=>{finish=resolve;});
+   return new Response('{}',{status:503});
+ };
+ f.run("S.composer.prompt='delayed';let announcements=0;const originalToast=toast;toast=(text,opts)=>{if(text.includes('已入队'))announcements++;originalToast(text,opts)}");
+ await f.service.generate();const retry=f.service.generate();await previewTick();
+ lookup(new Response('{"batch_id":"batch"}'));await previewTick();finish();await retry;
+ assert.equal(ids.length,2);assert.equal(ids[0],ids[1]);assert.equal(f.run('announcements'),1);
+ assert.equal(f.document.querySelector('#gen').textContent,'生成');
+});
+test('a rejected submission stays local, clears on edit, and does not become a retry',async()=>{
+ const f=await fixture(),fetch=f.context.fetch;
+ f.context.fetch=(path,opt)=>path==='/api/jobs'?new Response('{"detail":"请重新登录"}',{status:403}):fetch(path,opt);
+ f.run("S.composer.prompt='invalid'");await f.service.generate();
+ assert.match(f.document.querySelector('.submit-problem').textContent,/重新登录/);
+ assert.equal(f.document.querySelector('#gen').textContent,'生成');
+ f.run("S.composer.prompt='valid';updateCreate()");
+ assert.equal(f.document.querySelector('.submit-problem'),null);
+});
 
 test('the previous UI draft migrates into the demo composer without losing template or options',async()=>{const f=await fixture({legacyDraft:{prompt:"保留的长草稿",refs:['asset'],ratio:'auto',count:4,size:'2048',stitch:16,transparent:true,polish:true,template:{id:'template'}}});assert.equal(f.run('S.composer.prompt'),'保留的长草稿');assert.equal(f.run('S.composer.ratio'),'自动');assert.equal(f.run('S.composer.stitch'),'16×');assert.equal(f.run('S.composer.template'),'template');assert.equal(f.run('S.composer.refs[0]'),'asset');assert.equal(f.run('S.composer.size'),'2K');assert.equal(f.run('S.composer.effort'),'high');});
 
@@ -543,7 +596,8 @@ test('accepted generation waits for older sync then requests a fresh post-write 
  f.flushTimers(2500);await previewTick();assert.equal(reads,1);
  f.run("S.composer.prompt='fresh sync';document.querySelector('#gen').disabled=false");const generate=f.service.generate();for(let i=0;i<3;i++)await previewTick();
  assert.equal(f.requests.filter(r=>r.path==='/api/jobs'&&r.method==='POST').length,1);assert.equal(reads,1);
- release();await generate;assert.ok(reads>=2,'must fetch state after the accepted write');
+ await generate;assert.equal(f.document.querySelector('#gen').disabled,false);
+ release();await previewTick();assert.ok(reads>=2,'must fetch state after the accepted write');
 });
 test('missing draft reference metadata retries after a temporary read failure',async()=>{
  const path='/api/assets/missing-draft/info',savedDraft={composer:{prompt:'保留草稿',refs:['missing-draft']},mode:'gen'},f=await fixture({savedDraft,failOncePaths:[path]});
