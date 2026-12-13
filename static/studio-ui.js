@@ -378,6 +378,15 @@ function worksHTML(){
 }
 const liveIn=cid=>S.batches.filter(b=>b.coll===cid).flatMap(b=>b.tasks).filter(t=>t.status==="queued"||t.status==="running").length;
 const tileHTML=(im,list)=>`<button class="tile${im.fav?" fav":""}"${im.badge?` data-badge="${esc(im.badge)}"`:""} data-act="img" data-id="${im.id}" data-list="${list}" aria-label="${esc(im.name)}"><img loading="lazy" decoding="async" src="${src(im)}" alt="" draggable="false"></button>`;
+// Library folders return ordered IDs, whereas legacy collections return asset objects.
+function folderCoverImage(first, className=""){
+  const url=typeof first==="string" && first ? `/media/${encodeURIComponent(first)}?thumbnail=1` : src(first);
+  return url?`<img data-folder-cover${className?` class="${className}"`:""} src="${esc(url)}" loading="lazy" decoding="async" alt="">`:"";
+}
+// Failed art reveals the existing folder glyph; never fetch a different item in its place.
+document.addEventListener("error",event=>{
+  if(event.target?.matches?.("img[data-folder-cover]"))event.target.remove();
+},true);
 function updateWorks(){
   if(S.worksTab!=="generated"){
     const tab=S.worksTab,items=StudioService.workItems(tab),state=StudioService.workState(tab);
@@ -388,8 +397,8 @@ function updateWorks(){
   syncList($("#recent"),S.images.slice(0,10),i=>i.id,im=>tileHTML(im,"recent"));
   const cs=S.collections;
   $("#coll-count").textContent=`${cs.length} 个`;
-  syncList($("#colls"),cs,c=>c.id,c=>{const ims=c.covers||imagesOf(c.id),live=c.active||0,k=Math.min(3,ims.length);
-    return `<button class="coll" data-act="coll" data-id="${c.id}"><div class="cover n${k}">${ims.slice(0,3).map(i=>`<img src="${src(i)}" alt="">`).join("")}</div><div class="coll-name">${esc(c.name)}</div><div class="coll-meta"><span>${c.image_count??ims.length} 张</span>${live?`<span class="live">${live} 生成中</span>`:""}</div></button>`;});
+  syncList($("#colls"),cs,c=>c.id,c=>{const ims=c.covers||imagesOf(c.id),live=c.active||0;
+    return `<button type="button" class="coll" data-act="coll" data-id="${esc(c.id)}"><div class="cover" aria-hidden="true">${folderCoverImage(ims[0])}${icon(c.template||c.template_id?"book":"folder",24)}</div><div class="coll-name">${esc(c.name)}</div><div class="coll-meta"><span>${c.image_count??ims.length} 张</span>${live?`<span class="live">${live} 生成中</span>`:""}</div></button>`;});
 }
 function collHTML(){const c=coll(S.coll),first=imagesOf(c.id)[0];return `<header class="top coll-top"><button class="icon-btn" data-act="coll-back" aria-label="返回">${icon("back")}</button><div class="hero" id="hero">${first?`<img src="${src(first)}" alt="">`:""}</div><div class="ct"><h1>${esc(c.name)}</h1><span id="coll-sub"></span></div><button class="icon-btn" data-act="coll-more" aria-label="更多">${icon("more")}</button></header><div class="banner-slot"></div>
 <div class="scroll"><div id="live"></div><div class="grid" id="grid"></div><p class="hint">长按图片可收藏、删除或直接执行操作</p></div>`;}

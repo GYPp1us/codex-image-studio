@@ -125,7 +125,12 @@ def children(c, parent, offset, limit, search=""):
             WHERE parent_id IS NULL AND deleted=0 UNION ALL SELECT f.id FROM folders f
             JOIN live l ON l.id=f.parent_id WHERE f.deleted=0) SELECT id FROM live)"""
     total = c.execute("SELECT COUNT(*) FROM folders WHERE " + predicate, args).fetchone()[0]
-    items = [dict(r) for r in c.execute("SELECT * FROM folders WHERE " + predicate +
+    # Count direct, visible children using folders_parent in the same page read.
+    # Artwork totals below deliberately include descendants; neither a cover nor
+    # an artwork count tells a directory disclosure whether it can expand.
+    items = [dict(r) for r in c.execute("""SELECT folders.*,
+        (SELECT COUNT(*) FROM folders AS child WHERE child.parent_id=folders.id
+         AND child.deleted=0) AS child_count FROM folders WHERE """ + predicate +
         " ORDER BY created DESC,id LIMIT ? OFFSET ?", (*args, limit, offset))]
     if not items:
         return items, total
