@@ -1044,7 +1044,7 @@ function animateStep(output,direction){
   if(!RM)output.animate([{transform:`translateY(${direction>0?6:-6}px)`,opacity:.3},{transform:"none",opacity:1}],{duration:D(200),easing:E.emph});
 }
 function paramsSheet(){
-  const layer=openSheet({title:"生成参数",html:paramsBody()});
+  const layer=openSheet({title:"生成参数",html:paramsBody(),cls:"param-sheet"});
   StudioQuickSettings.paintParameters(layer);
 }
 function paramsBody(){
