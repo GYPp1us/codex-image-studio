@@ -234,7 +234,7 @@ function upModeHTML(){const u=S.upc;return `${topBar("创作",modeSeg())}
   <section class="card" id="up-requirements-card"><div class="card-head"><span class="label">任务统一要求</span><span class="muted small">各级一致</span></div><textarea class="input" id="cu-inj" rows="2" maxlength="12000" placeholder="统一细节、材质与画风，留空按原图保真增强">${esc(u.inj)}</textarea>${StudioUpscalePrompts.entry('upscale')}</section>
   <p class="note" data-layout="margin:0 4px">每级逐块补绘并行进行，通过验收才进入下一级；失败会保留已完成的块，可在任务里选块重绘。</p>
 </div>
-<div class="gen-bar"><button class="bp hide" id="bp" data-act="bp"></button><div class="sum static"><span class="st"><b id="sum1"></b><span id="sum2"></span></span></div><button class="gen-btn" id="gen" data-act="up-start"><span class="lab a">开始超分${icon("arrow",18)}</span><span class="lab b">${icon("check",18)}<span id="gen-done">已加入</span></span></button></div>`;}
+<div class="gen-bar"><button class="bp hide" id="bp" data-act="bp"></button><div class="sum static"><span class="st"><b id="sum1"></b><span id="sum2"></span></span></div><button class="gen-btn" id="gen" data-act="up-start"><span class="lab a"><span data-submit-label="开始超分">开始超分</span>${icon("arrow",18)}</span></button></div>`;}
 function planHTML(...args){return StudioService.planHTML(...args);}
 function setHTML(el,h){if(el&&el.dataset.h!==h){if(typeof StudioProgress!=='undefined')StudioProgress.preserve(el,()=>{el.innerHTML=h;});else el.innerHTML=h;el.dataset.h=h;}}
 function syncChannelSlot(){
@@ -280,7 +280,7 @@ function genHTML(){const c=S.composer;return `${topBar("创作",modeSeg())}
 <div class="gen-bar">
   <button class="bp hide" id="bp" data-act="bp"></button>
   <button class="sum" data-act="params"><span class="st"><b id="sum1"></b><span id="sum2"></span></span>${icon("sliders",18)}</button>
-  <button class="gen-btn" id="gen" data-act="generate"><span class="lab a">生成${icon("arrow",18)}</span><span class="lab b">${icon("check",18)}<span id="gen-done">已加入</span></span></button>
+  <button class="gen-btn" id="gen" data-act="generate"><span class="lab a"><span data-submit-label="生成">生成</span>${icon("arrow",18)}</span></button>
 </div>`;}
 function bigrams(s){s=s.replace(/[\s，。,.、·]/g,"");const o=new Set();for(let i=0;i<s.length-1;i++)o.add(s.slice(i,i+2));return o;}
 function similarity(a,b){const A=bigrams(a),B=bigrams(b);if(!A.size||!B.size)return 1;let n=0;A.forEach(x=>B.has(x)&&n++);return n/Math.min(A.size,B.size);}
@@ -341,6 +341,7 @@ function updateCreate(){
   if(typeof StudioQuickSettings!=='undefined')StudioQuickSettings.render();
 }
 function updBp(){
+  StudioService.paintSubmissions();
   const act=S.batches.filter(b=>b.tasks.some(t=>t.status==="queued"||t.status==="running")),bp=$("#bp");
   if(act.length){const n=act.reduce((s,b)=>s+b.tasks.filter(t=>t.status==="queued"||t.status==="running").length,0),b=act[0];
     const h=`<span class="spin"></span><span><b>${n} 项进行中</b>${act.length>1?` · ${act.length} 批`:""}</span>${segBar(act.flatMap(x=>x.tasks.flatMap(units)),48)}<span class="to">${esc(coll(b.coll)?.name||"")}${icon("chevr",14)}</span>`;
@@ -1252,6 +1253,10 @@ app.addEventListener("input",e=>{
   if(e.target.id==="rd-text")rdInput();
 });
 app.addEventListener("change",e=>{if(e.target.dataset.edit)StudioService.editImage(e.target).catch(StudioService.report);});
+// Blurring the prompt before mouseup moves the bar by the navigation height.
+app.addEventListener("mousedown",e=>{
+  if(e.button===0&&document.activeElement?.id==="prompt"&&e.target.closest("#gen"))e.preventDefault();
+});
 app.addEventListener("focusin",e=>{if(e.target.id==="prompt"){app.classList.add("typing");placeToast();}});
 app.addEventListener("focusout",e=>{if(e.target.id==="prompt"){app.classList.remove("typing");placeToast();}});
 
