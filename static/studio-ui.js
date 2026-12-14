@@ -1243,6 +1243,10 @@ app.addEventListener("input",e=>{
   if(e.target.id==="rd-text")rdInput();
 });
 app.addEventListener("change",e=>{if(e.target.dataset.edit)StudioService.editImage(e.target).catch(StudioService.report);});
+// Blurring the prompt before mouseup moves the bar by the navigation height.
+app.addEventListener("mousedown",e=>{
+  if(e.button===0&&document.activeElement?.id==="prompt"&&e.target.closest("#gen"))e.preventDefault();
+});
 app.addEventListener("focusin",e=>{if(e.target.id==="prompt"){app.classList.add("typing");placeToast();}});
 app.addEventListener("focusout",e=>{if(e.target.id==="prompt"){app.classList.remove("typing");placeToast();}});
 
