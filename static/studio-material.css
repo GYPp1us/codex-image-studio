@@ -1,0 +1,93 @@
+/* The app's data-mode selects generation/upscale, not the canvas palette. */
+#app[data-surface="canvas"] {
+  --mat-accent: var(--accent);
+  --mat-control: var(--radius-control, 12px);
+  --mat-radius: var(--radius-card, 16px);
+  --mat-sheet: var(--radius-sheet, 24px);
+  --mat-track: var(--choice-radius, 12px);
+  --mat-inset: var(--choice-inset, 3px);
+  --mat-mode: light;
+  --bg: var(--mat-base);
+  --surface: var(--mat-face);
+  --surface-2: var(--mat-rail);
+  --ink: var(--mat-ink);
+  --ink-2: var(--mat-muted);
+  --ink-3: var(--mat-muted);
+  --line: var(--mat-line);
+  --sage: var(--mat-wash);
+  --sage-ink: var(--mat-active);
+  --on-accent: var(--mat-on);
+  color: var(--ink);
+}
+html[data-theme="dark"] #app[data-surface="canvas"] {
+  --mat-mode: dark;
+  color-scheme: dark;
+}
+/* Keep a clear strip behind the live rail. Overlapping scroll content would
+   otherwise cover a canvas which intentionally sits behind the DOM. */
+#app[data-surface="canvas"]:not(.typing) #page { bottom: var(--tab-h); }
+#app[data-surface="canvas"] #page > * { --tab-h: 0px; }
+#tabbar[data-glass-group] {
+  border-radius: 0;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+#tabbar[data-glass-group="horizontal"] {
+  padding-block: 4px calc(4px + var(--safe-bottom));
+  padding-inline: max(6px,var(--safe-left)) max(6px,var(--safe-right));
+}
+#tabbar[data-glass-group="horizontal"] .tab { justify-content: center; border-radius: 15px; }
+#tabbar[data-glass-group] #tab-ind { display: none; }
+#tabbar[data-glass-group] .tab.active {
+  color: var(--sage-ink);
+  background: var(--sage);
+  box-shadow: none;
+}
+#app [data-glass-group] > button { min-height: 0; }
+#app #set-appearance [data-glass-group] { gap: 0; padding: var(--mat-inset); }
+#app #set-appearance [data-glass-group] button {
+  border-radius: var(--mat-inner);
+  border-color: transparent;
+}
+#app [data-glass-group] > button.on { color: var(--sage-ink); }
+#app [data-glass-group] > .ind { display: none; }
+#app [data-glass-group] > button:focus-visible { outline-offset: -3px; }
+#app [data-glass-group][data-mat-painted],
+#app [data-glass-group][data-mat-painted] > :is(button.on,button.active) {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+}
+#app [data-surface="glass-card"][data-mat-painted]:not(.stale) {
+  background: transparent;
+}
+#app [data-surface="glass-card"][data-mat-painted]:not(.selected,.stale,.lineage-up,.lineage-stale) {
+  border-color: transparent;
+  box-shadow: 0 3px 9px -3px var(--mat-shadow);
+}
+#app .screen[data-surface="glass-sheet"] {
+  border-radius: 0;
+  background: var(--bg);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+#app .sheet[data-surface="glass-sheet"] { isolation: isolate; }
+#app .dir-card[data-surface] { padding: 6px; }
+#app .dir-card[data-surface] .cover { border-radius: calc(var(--mat-radius) - 6px); }
+#app [data-surface="frame"] { padding: 0; }
+#app #prompt[data-surface="inset"] { box-shadow: none; }
+#app [data-surface="inset"]:focus-visible { outline: 2px solid var(--sage-ink); outline-offset: 2px; }
+#app [data-surface="ceramic"][data-primary]:not(:disabled,.done,[aria-busy="true"],[data-submit-state]) {
+  background: var(--mat-active);
+  color: var(--mat-on);
+}
+@media (min-width:600px) and (min-aspect-ratio:4/3) {
+  #app[data-surface="canvas"][data-page="create"][data-mode="gen"] #page > .banner-slot:not(:empty) {
+    padding-inline-end: calc(var(--panel-width, clamp(275px,34%,420px)) + var(--gutter, 0px));
+  }
+  #app[data-surface="canvas"] #landscape-parameters { bottom: 112px; }
+  #app[data-surface="canvas"] #page:has(.gen-bar .bp.hide) #landscape-parameters { bottom: 80px; }
+}
+#material-choice .material-heading { display: flex; align-items: center; gap: 8px; }
+#material-choice a { padding-block: 10px; font-size: 13px; color: var(--sage-ink); }
