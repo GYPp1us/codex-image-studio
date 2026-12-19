@@ -113,9 +113,9 @@ const currentSurface=()=>layers.findLast(layer=>layer.surface);
 function syncSurfaces(){
   const top=currentSurface();
   const rail=top?.type==="screen"&&!top.surface.classList.contains("over-viewer")&&typeof StudioLandscape!=="undefined"&&StudioLandscape.wide();
-  for(const layer of layers){if(layer.surface)layer.surface.inert=layer!==top;}
-  $("#page").inert=!!top&&!(rail&&top.surface.classList.contains("template-inspector"));
-  $("#tabbar").inert=!!top&&!rail;
+  for(const layer of layers){if(layer.surface)StudioLayout.setInert(layer.surface,layer!==top);}
+  StudioLayout.setInert($("#page"),!!top&&!(rail&&top.surface.classList.contains("template-inspector")));
+  StudioLayout.setInert($("#tabbar"),!!top&&!rail);
 }
 function pushLayer(type,close,surface=null){
   if(surface){
@@ -132,7 +132,7 @@ addEventListener("popstate",e=>{
   const depth=e.state?.depth||0;
   while(layers.length>depth){
     const layer=layers.pop();
-    if(layer.surface)layer.surface.inert=true;
+    if(layer.surface)StudioLayout.setInert(layer.surface,true);
     syncSurfaces();
     layer.close();
   }
@@ -205,7 +205,12 @@ function updatePage(){
 const activeTasks=()=>S.batches.flatMap(b=>b.tasks).filter(t=>t.status==="queued"||t.status==="running");
 let lastBadge=-1,badgeHold=0;
 function updateChrome(){
-  $$(".tab").forEach(t=>t.classList.toggle("active",t.dataset.tab===S.tab));
+  // Navigation semantics belong to the application, not its glass indicator.
+  $$("#tabbar .tab").forEach(t=>{
+    const current=t.dataset.tab===S.tab;t.classList.toggle("active",current);
+    if(current){if(t.getAttribute("aria-current")!=="page")t.setAttribute("aria-current","page");}
+    else if(t.hasAttribute("aria-current"))t.removeAttribute("aria-current");
+  });
   const tabs=["create","pipeline","works","queue","templates"];
   const i=Math.max(0,tabs.indexOf(S.tab));$("#tab-ind").style.transform=`translateX(${i*100}%)`;
   const pd=$("#pipe-dot");if(pd&&globalThis.StudioPipeline)pd.hidden=!StudioPipeline.hasStale();
@@ -377,7 +382,7 @@ function worksHTML(){
   return topBar('资产',actions)+worksSegments()+'<div class="scroll">'+content+'</div>';
 }
 const liveIn=cid=>S.batches.filter(b=>b.coll===cid).flatMap(b=>b.tasks).filter(t=>t.status==="queued"||t.status==="running").length;
-const tileHTML=(im,list)=>`<button class="tile${im.fav?" fav":""}"${im.badge?` data-badge="${esc(im.badge)}"`:""} data-act="img" data-id="${im.id}" data-list="${list}" aria-label="${esc(im.name)}"><img loading="lazy" decoding="async" src="${src(im)}" alt="" draggable="false"></button>`;
+const tileHTML=(im,list)=>`<button class="tile${im.fav?" fav":""}"${im.badge?` data-badge="${esc(im.badge)}"`:""} data-act="img" ${S.tab==="works"?'aria-keyshortcuts="Shift+F10"':""} data-id="${im.id}" data-list="${list}" aria-label="${esc(im.name)}"><img loading="lazy" decoding="async" src="${src(im)}" alt="" draggable="false"></button>`;
 function updateWorks(){
   if(S.worksTab!=="generated"){
     const tab=S.worksTab,items=StudioService.workItems(tab),state=StudioService.workState(tab);
@@ -477,7 +482,10 @@ function updateQueue(){
 function tplsHTML(){return `${topBar("模板",`<button class="ghost-btn" data-act="tpl-new">${icon("plus",16)}新建</button>`)}<div class="scroll"><div id="tpls"></div></div>`;}
 function updateTpls(){
   syncList($("#tpls"),S.templates,t=>t.id,t=>{const c=S.collections.find(x=>x.template===t.id),ims=c?imagesOf(c.id):[];
-    return `<button class="tpl${S.templateFocus===t.id?" inspected":""}" data-act="tpl" data-id="${t.id}"><span class="tpl-cover">${ims[0]?`<img src="${src(ims[0])}" alt="">`:""}</span><span class="tpl-body"><b>${esc(t.name)}</b><span class="ex">${esc(t.text)}</span><span class="chips"><span class="chip">${t.refs} 张参考</span><span class="chip">${c?.image_count??ims.length} 张作品</span></span></span></button>`;});
+    // Folder-backed workspaces may open Templates without a collection snapshot.
+    // A reference thumbnail still identifies the recipe without pretending it is output.
+    const cover=ims[0]||t.raw?.references?.find(a=>src(a));
+    return `<button class="tpl${S.templateFocus===t.id?" inspected":""}" data-act="tpl" data-id="${t.id}"><span class="tpl-cover">${cover?`<img src="${esc(src(cover))}" alt="" loading="lazy" decoding="async">`:icon("book",20)}</span><span class="tpl-body"><b>${esc(t.name)}</b><span class="ex">${esc(t.text)}</span><span class="chips"><span class="chip">${t.refs} 张参考</span>${Number.isInteger(c?.image_count)?`<span class="chip">${c.image_count} 张作品</span>`:""}</span></span></button>`;});
 }
 
 /* ================= navigation ================= */
@@ -486,8 +494,12 @@ function go(tab){
   if(tab===S.tab){if(tab==="works"&&S.coll)back();else $("#page .scroll")?.scrollTo({top:0,behavior:RM?"auto":"smooth"});return Promise.resolve();}
   const previous=S.tab;
   const show=()=>{S.tab=tab;renderPage();if(tab==="pipeline"&&globalThis.StudioPipeline)StudioPipeline.load().catch(StudioService.report);if(tab==="templates"&&globalThis.StudioFolders)StudioService.ensureTemplates().catch(StudioService.report);if(tab==="queue"&&globalThis.StudioFolders)StudioService.refreshTasks().catch(StudioService.report);};
-  if(globalThis.StudioFolders&&(previous==='works'||tab==='works')){
-    if(StudioFolders.active())StudioFolders.saveAnchor();
+  const folderJump=globalThis.StudioFolders&&(previous==='works'||tab==='works');
+  if(folderJump&&StudioFolders.active())StudioFolders.saveAnchor();
+  if(folderJump||globalThis.StudioGlass){
+    // The actual route and aria-current must never wait for a compositor
+    // snapshot of nested glass. Reuse the existing live-content entrance;
+    // the optical rail already preserves continuity at the tab itself.
     const tabs=['create','pipeline','works','queue','templates'];
     worksTransition(Math.sign(tabs.indexOf(tab)-tabs.indexOf(previous)),show);
     return Promise.resolve();
@@ -513,24 +525,81 @@ function closeColl(){
 }
 
 /* ================= sheets ================= */
-function openSheet({title,html,cls="",onMount,stack=false}){
+const sheetFocus=new WeakMap();
+function installSurfaceFocus(layer,sheet,opener,{
+  current,initial,resolveOpener=()=>opener,allowEscape=()=>true,beforeKey=()=>{},
+}){
+  const focus=el=>{
+    if(!el?.isConnected||el.closest('[inert],[hidden]'))return false;
+    try{el.focus({preventScroll:true});}catch{el.focus?.();}
+    return document.activeElement===el;
+  };
+  const focusable=()=>{
+    const query='button:not([disabled]),a[href],input:not([disabled]):not([type="hidden"]),textarea:not([disabled]),select:not([disabled]),[contenteditable="true"],[tabindex]';
+    return [...sheet.querySelectorAll(query)].filter(el=>el.tabIndex>=0&&!el.closest('[inert],[hidden],[aria-hidden="true"]')&&el.getClientRects?.().length&&getComputedStyle(el).visibility==='visible');
+  };
+  function enter(){
+    if(!current()||sheet.contains(document.activeElement))return;
+    const close=sheet.querySelector(initial);
+    if(!focus(close))focus(sheet); // do not summon a phone keyboard on entry
+  }
+  function key(event){
+    if(event.defaultPrevented||event.isComposing||event.keyCode===229||!current())return;
+    beforeKey(event);
+    if(event.key==='Escape'&&!event.repeat&&allowEscape(event)){
+      event.preventDefault();back();return;
+    }
+    if(event.key!=='Tab'||event.ctrlKey||event.altKey||event.metaKey)return;
+    const available=focusable(),i=available.indexOf(document.activeElement);
+    if(available.length&&((event.shiftKey&&i<=0)||(!event.shiftKey&&i===available.length-1))){
+      event.preventDefault();focus(event.shiftKey?available.at(-1):available[0]);
+    }else if(!available.length){event.preventDefault();focus(sheet);}
+  }
+  layer.addEventListener('keydown',key);
+  const detach=()=>layer.removeEventListener('keydown',key);
+  const restore=()=>{
+    detach();
+    const active=document.activeElement;
+    if(active&&active!==document.body&&active!==document.documentElement&&!layer.contains(active))return;
+    const target=resolveOpener();
+    if(target&&target!==document.body&&target!==document.documentElement)focus(target);
+  };
+  return {enter,restore,detach};
+}
+function installSheetFocus(layer,sheet,opener,resolveOpener){
+  const handle=installSurfaceFocus(layer,sheet,opener,{
+    resolveOpener,current:()=>topSheet()===layer&&!layer.inert,initial:'button[data-act="sheet-close"]',
+    beforeKey:event=>{
+      if((event.key==='Enter'||event.key===' '||event.key==='Tab')&&
+        !event.altKey&&!event.ctrlKey&&!event.metaKey)globalThis.StudioGlass?.settleEntry?.(layer);
+    },
+  });
+  sheetFocus.set(layer,handle);return handle;
+}
+function openSheet({title,html,cls="",onMount,stack=false,returnFocus}){
+  const opener=document.activeElement;
+  const name=title||opener?.getAttribute?.("aria-label")||"工作台选项";
   const existing=!stack&&layers.at(-1)?.type==="sheet"&&topSheet();
-  if(existing){const sh=$(".sheet",existing);sh.className="sheet "+cls;sh.setAttribute("aria-label",title||"");delete existing.dataset.upSource;swapSheet(existing,title||"",html,onMount);placeToast();return existing;}
+  if(existing){const sh=$(".sheet",existing);sh.className="sheet "+cls;sh.setAttribute("aria-label",title||sh.getAttribute("aria-label")||name);delete existing.dataset.upSource;swapSheet(existing,title||"",html,onMount);sheetFocus.get(existing)?.enter();placeToast();return existing;}
 
   const L=document.createElement("div");L.className="sheet-layer";
-  L.dataset.revision="1";L.innerHTML=`<div class="scrim" data-act="sheet-close"></div><section class="sheet ${cls}" role="dialog" aria-modal="true" aria-label="${esc(title||"")}"><div class="grab"><i></i></div>${title?`<header class="sheet-head"><h2>${esc(title)}</h2><button class="icon-btn" data-act="sheet-close" aria-label="关闭">${icon("x",20)}</button></header>`:""}<div class="sheet-body">${html}</div></section>`;
+  L.dataset.revision="1";L.innerHTML=`<div class="scrim" data-act="sheet-close"></div><section class="sheet ${cls}" role="dialog" aria-modal="true" aria-label="${esc(name)}" tabindex="-1"><div class="grab"><i></i></div>${title?`<header class="sheet-head"><h2>${esc(title)}</h2><button class="icon-btn" data-act="sheet-close" aria-label="关闭">${icon("x",20)}</button></header>`:""}<div class="sheet-body">${html}</div></section>`;
   $("#layers").append(L);hydrateIcons(L);
   const sh=$(".sheet",L),scr=$(".scrim",L);
   scr.animate([{opacity:0},{opacity:1}],{duration:D(220),easing:E.std});
   const wide=typeof StudioLandscape!=='undefined'&&StudioLandscape.wide();
-  sh.animate(wide?[{opacity:0,transform:'translateX(24px) scale(.98)'},{opacity:1,transform:'none'}]:[{transform:"translateY(100%)"},{transform:"translateY(0)"}],{duration:D(wide?280:360),easing:E.emph});
-  dragDismiss(L);pushLayer("sheet",()=>dismissSheet(L),L);onMount&&onMount(L);placeToast();return L;
+  if(!globalThis.StudioGlass?.enter(L,back)){
+    sh.animate(wide?[{opacity:0,transform:'translateX(24px) scale(.98)'},{opacity:1,transform:'none'}]:[{transform:"translateY(100%)"},{transform:"translateY(0)"}],{duration:D(wide?280:360),easing:E.emph});
+    dragDismiss(L);
+  }
+  pushLayer("sheet",()=>dismissSheet(L),L);onMount&&onMount(L);installSheetFocus(L,sh,opener,returnFocus).enter();placeToast();return L;
 }
 function dismissSheet(L){
+  sheetFocus.get(L)?.restore();sheetFocus.delete(L);
   L.cleanup?.();L.cleanup=null;L.onclick=null;const sh=$(".sheet",L),scr=$(".scrim",L),y=parseFloat(L.dataset.y||0);L.style.pointerEvents="none";
   const wide=typeof StudioLandscape!=='undefined'&&StudioLandscape.wide();
-  sh.animate(wide?[{opacity:1,transform:'none'},{opacity:0,transform:'translateX(24px) scale(.98)'}]:[{transform:`translateY(${y}px)`},{transform:`translateY(${sh.offsetHeight+20}px)`}],{duration:D(220),easing:E.exit,fill:"forwards"});
-  scr.animate([{opacity:getComputedStyle(scr).opacity},{opacity:0}],{duration:D(220),fill:"forwards"}).finished.then(()=>{L.remove();placeToast();});
+  if(!globalThis.StudioGlass?.leave(L))sh.animate(wide?[{opacity:1,transform:'none'},{opacity:0,transform:'translateX(24px) scale(.98)'}]:[{transform:`translateY(${y}px)`},{transform:`translateY(${sh.offsetHeight+20}px)`}],{duration:D(220),easing:E.exit,fill:"forwards"});
+  scr.animate([{opacity:getComputedStyle(scr).opacity},{opacity:0}],{duration:D(220),fill:"forwards"}).finished.then(()=>{L.remove();StudioLayout.setInert(L,false);placeToast();});
 }
 function swapSheet(L,title,html,onMount){
   L.cleanup?.();L.cleanup=null;L.onclick=null;
@@ -547,8 +616,8 @@ function dragDismiss(L){
   const start=e=>{if(e.target.closest("button"))return;d={y:e.clientY,t:performance.now(),dy:0};sh.setPointerCapture(e.pointerId);};
   sh.addEventListener("pointerdown",e=>{if(e.target.closest(".grab,.sheet-head"))start(e);});
   sh.addEventListener("pointermove",e=>{if(!d)return;let dy=(e.clientY-d.y)/sc();dy=dy<0?dy*.2:dy;d.dy=dy;sh.style.transform=`translateY(${dy}px)`;scr.style.opacity=String(1-Math.max(0,dy)/(sh.offsetHeight*1.4));});
-  const end=()=>{if(!d)return;const v=d.dy/(performance.now()-d.t);
-    if(d.dy>110||(v>.6&&d.dy>30)){L.dataset.y=d.dy;sh.style.transform="";back();}
+  const end=e=>{if(!d)return;const v=d.dy/(performance.now()-d.t);
+    if(e.type==="pointerup"&&(d.dy>110||(v>.6&&d.dy>30))){L.dataset.y=d.dy;sh.style.transform="";back();}
     else{sh.animate([{transform:`translateY(${d.dy}px)`},{transform:"translateY(0)"}],{duration:D(260),easing:E.emph});sh.style.transform="";scr.style.opacity="";}d=null;};
   sh.addEventListener("pointerup",end);sh.addEventListener("pointercancel",end);
 }
@@ -612,11 +681,11 @@ const viewerMenuButtons=$$(".v-info,.v-more",viewerHeader),viewerReferenceAction
 const viewerSurfaces=[vbg,$(".v-sidebar",vw),viewerHeader,viewerActions,viewerQuick,viewerReferenceActions,viewerRedraw].filter(Boolean);
 function syncViewerControls(){
   const hidden=vw.classList.contains("chrome-off"),redraw=vw.classList.contains("redraw");
-  viewerHeader.inert=hidden;
-  viewerActions.inert=viewerQuick.inert=hidden||redraw;
-  viewerRedraw.inert=!redraw;
-  for(const button of viewerMenuButtons)button.inert=redraw;
-  viewerReferenceActions.inert=hidden&&!(typeof StudioLandscape!=="undefined"&&StudioLandscape.wide());
+  StudioLayout.setInert(viewerHeader,hidden);
+  for(const section of [viewerActions,viewerQuick])StudioLayout.setInert(section,hidden||redraw);
+  StudioLayout.setInert(viewerRedraw,!redraw);
+  for(const button of viewerMenuButtons)StudioLayout.setInert(button,redraw);
+  StudioLayout.setInert(viewerReferenceActions,hidden&&!(typeof StudioLandscape!=="undefined"&&StudioLandscape.wide()));
 }
 new MutationObserver(syncViewerControls).observe(vw,{attributes:true,attributeFilter:["class"]});
 function listFor(kind,id){
@@ -853,12 +922,25 @@ addEventListener("resize",retargetViewerMotion);
 globalThis.visualViewport?.addEventListener("resize",retargetViewerMotion);
 document.addEventListener("fullscreenchange",retargetViewerMotion);
 document.addEventListener("webkitfullscreenchange",retargetViewerMotion);
+let viewerFocus=null;
 function openViewer(id,listKind,opts={}){
   if(V.open||!img(id))return;
   pageTransition?.skipTransition?.();
+  const opener=opts.trigger||document.activeElement;
+  const refBox=opener?.closest?.('[data-ref-id]')?.parentElement;
+  const resolveOpener=()=>{
+    if(opener?.isConnected&&!opener.closest?.('[hidden],[inert]'))return opener;
+    const rebuilt=opts.resolveTrigger?.();
+    if(rebuilt?.isConnected&&!rebuilt.closest('[inert],[hidden]'))return rebuilt;
+    if(refBox?.isConnected){
+      const match=[...refBox.querySelectorAll('[data-reference="view"]')].find(el=>el.dataset.id===id);
+      if(match)return match;
+    }
+    return viewerSource(id)?.closest?.('button,a[href],[tabindex="0"]')||null;
+  };
   const generation=++V.gen,list=opts.ids||listFor(listKind,id);
   V.reference=opts.reference?opts:null;V.list=list.includes(id)?list:[id];V.i=V.list.indexOf(id);V.open=true;
-  V.source={id,image:opts.trigger?.querySelector("img")||viewerSource(id)};
+  V.source={id,image:opts.sourceImage||opts.trigger?.querySelector("img")||viewerSource(id)};
   const source=viewerSource(id,V.source);
   const from=RM?null:visibleViewerSource(source);
   const backdropFrom=V.motion?.closing?getComputedStyle(vbg).opacity:0;
@@ -871,11 +953,21 @@ function openViewer(id,listKind,opts={}){
   const displayed=cur.getAttribute('src');
   if(from&&displayed?.startsWith('data:image/'))from.url=displayed;
   runViewerMotion({visual:cur,source,flight:from,target:{bounds:rectOf(cur),radius:3},duration:D(from?380:260),backdropFrom});
-  pushLayer("viewer",closeViewer,vw);placeToast();
+  pushLayer("viewer",closeViewer,vw);
+  viewerFocus=installSurfaceFocus(vw,vw,opener,{
+    current:()=>V.open&&currentSurface()?.surface===vw&&!vw.inert,
+    initial:'[data-act="v-back"]',resolveOpener,
+    allowEscape:()=>!document.fullscreenElement&&!document.webkitFullscreenElement,
+    beforeKey:event=>{if(event.key==="Tab")vw.classList.remove("chrome-off");},
+  });viewerFocus.enter();placeToast();
   if(opts.redraw)setTimeout(()=>{if(V.open&&V.gen===generation&&currentSurface()?.surface===vw)enterRedraw();},D(420));
 }
 function closeViewer(){
   if(!V.open)return;
+  const returnFocus=viewerFocus;viewerFocus=null;
+  // This element is reused. Even if a new viewer interrupts the exit motion,
+  // the previous lifecycle must never consume a second Escape or Tab event.
+  returnFocus?.detach();
   vw.classList.add("viewer-closing");
   clearViewerTap();cancelViewerDrag();finishSlide?.();exitRedraw();suspendViewerImages();V.open=false;
   const id=V.list[V.i],cur=curImg(),zoomed=StudioZoom.isZoomed(),visual=StudioZoom.stop()||cur;
@@ -890,6 +982,7 @@ function closeViewer(){
     vw.classList.remove("open","reference-preview","reference-readonly","viewer-closing");V.reference=null;V.source=null;
     app.classList.remove("dark-sb");StudioChrome.leaveViewer();StudioZoom.reset();clearViewerImages();placeToast();
     if($("#page .top")&&!topScreen())refresh();
+    returnFocus?.restore();
   }});
 }
 let finishSlide=null,viewerFrame=null,tapTimer=null,lastTap=null;
@@ -1181,8 +1274,10 @@ app.addEventListener("click",async e=>{
     case"fx-showok":FX.showOk=!FX.showOk;FX.page=0;fxRender();break;
     case"fx-page":FX.page=(FX.page||0)+Number(a.dataset.d);fxRender();$('#fx-list',topScreen())?.scrollIntoView({block:'start',behavior:RM?'auto':'smooth'});break;
     case"fx-repair-system":FX.appendSystem=!FX.appendSystem;$('#fx-repair-system-sw',topScreen()).classList.toggle('on',FX.appendSystem);break;
-    case"fx-cmp-close":FX.cmp=null;fxRender();break;
-    case"fx-side":{FX.side=a.dataset.v;const c=$(".cmp",topScreen());c.classList.toggle("side-input",FX.side==="input");c.classList.toggle("side-output",FX.side==="output");$$('[data-act="fx-side"]',topScreen()).forEach(x=>x.classList.toggle("on",x===a));$("#cmp-tag").textContent=FX.side==="input"?"输入（含重叠）":"模型原始返回";break;}
+    case"fx-cmp-close":{const id=FX.cmp,screen=topScreen();FX.cmp=null;fxRender(screen);
+      const source=$$('[data-act="fx-cmp"]',screen).find(b=>Number(b.dataset.i)===id);
+      if(source){source.focus({preventScroll:true});revealFailureControl(source,"nearest");}break;}
+    case"fx-side":{FX.side=a.dataset.v;const c=$(".cmp",topScreen());c.classList.toggle("side-input",FX.side==="input");c.classList.toggle("side-output",FX.side==="output");$$('[data-act="fx-side"]',topScreen()).forEach(x=>{x.classList.toggle("on",x===a);x.setAttribute("aria-pressed",String(x===a));});$("#cmp-tag").textContent=FX.side==="input"?"输入（含重叠）":"模型原始返回";break;}
     case"fx-latest":$("#fx-latest-sw").classList.toggle("on");FX.latest=!FX.latest;break;
     case"fx-cc":openSettings("set-queue");break;
     case"me":meSheet();break;
@@ -1243,8 +1338,38 @@ app.addEventListener("input",e=>{
   if(e.target.id==="rd-text")rdInput();
 });
 app.addEventListener("change",e=>{if(e.target.dataset.edit)StudioService.editImage(e.target).catch(StudioService.report);});
+// A pressed dock must remain under the pointer until the browser dispatches
+// its own click. Blurring the editor otherwise raises this bar by one tab bar
+// between pointerdown and pointerup. Never manufacture a click or submit.
+let composerDockContact=null,composerDockTimer=0;
+function releaseComposerDock(contact=composerDockContact){
+  if(!contact||composerDockContact!==contact)return;
+  clearTimeout(composerDockTimer);composerDockTimer=0;composerDockContact=null;
+  if(document.activeElement?.id!=="prompt"&&app.classList.contains("typing")){
+    app.classList.remove("typing");placeToast();
+  }
+}
+app.addEventListener("pointerdown",e=>{
+  if(e.button!==0||e.isPrimary===false||document.activeElement?.id!=="prompt"||
+    !e.target.closest?.(".gen-bar"))return;
+  clearTimeout(composerDockTimer);composerDockTimer=0;
+  composerDockContact={id:e.pointerId};
+},{capture:true,passive:true});
+document.addEventListener("pointerup",e=>{
+  const contact=composerDockContact;if(!contact||e.pointerId!==contact.id)return;
+  // A release outside the control has no click. Allow a delayed compatibility
+  // click for touch, then restore normal layout even if the gesture was abandoned.
+  clearTimeout(composerDockTimer);composerDockTimer=setTimeout(()=>releaseComposerDock(contact),420);
+},{capture:true,passive:true});
+document.addEventListener("click",()=>{
+  const contact=composerDockContact;if(!contact)return;
+  clearTimeout(composerDockTimer);composerDockTimer=setTimeout(()=>releaseComposerDock(contact),0);
+},true);
+document.addEventListener("pointercancel",e=>{if(composerDockContact?.id===e.pointerId)releaseComposerDock();},true);
+addEventListener("blur",()=>releaseComposerDock());addEventListener("pagehide",()=>releaseComposerDock());
+document.addEventListener("visibilitychange",()=>{if(document.hidden)releaseComposerDock()});
 app.addEventListener("focusin",e=>{if(e.target.id==="prompt"){app.classList.add("typing");placeToast();}});
-app.addEventListener("focusout",e=>{if(e.target.id==="prompt"){app.classList.remove("typing");placeToast();}});
+app.addEventListener("focusout",e=>{if(e.target.id==="prompt"&&!composerDockContact){app.classList.remove("typing");placeToast();}});
 
 
 /* ================= quick edit ================= */
@@ -1362,6 +1487,19 @@ function injEditor(){
 const FX={bid:null,sel:new Set(),pane:"affine",cmp:null,side:"output",showOk:false,latest:true};
 function fxTask(){return FX.task;}
 const PANE_CAP={source:"仅放大显示，比较原始几何",raw:"按目标大小直接拼接：观察内容偏移与接缝",affine:"红色＝缺失；橙框＝低可信或偏移块"};
+// Reveal a diagnostic selection in the failure workspace itself. Native
+// smooth document scrolling can silently stay on a detached repair-row button
+// in mobile WebKit. This detail should be visible on the initiating action;
+// a late server reply must not steal a second scroll or a new focus.
+function revealFailureControl(node,placement="start"){
+  const scroll=node?.closest?.(".fx-scroll");
+  if(!scroll)return;
+  const a=node.getBoundingClientRect(),b=scroll.getBoundingClientRect();
+  const limit=scroll.closest(".fail-screen")?.querySelector(".fx-bar")?.getBoundingClientRect().top;
+  const bottom=Math.min(b.bottom,Number.isFinite(limit)&&limit>b.top?limit:b.bottom)-10;
+  const delta=placement==="start"||a.top<b.top+10?a.top-b.top-10:a.bottom>bottom?a.bottom-bottom:0;
+  if(Math.abs(delta)>.5)scroll.scrollTop=Math.max(0,scroll.scrollTop+delta);
+}
 function fxView(...args){return StudioService.fxView(...args);}
 function fxRow(x){return `<div class="fx-row${FX.sel.has(x.i)?" on":""}" data-i="${x.i}"><button class="fx-ck" data-act="fx-tile" data-i="${x.i}" aria-label="选择第 ${x.i+1} 块">${icon("check",13)}</button><span class="fx-n">#${x.i+1}</span><span class="fx-t"><b class="st-${x.state}">${TSTATE[x.state]}</b><small>${esc(x.reason||"配准与接缝正常，可复用")}</small></span><button class="link-btn" data-act="fx-cmp" data-i="${x.i}">对比</button></div>`;}
 function fxRender(el=topScreen()){

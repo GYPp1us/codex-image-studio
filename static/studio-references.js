@@ -19,6 +19,10 @@ const StudioReferences=(()=>{
       const order=others.map(el=>el.dataset.refId),i=next?order.indexOf(next.dataset.refId):order.length;order.splice(i,0,d.id);
       if(order.join()===d.order.join())return;
       const before=new Map(others.map(el=>[el,el.getBoundingClientRect().left]));box.insertBefore(d.el,next||box.querySelector('.ref-add'));d.order=order;
+      // The lifted copy is the visible object under the finger. Show its live
+      // destination, not the old ordinal duplicated by its new neighbour.
+      const liftedNumber=d.ghost?.querySelector('.ref-number');
+      if(liftedNumber)liftedNumber.textContent=String(i+1);
       order.forEach((id,index)=>{const el=box.querySelector(`[data-ref-id="${id}"]`),number=el?.querySelector('.ref-number'),view=el?.querySelector('.ref-preview'),image=view?.querySelector('img');if(number)number.textContent=String(index+1);if(view)view.setAttribute('aria-label',`放大参考图 ${index+1}；长按或 Alt 加左右键排序`);if(image)image.alt=`参考图 ${index+1}`;});
       for(const el of others){const dx=before.get(el)-el.getBoundingClientRect().left;if(dx){el.getAnimations().forEach(a=>a.cancel());el.animate([{transform:`translateX(${dx}px)`},{transform:'none'}],{duration:D(180),easing:E.emph});}}
     };
@@ -40,20 +44,27 @@ const StudioReferences=(()=>{
       d.el.classList.remove('reference-pressing','reference-dragging');box.classList.remove('reference-ordering');
       if(d.active){
         b.suppressUntil=performance.now()+650;
-        if(box.hasPointerCapture?.(d.pointer))box.releasePointerCapture(d.pointer);
+        StudioLayout.releasePointer(box,d.pointer);
         const target=d.el.getBoundingClientRect(),ghost=d.ghost;
         if(!discard&&ghost?.isConnected&&!RM){const animation=ghost.animate([{transform:ghost.style.transform},{transform:`translate3d(${target.left-d.left}px,${target.top-d.top}px,0) scale(1)`}],{duration:D(180),easing:E.emph,fill:'forwards'});animation.finished.catch(()=>{}).finally(()=>ghost.remove());}else ghost?.remove();
         if(!discard)b.options.write(d.order);
       }
       render(box,b.options);
     }
-    const cancel=()=>finish(true);
+    const cancel=reason=>{
+      const id=b.press?.id,restore=reason==='escape'&&id;
+      if(restore)b.suppressUntil=performance.now()+650;
+      finish(true);
+      if(restore&&(document.activeElement===document.body||box.contains(document.activeElement)))
+        box.querySelector(`[data-ref-id="${id}"] .ref-preview`)?.focus({preventScroll:true});
+    };
     function activate(){
       const d=b.press;if(!d||!box.isConnected||!d.el.isConnected)return cancel();
+      if(!StudioLayout.claimPointer(box,d.pointer))return cancel();
       const r=d.el.getBoundingClientRect();d.left=r.left;d.top=r.top;d.width=r.width;d.dx=0;d.active=true;
-      const ghost=d.el.cloneNode(true);ghost.classList.add('reference-drag-ghost');ghost.classList.remove('reference-pressing');ghost.setAttribute('aria-hidden','true');
+      const ghost=StudioLayout.dragPreview(d.el);ghost.classList.add('reference-drag-ghost');ghost.classList.remove('reference-pressing');ghost.setAttribute('aria-hidden','true');
       Object.assign(ghost.style,{left:r.left+'px',top:r.top+'px',width:r.width+'px',height:r.height+'px',transform:'translate3d(0,0,0) scale(1.04)'});document.body.append(ghost);d.ghost=ghost;
-      d.el.classList.remove('reference-pressing');d.el.classList.add('reference-dragging');box.classList.add('reference-ordering');box.setPointerCapture?.(d.pointer);
+      d.el.classList.remove('reference-pressing');d.el.classList.add('reference-dragging');box.classList.add('reference-ordering');
       navigator.vibrate?.(8);schedule();
     }
     box.addEventListener('pointerdown',e=>{
@@ -73,17 +84,23 @@ const StudioReferences=(()=>{
       const target=e.target.closest('[data-reference]');if(!target)return;e.preventDefault();e.stopPropagation();
       if(performance.now()<b.suppressUntil)return;
       if(target.dataset.reference==='add')b.options.add();
-      if(target.dataset.reference==='view')openViewer(target.dataset.id,null,{reference:true,ids:[...b.options.read()]});
+      if(target.dataset.reference==='view')openViewer(target.dataset.id,null,{trigger:target,reference:true,ids:[...b.options.read()]});
       if(target.dataset.reference==='remove')b.options.write(b.options.read().filter(id=>id!==target.dataset.id));
     });
     box.addEventListener('keydown',e=>{
-      if(e.key==='Escape'&&b.press){e.preventDefault();cancel();return;}
       const view=e.target.closest('[data-reference="view"]');if(!view||!e.altKey||!['ArrowLeft','ArrowRight'].includes(e.key))return;
       e.preventDefault();const ids=[...b.options.read()],i=ids.indexOf(view.dataset.id),j=clamp(i+(e.key==='ArrowLeft'?-1:1),0,ids.length-1);
       if(i!==j){[ids[i],ids[j]]=[ids[j],ids[i]];b.options.write(ids);box.querySelector(`[data-ref-id="${view.dataset.id}"] .ref-preview`)?.focus();toast(`已移到第 ${j+1} 张`);}
     });
   }
   const cancelAll=()=>{for(const cancel of [...cancellations])cancel();};
+  // Reparenting a keyed tile can move keyboard focus to body while the
+  // pointer stays captured. Escape still belongs to the live drag.
+  document.addEventListener('keydown',event=>{
+    if(event.key!=='Escape'||!cancellations.size)return;
+    event.preventDefault();event.stopPropagation();
+    for(const cancel of [...cancellations])cancel('escape');
+  },true);
   document.addEventListener('pointerup',cancelAll);document.addEventListener('pointercancel',cancelAll);
   addEventListener('resize',cancelAll);document.addEventListener('visibilitychange',()=>{if(document.hidden)cancelAll();});
   return {render,cancel:cancelAll};

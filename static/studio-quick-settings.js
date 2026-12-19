@@ -135,6 +135,32 @@ const StudioQuickSettings=(()=>{
     if(pin.key==='polish'||pin.key==='transparent')return !!params?.[pin.key];
     return draftValue(pin);
   }
+  // Mark only actual clipped edges. No persistent observer per list item,
+  // no polling and no hint once the last shortcut is fully visible.
+  let edgeFrame=0;
+  const dirtyStrips=new Set();
+  function syncEdges(box){
+    if(!box?.isConnected)return;
+    let left=false,right=false;
+    if(box.clientWidth>0&&box.scrollWidth>box.clientWidth+1&&box.firstElementChild){
+      const clip=box.getBoundingClientRect(),first=box.firstElementChild.getBoundingClientRect(),last=box.lastElementChild.getBoundingClientRect();
+      // Physical bounds keep this correct in RTL, zoomed shells and vertical rails.
+      left=Math.min(first.left,last.left)<clip.left-1;
+      right=Math.max(first.right,last.right)>clip.right+1;
+    }
+    box.toggleAttribute('data-cut-left',left);box.toggleAttribute('data-cut-right',right);
+  }
+  function queueEdges(box){
+    if(!box?.isConnected)return;
+    dirtyStrips.add(box);
+    if(!edgeFrame)edgeFrame=requestAnimationFrame(()=>{
+      edgeFrame=0;for(const strip of dirtyStrips)syncEdges(strip);dirtyStrips.clear();
+    });
+  }
+  const recheckEdges=()=>document.querySelectorAll('.quick-strip').forEach(queueEdges);
+  document.addEventListener('scroll',event=>{if(event.target?.classList?.contains('quick-strip'))queueEdges(event.target);},{capture:true,passive:true});
+  addEventListener('resize',recheckEdges,{passive:true});
+  document.fonts?.ready?.then(recheckEdges);
   function renderStepBar(box,ctx){
     if(!box||!ctx)return;
     box.dataset.quickScope='pipeline';
@@ -167,7 +193,7 @@ const StudioQuickSettings=(()=>{
       if(inc)inc.disabled=!enabled||value>=max;
       unit.classList.toggle('quick-unavailable',!enabled);
     }
-    box.scrollLeft=scroll;
+    box.scrollLeft=scroll;queueEdges(box);
   }
   function applyStepPin(box,pin){
     const hook=stepHooks.get(box);if(!hook)return;
@@ -205,7 +231,7 @@ const StudioQuickSettings=(()=>{
         $('[data-quick-step="1"]',unit).disabled=!enabled||value>=max;
         unit.classList.toggle('quick-unavailable',!enabled);
       }
-      box.scrollLeft=scroll;
+      box.scrollLeft=scroll;queueEdges(box);
     }
     paintSaving();
     paintParameters();
@@ -342,7 +368,7 @@ const StudioQuickSettings=(()=>{
     if(!cancel&&held.ghost){cancelAnimationFrame(frame);frame=0;drag();if(press!==held)return;}
     press=null;clearTimeout(held.timer);cancelAnimationFrame(frame);frame=0;
     (held.unit||held.button).classList.remove('quick-holding','quick-dragging');held.box?.classList.remove('quick-ordering');
-    if(held.box?.hasPointerCapture?.(held.pointer))held.box.releasePointerCapture(held.pointer);
+    StudioLayout.releasePointer(held.box,held.pointer);
     if(held.fired)suppress={button:held.unit||held.button,until:performance.now()+650};
     if(held.ghost){
       const target=held.unit.getBoundingClientRect(),moved=Math.abs(held.x-held.startX)>SLOP;
@@ -366,7 +392,10 @@ const StudioQuickSettings=(()=>{
     const dx=clamp(held.x-held.startX,box.left-held.left-held.width*.25,box.right-held.left-held.width*.75);
     held.ghost.style.transform=`translate3d(${dx}px,0,0) scale(1.04)`;
     const others=[...held.box.children].filter(unit=>unit!==held.unit);
-    const next=others.find(unit=>{const rect=unit.getBoundingClientRect();return held.left+held.width/2+dx<rect.left+rect.width/2;});
+    // Drop follows the finger, not the centre of a wide group lifted by a side chip.
+    // The ghost retains its original grip point; adjacent options stay untinted.
+    const contact=clamp(held.x,box.left,box.right),rtl=getComputedStyle(held.box).direction==='rtl';
+    const next=others.find(unit=>{const rect=unit.getBoundingClientRect(),mid=rect.left+rect.width/2;return rtl?contact>mid:contact<mid;});
     if((next||null)!==held.unit.nextElementSibling){
       const before=new Map(others.map(unit=>[unit,unit.getBoundingClientRect().left]));
       held.box.insertBefore(held.unit,next||null);
@@ -390,13 +419,14 @@ const StudioQuickSettings=(()=>{
     press=held;
     held.timer=setTimeout(()=>{
       if(press!==held||!button.isConnected)return finish(true);
+      if(held.box&&!StudioLayout.claimPointer(held.box,held.pointer))return finish(true);
       held.fired=true;navigator.vibrate?.(8);
       if(!held.box){editor(pin,button);return;}
       if(saving){finish(true);toast('正在保存快速设置，请稍候');return;}
       const rect=unit.getBoundingClientRect();Object.assign(held,{left:rect.left,width:rect.width});
-      held.ghost=unit.cloneNode(true);held.ghost.removeAttribute('data-quick-unit');held.ghost.removeAttribute('data-quick-id');held.ghost.setAttribute('aria-hidden','true');held.ghost.inert=true;held.ghost.classList.remove('quick-holding');held.ghost.classList.add('quick-drag-ghost');
+      held.ghost=StudioLayout.dragPreview(unit);held.ghost.removeAttribute('data-quick-unit');held.ghost.removeAttribute('data-quick-id');held.ghost.setAttribute('aria-hidden','true');held.ghost.inert=true;held.ghost.classList.remove('quick-holding');held.ghost.classList.add('quick-drag-ghost');
       Object.assign(held.ghost.style,{left:rect.left+'px',top:rect.top+'px',width:rect.width+'px',height:rect.height+'px'});
-      document.body.append(held.ghost);unit.classList.add('quick-dragging');held.box.classList.add('quick-ordering');held.box.setPointerCapture?.(event.pointerId);drag();
+      document.body.append(held.ghost);unit.classList.add('quick-dragging');held.box.classList.add('quick-ordering');drag();
     },HOLD);
   },true);
   document.addEventListener('pointermove',event=>{

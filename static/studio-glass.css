@@ -1,0 +1,664 @@
+/*
+ * Image Studio × Axia
+ * The paper/sage appearance remains authoritative. Three material depths:
+ * diffuse work surfaces, compact optical controls and floating transparent
+ * chrome. Rear-image sampling is restricted to small viewer lenses.
+ */
+:root {
+  --ink-3:#60655c;
+  --axia-sheen:rgba(255,255,252,.48);
+  --axia-light:rgba(255,255,255,.94);
+  --axia-low:rgba(80,83,63,.075);
+  --axia-cast:rgba(41,51,30,.068);
+  --axia-edge:rgba(119,126,100,.18);
+  --axia-stroke:rgba(255,255,255,.74);
+  --axia-paper:rgba(255,254,250,.83);
+  --axia-float:rgba(252,252,246,.89);
+  --axia-well:rgba(234,235,225,.76);
+  --axia-shimmer:rgba(255,255,255,.23);
+  --axia-sun:rgba(255,255,253,.6);
+  --axia-rim:inset .4px 1px .65px var(--axia-light),inset -.5px -.7px .65px var(--axia-low);
+  /* A short cast keeps nearby cards on the same paper plane, without
+     rendering two stacked soft shadows for every scrolling card. */
+  --axia-depth:var(--axia-rim),0 2px 4px -2px var(--axia-cast);
+  --axia-focus:0 0 0 3px var(--sage-2);
+  --axia-reflex:linear-gradient(152deg,var(--axia-sheen),transparent 37%,transparent 74%,var(--axia-shimmer));
+  --axia-bevel:linear-gradient(167deg,var(--axia-shimmer),transparent 46%,transparent 70%,rgba(83,85,62,.045));
+  --axia-cap:linear-gradient(174deg,rgba(255,255,255,.115),transparent 44%,rgba(0,0,0,.048));
+  --axia-wash:linear-gradient(159deg,var(--axia-sun),transparent 37%,transparent);
+  --axia-rail:rgba(247,247,240,.84);
+}
+html[data-theme="dark"] {
+  --ink-3:#afb6a6;
+  --axia-sheen:rgba(248,255,245,.075);
+  --axia-light:rgba(245,255,233,.16);
+  --axia-low:rgba(0,0,0,.26);
+  --axia-cast:rgba(0,0,0,.23);
+  --axia-edge:rgba(199,216,185,.125);
+  --axia-stroke:rgba(255,255,255,.09);
+  --axia-paper:rgba(35,39,33,.81);
+  --axia-float:rgba(35,39,33,.92);
+  --axia-well:rgba(14,17,12,.52);
+  --axia-shimmer:rgba(246,255,240,.052);
+  --axia-sun:rgba(233,245,223,.043);
+  --axia-rail:rgba(23,25,22,.84);
+}
+@supports (color:color-mix(in srgb,white,black)) {
+  :root {
+    --axia-edge:color-mix(in srgb,var(--line) 86%,transparent);
+    --axia-rail:color-mix(in srgb,var(--bg) 83%,transparent);
+    --axia-paper:color-mix(in srgb,var(--surface) 83%,transparent);
+    --axia-float:color-mix(in srgb,var(--surface) 91%,transparent);
+    --axia-focus:0 0 0 3px color-mix(in srgb,var(--sage-ink) 18%,transparent);
+  }
+}
+
+/* On the denser two-column workspace the rim is a crisp one-CSS-pixel
+   keyline. Leave the softer press bevel on the narrow canvas. */
+@media(min-width:600px) and (min-aspect-ratio:4/3){
+  :root{--axia-rim:inset 0 1px 0 var(--axia-light),inset 0 -1px 0 var(--axia-low)}
+}
+
+/* 1. Reading plane. No filter or extra compositor layer on scrolling cards. */
+.app,.screen,.composer-prompt-editor,.task-workspace,.tile-editor {
+  background-color:var(--bg);
+  background-image:var(--axia-wash);
+}
+@supports (color:color-mix(in srgb,white,black)) {
+  /* The permanent canvas has one quiet wash; reserve the second light for
+     raised reading planes instead of repainting the full desk at startup. */
+  .screen,.composer-prompt-editor,.task-workspace {
+    background-image:var(--axia-wash),
+      radial-gradient(ellipse 78% 46% at 92% -8%,color-mix(in srgb,var(--sage-2) 37%,transparent),transparent);
+  }
+}
+.tile-editor {
+  --page:var(--bg);
+  --paper:var(--bg);
+  --card:var(--surface);
+  --muted:var(--ink-3);
+}
+.tile-editor [aria-pressed="true"]{color:var(--on-accent)!important}
+body :is(.card,.g-card,.tpl,.batch,.prompt-focus-card,.task-section,
+  .pk-freq-section,.pk-folder-card,.ov-mobile-disclosure,.overview-task,.overview-done-row,
+  .info-polish-box,.failure-checkpoints,.generation-compare,.pipe-mini-ribbon,.pipe-card) {
+  background-color:var(--axia-paper);
+  background-image:var(--axia-reflex);
+  border-color:var(--axia-edge);
+  box-shadow:var(--axia-depth);
+}
+.queue-metrics>div,.prompt-components>details,.up-plan {
+  background-image:var(--axia-reflex);
+  box-shadow:var(--axia-rim);
+}
+/* Existing selected, lineage, failure and drag-state borders take precedence. */
+.pipe-ver-group,.pipe-composer,.channel-adv,.channel-models-box,.channel-summary-row,
+.channel-switches,.info-audit-card,.prompt-box,.provider-model-row,
+.generation-live,.generation-live-head,.ov-empty,.plan-cut {
+  background-image:var(--axia-bevel);
+  box-shadow:inset 0 .8px 1.5px var(--axia-low),inset 0 -.6px .8px var(--axia-stroke);
+}
+.prompt-focus-card:focus-within {
+  border-color:var(--sage-ink);
+  box-shadow:var(--axia-rim),var(--axia-focus);
+}
+.landscape-parameters,.pipe-inspector,.pk-folder-side,.te-side,.queue-scroll {
+  border-color:var(--axia-edge);
+}
+.landscape-parameters,.pipe-inspector {
+  background-color:var(--axia-paper);
+  background-image:var(--axia-wash);
+  box-shadow:inset 1px 0 1px var(--axia-stroke);
+}
+.menu-sep,.channel-item,.channel-models,.channel-catalog-picker,.pk-tree-quick,
+.pk-tree-branch,.pk-tree-row,.composer-ref-strip,.b-actions,.ov-active-up,.ov-mobile-body,
+.pipe-insp-head,.pipe-foot,.pipe-ref-strip,.prompt-editor-workspace aside,.trow,.task-chain,
+.settings-navigation,.s-row,.te-head,.te-foot,.te-side section,.up-detail {
+  border-color:var(--axia-edge);
+}
+.menu-sep{background:var(--axia-edge)}
+.te-head,.te-foot,.pk-footer,.pick-footer,.task-jumpbar,.pipe-ctl-bar {
+  background-color:var(--axia-paper);
+  background-image:var(--axia-bevel);
+}
+.pipe-ctl-bar,.task-jumpbar,.pk-footer {box-shadow:0 -1px 1px var(--axia-stroke)}
+#screens>.template-inspector,#screens>.task-details-workspace {
+  border-color:var(--axia-edge);
+}
+#prompt,.pipe-ta,input,textarea,select,.input {
+  caret-color:var(--sage-ink);
+  accent-color:var(--sage-ink);
+}
+#prompt::placeholder,.pipe-ta::placeholder,.input::placeholder{color:var(--ink-3)}
+.input,.pick-search,.pk-search-box,.prompt-editor-body textarea,
+.fx-pagination input,.tile-editor :is(input:not([type="checkbox"]),textarea,select) {
+  box-shadow:inset 0 1px 2px var(--axia-low),0 1px .5px var(--axia-stroke);
+}
+.pick-search .input,.prompt-focus-card textarea,.prompt-focus-card textarea:focus {
+  box-shadow:none;
+}
+.input:focus-visible,.pk-search-box:focus-within,.prompt-editor-body textarea:focus-visible,
+.tile-editor :is(input:not([type="checkbox"]),textarea,select):focus-visible {
+  border-color:var(--sage-ink);
+  outline:2px solid var(--sage-ink);
+  outline-offset:1px;
+}
+.pick-search .input:focus-visible,.prompt-focus-card textarea:focus-visible{outline:none}
+
+/* 2. Compact controls. Quiet actions stay flat until focus, hover or touch. */
+.mode-seg,.seg,.pipe-insp-subtabs,.pipe-kind-seg,.switch,.switch-track {
+  box-shadow:inset 0 1px 2.4px var(--axia-low),0 1px .8px var(--axia-stroke);
+}
+.mode-seg,.seg,.pipe-insp-subtabs {background-color:var(--axia-well)}
+.mode-seg .ind,.seg .ind,.tab-ind::before,.pipe-insp-subtabs button.on,
+.switch::after,.switch-track::after {
+  background-image:var(--axia-reflex);
+  box-shadow:var(--axia-rim),0 0 0 .6px var(--axia-edge),0 2px 5px var(--axia-cast);
+}
+.switch.on,.channel-switch-row input:checked+.switch-track {
+  background-image:var(--axia-cap);
+}
+.ghost-btn,.pill-btn,.secondary,.send-pipe-btn,.quick-chip,.sum,
+.opt,.pk-chip,.channel-pill,.channel-model-pill,.generation-choice,.generation-trigger,
+.composition-choice,.pick-shortcut,.mini-seg button,.stepper,.pipe-param-row,
+.pipe-chip-btn,.pipe-sheet-item,.pipe-sub-row,.pipe-tpl-btn,.pipe-ver-filter,
+.pipe-ver-pill,.pipe-art-cell,.quick-unit,.fx-quick button,.var-chips button,
+.task-jumpbar button,.progress-follow,.dv-actions button,.pick-footer button,
+.tile-editor button:not(.primary):not(.icon-btn) {
+  background-image:var(--axia-bevel);
+  box-shadow:var(--axia-rim);
+}
+.ghost-btn,.pill-btn,.secondary,.send-pipe-btn,.sum,.pipe-chip-btn,
+.pipe-tpl-btn,.generation-trigger {
+  box-shadow:var(--axia-depth);
+}
+.opt.on {
+  box-shadow:inset 0 0 0 1px var(--sage-ink),inset 0 2px 1px var(--axia-stroke);
+}
+:is(.mini-seg,.quick-choices,.pipe-kind-seg) button.on,
+.pk-chip.on,.channel-pill.on,.channel-model-pill.on,.generation-choice[aria-pressed="true"],
+.composition-choice.on,.pipe-sheet-item.on,.pipe-ver-filter.on,.pipe-sub-row.on,
+.settings-navigation .on,.pk-tree-btn.on,.pk-tree-row.on {
+  background-image:var(--axia-bevel);
+}
+.pipe-mini-node,.pipe-dep-chip,.pipe-step-id,.pipe-vg-tag {
+  background-image:var(--axia-bevel);
+}
+.quick-settings,.composer-destination {border-color:var(--axia-edge)}
+.quick-unit .stepper,.quick-unit>.quick-chip {box-shadow:none}
+.primary,.gen-btn,.pill-btn.strong,.pipe-run-btn,.pipe-ctl-btn,.qe-send,.rd-submit {
+  background-image:var(--axia-cap);
+  box-shadow:inset .5px 1px .7px rgba(255,255,255,.27),
+    inset 0 -1px 1px rgba(26,33,18,.17),0 3px 7px -3px var(--axia-cast);
+}
+.gen-btn.done,.primary[aria-busy="true"],.danger-soft {box-shadow:var(--axia-rim)}
+.avatar,.accent-sample,.avatar-current,.avatar-crop {
+  box-shadow:var(--axia-rim),0 1px 3px var(--axia-low);
+}
+.ref-add,.cu-empty,.pipe-add-btn,.pipe-ref-add,.pipe-thumb-more,.pipe-ver-more,.pipe-sub-static {
+  background-image:var(--axia-bevel);
+}
+.ref-add:hover,.cu-empty:hover,.pipe-ref-add:hover,.pipe-sub-static:hover {
+  box-shadow:var(--axia-rim);
+}
+.icon-btn,.clear-btn,.link-btn,.b-toggle,.menu-row,.pick-row,.channel-row-edit,
+.channel-switch-row,.ov-active-btn,.ov-done-info,.ov-mobile-summary,.dir-tree-name,
+.pk-tree-btn,.pk-tree-exp,.open-v,.step-v,.pipe-proj-btn,.pipe-prompt-expand,
+button.s-row,.composer-destination,.quick-choices button,.task-outputs button {
+  -webkit-tap-highlight-color:transparent;
+}
+:is(.icon-btn,.clear-btn,.link-btn,.b-toggle,.menu-row,.pick-row,.channel-row-edit,
+ .channel-switch-row,.ov-active-btn,.ov-done-info,.ov-mobile-summary,.dir-tree-name,
+ .pk-tree-btn,.pk-tree-exp,.open-v,.step-v,.pipe-proj-btn,.pipe-prompt-expand,
+ button.s-row,.composer-destination,.quick-choices button,.task-outputs button):active {
+  box-shadow:var(--axia-rim);
+}
+@media(hover:hover) and (pointer:fine) {
+  :is(.icon-btn,.clear-btn,.link-btn,.b-toggle,.menu-row,.pick-row,.channel-row-edit,
+    .channel-switch-row,.ov-active-btn,.ov-done-info,.ov-mobile-summary,.dir-tree-name,
+    .pk-tree-btn,.pk-tree-exp,.open-v,.step-v,.pipe-proj-btn,.pipe-prompt-expand,
+    button.s-row,.composer-destination,.quick-choices button,.task-outputs button):hover:not(:disabled) {
+    background-image:var(--axia-bevel);
+  }
+}
+:where(button,summary,a[href],[role="button"],[tabindex="0"]):focus-visible {
+  outline:2px solid var(--sage-ink);
+  outline-offset:2px;
+}
+/* Only a keyboard-requested next page owns this cue. Release it on pointer
+   input or blur so the normal native focus policy resumes immediately. */
+#works-grid .tile[data-read-focus]:focus,[data-act="works-more"][data-read-focus]:focus{
+  outline:2px solid var(--sage-ink);outline-offset:2px;
+}
+:where(button,[role="button"])[aria-disabled="true"] {cursor:default}
+:where(button,[role="button"]):disabled:not([aria-busy="true"]) {box-shadow:none}
+
+/* 3. Status ink must remain meaningful. No new colour on data encodings. */
+.chip,.model-tag,.kind,.info-pill,.task-badge,.badge-mod,.badge,.pill-ok,.pill-warn,
+.task-status,.task-id,.provider-status,.pipe-state,.ov-thumb-badge,.into-chip,.composition-order span {
+  background-image:var(--axia-bevel);
+  box-shadow:var(--axia-rim);
+}
+.banner,.paused-note,.err-code,.err-sum,.fail-strip,.generation-error-box,
+.generation-warning,.diverge,.fx-err,.fx-warn,.pipe-stale-banner {
+  background-image:var(--axia-bevel);
+  box-shadow:var(--axia-rim);
+}
+.choice-check,.fx-ck,.pipe-dot {background-image:var(--axia-cap)}
+.progress-board-scroll:focus-visible{outline-offset:2px}
+.work-cell,.cache-bar,.storage-track,.download-progress{box-shadow:inset 0 1px 1px var(--axia-low)}
+.grab i{box-shadow:inset 0 .7px 1px var(--axia-low),0 .7px .5px var(--axia-light)}
+.fx-row,.ov-mobile-body {border-color:var(--axia-edge)}
+
+/* 4. Floating chrome, not the document, uses a live backdrop. */
+#tabbar {
+  background:var(--axia-bevel),var(--axia-rail);
+  border-color:var(--axia-edge);
+  -webkit-backdrop-filter:saturate(118%) blur(17px);
+  backdrop-filter:saturate(118%) blur(17px);
+  box-shadow:inset 0 .7px .6px var(--axia-stroke);
+}
+#tabbar .tab:not(.active){color:var(--ink-3)}
+#tabbar .tab.active{color:var(--sage-ink)}
+#tabbar:not([data-axia-rail]) .tab.active {text-shadow:0 .4px .4px var(--axia-stroke)}
+.sheet,.sheet.reference-picker,.selection-toolbar,.pipe-ref-submenu,.bp {
+  background-color:var(--axia-float);
+  background-image:var(--axia-reflex);
+  box-shadow:var(--axia-rim),0 -1px 1px var(--axia-stroke),0 12px 38px rgba(22,27,16,.17);
+}
+.sheet,.selection-toolbar,.pipe-ref-submenu,.bp {
+  -webkit-backdrop-filter:blur(16px) saturate(118%);
+  backdrop-filter:blur(16px) saturate(118%);
+}
+/* Opacity alone still asks Chromium to build a backdrop for the dormant
+   batch dock. A running batch and an open image keep their real optics. */
+.bp.hide,
+html:not(.viewer-present) #viewer .v-top .icon-btn,
+html:not(.viewer-present) #viewer .v-act .ic,
+html:not(.viewer-present) #viewer .v-redraw,
+html:not(.viewer-present) #viewer .qe-bar {
+  -webkit-backdrop-filter:none;
+  backdrop-filter:none;
+}
+.sheet {transform-origin:center bottom}
+.sheet.reference-picker {
+  background-color:var(--bg);
+  -webkit-backdrop-filter:none;
+  backdrop-filter:none;
+}
+.system-prompt-screen{background-color:var(--bg);-webkit-backdrop-filter:none;backdrop-filter:none}
+.scrim{background:rgba(31,35,24,.34)}
+html[data-theme="dark"] .scrim{background:rgba(5,8,4,.55)}
+.toast {
+  background-color:rgba(31,34,28,.94);
+  box-shadow:inset 0 1px .6px rgba(255,255,255,.17),0 10px 26px rgba(5,8,4,.22);
+}
+@media(min-width:600px) and (min-aspect-ratio:4/3) {
+  .sheet {transform-origin:right center}
+  #tabbar{box-shadow:inset -.7px 0 .6px var(--axia-stroke)}
+  .gen-bar,.fx-bar {
+    background-color:var(--axia-paper);
+    background-image:var(--axia-bevel);
+    box-shadow:inset 0 1px 1px var(--axia-stroke);
+  }
+}
+@media not all and (min-width:600px) and (min-aspect-ratio:4/3) {
+  .gen-bar,.fx-bar {
+    background-image:linear-gradient(to top,var(--bg) 70%,transparent);
+  }
+}
+
+/* Hierarchy belongs to type size/weight, not to washing status or tiny
+   version digits out on top of an already translucent chip. */
+.pipe-mini-node .pipe-ver .v-sub,.pipe-dep-chip .pipe-ver .v-sub,
+.pipe-out-meta.stale .pipe-ver .v-sub,.pipe-run-btn .pipe-ver .v-sub,
+.pipe-step-id small {opacity:1}
+.pipe-step-id small {color:var(--ink-2)}
+html[data-theme="dark"] .pipe-dep-chip b {color:var(--ink)}
+@supports (color:color-mix(in srgb,white,black)){
+  html[data-theme="dark"] .pipe-dep-chip b {color:color-mix(in srgb,currentColor 82%,white)}
+}
+.fail-screen .st-offset,.fail-screen .st-untrusted {color:#84500e}
+html[data-theme="dark"] .fail-screen :is(.st-offset,.st-untrusted) {color:#e9af6b}
+
+/* 5. Photos, crop handles and masks remain on the unfiltered focal plane. */
+.viewer .v-top,.viewer .v-actions,.viewer .v-reference-actions{
+  text-shadow:0 1px 3px rgba(0,0,0,.3);
+}
+.viewer .v-sidebar,.viewer .v-redraw,.viewer .v-reference-actions {
+  box-shadow:inset 1px 1px 1px rgba(255,255,255,.08);
+}
+.viewer .v-top .icon-btn,.viewer .v-act .ic,.viewer .qe-bar,.viewer .qe-meta,
+.viewer .qe-chips button,.viewer .rd-chip,.preview-loading,#rd-text {
+  background-image:linear-gradient(151deg,rgba(255,255,255,.095),transparent 43%,rgba(255,255,255,.018));
+  box-shadow:inset .5px .9px 1px rgba(255,255,255,.31),inset -.2px -.6px .7px rgba(254,255,248,.15),
+    0 2px 7px rgba(4,8,5,.11);
+}
+.viewer .v-top .icon-btn,.viewer .v-act .ic{
+  background-color:rgba(31,37,30,.42);
+  -webkit-backdrop-filter:blur(4px) saturate(126%);
+  backdrop-filter:blur(4px) saturate(126%);
+}
+.viewer .v-act:hover .ic,.viewer .v-top .icon-btn:hover{background-color:rgba(78,86,72,.56)}
+.viewer .v-act:active .ic,.viewer .v-top .icon-btn:active{background-color:rgba(87,98,82,.75)}
+.viewer .v-act,.viewer .icon-btn,.viewer #rd-text,.viewer .qe-bar input {
+  caret-color:#fff;
+}
+.viewer :is(button,input,textarea):focus-visible{outline-color:#fff}
+.viewer .v-act .ic,.viewer .v-top .icon-btn {color:#fff}
+.viewer .rd-chip.on,.viewer .rd-submit{color:var(--sage-ink)}
+.cmp-tag,.ref-number,.ref-grab,.pipe-ref-idx,.generation-frame-badge,
+.pipe-ref-item .tag,.pipe-thumb .thumb-m,.pk-usage-badge,.hit .hn,.sel .sz {
+  background-image:var(--axia-cap);
+  box-shadow:inset .4px .6px .8px rgba(255,255,255,.23);
+}
+.cmp-l span,.qe-sheet .qe-bar,.qe-sheet .qe-chips button {
+  background-image:var(--axia-bevel);
+  box-shadow:var(--axia-rim);
+}
+@media(min-width:600px) and (min-aspect-ratio:4/3) {
+  .viewer .v-act .ic {
+    background:transparent;
+    -webkit-backdrop-filter:none;
+    backdrop-filter:none;
+    box-shadow:none;
+  }
+  .viewer .v-act:hover{background-color:rgba(255,255,255,.08)}
+}
+
+/* Motion layers */
+
+
+/* Image Studio × Axia. Keep input surfaces opaque to pointer routing. */
+.axia-rail,.axia-press{
+  pointer-events:none!important;
+  user-select:none;
+  -webkit-user-select:none;
+}
+.axia-rail{
+  position:absolute;
+  inset:0;
+  display:block;
+  width:100%;
+  height:100%;
+  z-index:0;
+}
+/* While the portrait navigation slides below the keyboard, its old hit
+   region can overlap Generate for an entire cold frame. The visible primary
+   action owns that point immediately; a wide, persistent side rail stays live. */
+@media not all and (min-width:600px) and (min-aspect-ratio:4/3){
+  .app.typing #tabbar,.app.typing #tabbar .tab{pointer-events:none}
+}
+#tabbar[data-axia-rail] #tab-ind{visibility:hidden}
+#tabbar[data-axia-rail] .tab.active{background:transparent}
+#tabbar .tab{touch-action:pan-y pinch-zoom}
+@media(min-width:600px) and (min-aspect-ratio:4/3){
+  #tabbar .tab{touch-action:pan-x pinch-zoom}
+}
+.axia-press{
+  position:absolute;
+  z-index:2147483000;
+  display:block;
+  transform-origin:center;
+  contain:strict;
+  --axia-flash:rgba(255,255,255,.19);
+  --axia-rim:rgba(255,255,255,.8);
+  --axia-shadow:rgba(58,64,40,.13);
+  background:
+    radial-gradient(ellipse at var(--axia-x) var(--axia-y),var(--axia-flash),transparent 62%),
+    linear-gradient(var(--axia-angle),var(--axia-flash),transparent 30%,transparent 82%,rgba(245,243,238,.09));
+  box-shadow:
+    inset .6px 1px .8px var(--axia-rim),
+    inset -.5px -.8px .7px rgba(255,255,255,.47),
+    inset 0 -2px 3px var(--axia-shadow),
+    0 1px 4px var(--axia-shadow);
+}
+html[data-theme="dark"] .axia-press{
+  --axia-flash:rgba(255,255,255,.10);
+  --axia-rim:rgba(255,255,255,.48);
+  --axia-shadow:rgba(0,0,0,.22)
+}
+.axia-rail[hidden],.axia-press[hidden]{display:none}
+.sheet[data-axia-grab] .grab i{background:var(--sage-ink)}
+
+#axia-ray-defs {position:absolute;pointer-events:none}
+html[data-axia-rays] .viewer .v-top .icon-btn {
+  backdrop-filter:url(#axia-ray-38) saturate(126%);
+}
+html[data-axia-rays] .app:not(.landscape-workspace) .viewer .v-act .ic {
+  backdrop-filter:url(#axia-ray-46) saturate(126%);
+}
+
+/* No optical treatment sacrifices a label in a contrast or fallback mode. */
+@supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))) {
+  .sheet,.selection-toolbar,.pipe-ref-submenu,.bp{background-color:var(--surface)}
+  #tabbar{background-color:var(--bg)}
+  .viewer .v-top .icon-btn,.viewer .v-act .ic{background-color:rgba(26,32,25,.83)}
+}
+/* A chooser floats above another glass sheet, often directly on top of
+   prompt text. Shield only this second reading surface; keep the perimeter,
+   diffuse rim and original sage colour. No additional backdrop pass. */
+.pipe-ref-popover {
+  background-color:var(--surface);
+  max-height:min(300px,calc(100vh - 24px));
+  overscroll-behavior:contain;
+}
+@supports (background:color-mix(in srgb,white 50%,transparent)) {
+  .pipe-ref-popover {background-color:color-mix(in srgb,var(--surface) 97%,transparent)}
+}
+.pipe-sub-head {min-height:30px;gap:8px;padding-inline:3px 0}
+.pipe-sub-head [data-pipe="close-ref-menu"] {
+  display:inline-grid;place-items:center;flex:0 0 auto;box-sizing:border-box;
+  width:30px;height:30px;padding:0;border:1px solid var(--line);border-radius:50%;
+  color:var(--ink-2);background:var(--surface-2);cursor:pointer;
+}
+.pipe-sub-head [data-pipe="close-ref-menu"]:hover {color:var(--ink);border-color:var(--ink-3)}
+.pipe-sub-head [data-pipe="close-ref-menu"]:focus-visible {outline-offset:1px}
+.pipe-sub-list {min-height:0;overscroll-behavior:contain}
+.pipe-sub-row,.pipe-sub-static {flex-shrink:0}
+.pipe-sub-row:disabled {opacity:.62}
+@media(pointer:coarse) {
+  .pipe-sub-head [data-pipe="close-ref-menu"] {width:44px;height:44px}
+  .pipe-sub-row,.pipe-sub-static {min-height:44px}
+}
+@media(prefers-contrast:more),(prefers-reduced-transparency:reduce),(forced-colors:active) {
+  :root,html[data-theme="dark"]{
+    --axia-rail:var(--bg);
+    --axia-paper:var(--surface);
+    --axia-float:var(--surface);
+    --axia-well:var(--surface-2);
+    --axia-wash:none;
+    --axia-sheen:transparent;
+    --axia-reflex:none;
+    --axia-bevel:none;
+    --axia-cap:none;
+    --axia-edge:var(--line);
+    --axia-stroke:transparent;
+    --axia-rim:0 0 transparent;
+    --axia-depth:none;
+  }
+  .pipe-ref-popover {background-color:var(--surface)}
+  .app,.screen,.sheet,.selection-toolbar,.pipe-ref-submenu,.bp,#tabbar,.toast,
+  .viewer .v-top .icon-btn,.viewer .v-act .ic,.viewer .v-redraw,.viewer .qe-bar {
+    background-image:none!important;
+    -webkit-backdrop-filter:none!important;
+    backdrop-filter:none!important;
+  }
+  .viewer .v-top .icon-btn,.viewer .v-act .ic,.viewer .v-redraw,.viewer .qe-bar,.toast{
+    background-color:#1b201a;
+  }
+  .viewer .rd-chip.on,.viewer .rd-submit{background-color:var(--sage-2)}
+  .axia-rail,.axia-press{display:none}
+  #tabbar[data-axia-rail] #tab-ind{visibility:visible}
+  #tabbar .tab.active{outline:2px solid currentColor;outline-offset:-3px}
+}
+@media(forced-colors:active) {
+  .primary,.gen-btn,.pill-btn,.opt,.pk-chip,.switch,.switch-track,.card,.sheet,
+  .tab.active,.mode-seg button.on,.seg button.on,.mini-seg button.on,.on,.selection-toolbar{
+    outline:1px solid ButtonText;
+    outline-offset:-1px;
+  }
+  .tab.active,.switch.on,.opt.on,[aria-checked="true"],[aria-pressed="true"]{
+    outline:2px solid Highlight;
+    outline-offset:-2px;
+  }
+  :is(button,summary,a[href],input,textarea,select,[tabindex="0"]):focus-visible {
+    outline:3px solid Highlight!important;
+    outline-offset:2px!important;
+  }
+}
+
+/* Small writing desks: reserve space for the real action bar, without changing
+   the shortcut strip's horizontal reorder/scroll axis. */
+#page>.top h1,.mode-seg button,.composer-ref-count,.prompt-head .ghost-btn {white-space:nowrap}
+.avatar:empty {
+  background:
+    radial-gradient(circle at 50% 37%,currentColor 0 14%,transparent 16%),
+    radial-gradient(ellipse 26% 21% at 50% 78%,currentColor 0 97%,transparent 100%) 50% 0 / 100% 90% no-repeat,
+    var(--sage);
+}
+@media(max-width:390px) {
+  .app[data-page=create] #page>.top {gap:8px}
+  .app[data-page=create] .mode-seg button {padding-inline:11px}
+  .prompt-head{gap:3px}
+  .prompt-head>.clear-btn{padding-inline:6px}
+  .prompt-head .ghost-btn{padding-inline:9px}
+}
+@media(max-width:350px) {
+  .app[data-page=create] #page>.top {gap:6px}
+  .app[data-page=create] .mode-seg button {padding-inline:10px}
+  .prompt-head>.clear-btn{padding-inline:4px}
+  .prompt-head .ghost-btn{padding-inline:6px}
+}
+@media(max-width:425px) {
+  .quick-strip{gap:4px}
+  .quick-choices button {min-width:31px;padding-inline:6px}
+  .quick-unit[data-quick-kind=number]{padding-left:7px;gap:4px}
+  .quick-single{padding-inline:9px}
+}
+@media(max-width:599px) and (max-height:740px) {
+  .app[data-page=create] #prompt {min-height:clamp(112px,calc(100vh - 506px),192px);min-height:clamp(112px,calc(100dvh - 506px),192px)}
+}
+@media(max-width:599px) and (max-height:610px) {
+  .app[data-page=create] #prompt {min-height:clamp(88px,calc(100vh - 480px),120px);min-height:clamp(88px,calc(100dvh - 480px),120px)}
+  .composer-ref-strip .ref,.composer-ref-strip .ref-add{width:64px;height:64px}
+  .app[data-page=create] .top {height:49px}
+  #prompt-card {padding-top:10px;margin-bottom:8px}
+  .gen-bar {padding-block:8px}
+}
+@media(min-width:600px) and (min-aspect-ratio:4/3) and (max-height:590px) {
+  .app[data-page=create] #prompt{min-height:clamp(96px,calc(100vh - 376px),185px);min-height:clamp(96px,calc(100dvh - 376px),185px)}
+  .app[data-page=create] #prompt-card{padding-top:10px}
+  .composer-ref-strip .ref,.composer-ref-strip .ref-add{width:64px;height:64px}
+}
+
+.axia-rail[hidden]{display:none!important}
+
+/* A clipped shortcut at the edge reads as a continuation, not a broken chip.
+   No mask is applied to a fitted row, a keyboard focus ring or a reorder drag. */
+@supports ((-webkit-mask-image:linear-gradient(black,transparent)) or (mask-image:linear-gradient(black,transparent))){
+  .quick-strip[data-cut-left]{--axia-left-mask:transparent}
+  .quick-strip[data-cut-right]{--axia-right-mask:transparent}
+  .quick-strip:is([data-cut-left],[data-cut-right]):not(:focus-within):not(.quick-ordering){
+    -webkit-mask-image:linear-gradient(to right,var(--axia-left-mask,#000),#000 13px,#000 calc(100% - 13px),var(--axia-right-mask,#000));
+    mask-image:linear-gradient(to right,var(--axia-left-mask,#000),#000 13px,#000 calc(100% - 13px),var(--axia-right-mask,#000));
+  }
+}
+@media(forced-colors:active),(prefers-contrast:more){
+  .quick-strip:is([data-cut-left],[data-cut-right]){-webkit-mask-image:none!important;mask-image:none!important;scrollbar-width:thin}
+  .quick-strip::-webkit-scrollbar{display:block;height:4px}
+}
+
+/* An image edit stays a canvas, not a 70px thumbnail above overlapping notes.
+   Portrait gets one natural scroll surface between the two fixed actions.
+   Scrolling over its controls never steals a pending canvas gesture. */
+@media(max-width:760px) and (orientation:portrait) {
+  .tile-editor .te-head{padding:8px 10px;gap:7px}
+  .tile-editor .te-head>div:not(.te-history){min-width:0}
+  .tile-editor .te-head h1{font-size:16px;line-height:1.3}
+  .tile-editor .te-head small{display:block;font-size:11px;line-height:1.4;margin-top:2px}
+  .tile-editor .te-history{gap:3px;flex-wrap:nowrap}
+  .tile-editor .te-head .te-history button{padding:4px 7px;white-space:nowrap;font-size:13px}
+  .tile-editor .te-body{display:block;min-width:0;overflow-y:auto;overscroll-behavior:contain}
+  .tile-editor .te-main{height:auto;min-height:0;display:grid;grid-template-columns:minmax(0,1fr);gap:8px;padding:8px 10px 12px}
+  .tile-editor .te-frame{height:clamp(180px,34vh,342px);min-height:0}
+  .tile-editor .te-toolbar{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px}
+  .tile-editor .te-toolbar button{min-width:0;min-height:34px;padding:4px 6px;font-size:14px;line-height:1.2;white-space:nowrap}
+  .tile-editor .te-view{display:flex;gap:4px 6px;justify-content:flex-start;align-items:center}
+  .tile-editor .te-view button,.tile-editor .te-view select{font-size:14px;min-height:34px;white-space:nowrap;padding:5px 8px}
+  .tile-editor .te-view label{display:flex;align-items:center;gap:5px;min-width:0;font-size:13px}
+  .tile-editor .te-hint{line-height:1.42}
+  .tile-editor .te-legend{row-gap:4px}
+  .tile-editor .te-side{height:auto;min-height:0;overflow:visible;overscroll-behavior:auto}
+  .tile-editor .te-foot{gap:7px;padding:6px 10px max(6px,env(safe-area-inset-bottom))}
+}
+@media(min-width:450px) and (max-width:760px) and (orientation:portrait) {
+  .tile-editor .te-toolbar{grid-template-columns:repeat(6,minmax(0,1fr))}
+}
+@media(min-width:600px) and (max-width:1100px) and (max-height:600px) and (orientation:landscape) {
+  .tile-editor .te-body{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(190px,.8fr)}
+  .tile-editor .te-main{height:auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;display:block;padding:6px 8px}
+  .tile-editor .te-main>*+*{margin-top:6px}
+  .tile-editor .te-frame{height:clamp(120px,38vh,205px)}
+  .tile-editor .te-toolbar{flex-wrap:wrap;gap:3px}
+  .tile-editor .te-toolbar button,.tile-editor .te-view button{min-height:32px;white-space:nowrap;padding:3px 7px;font-size:13px}
+  .tile-editor .te-side{height:auto;border-left:1px solid var(--axia-edge);border-top:0}
+  .tile-editor .te-head,.tile-editor .te-foot{padding-block:5px;gap:8px}
+}
+
+/* Only created on engines lacking the native inert property. */
+.app [data-studio-inert],.app [data-studio-inert] *{pointer-events:none!important}
+
+/* The photo remains the primary hit. The destructive mark keeps its familiar
+   optical diameter, but the reachable corner grows for a fingertip. */
+.pipe-ref-item .pipe-ref-preview {
+  position:absolute;inset:0;display:block;padding:0;border:0;border-radius:inherit;
+  background:transparent;box-shadow:none;cursor:zoom-in;touch-action:pan-x pan-y;
+}
+.pipe-ref-item .pipe-ref-preview:focus-visible {outline:2px solid var(--sage-ink);outline-offset:-4px}
+@media (pointer:coarse),(max-width:600px) {
+  .pipe-ref-item .rm {
+    top:0;right:0;width:min(44px,calc(50% - 3px));height:min(44px,calc(50% - 3px));
+    display:block;padding:0;border:0;border-radius:0;background:transparent;box-shadow:none;transform:none;
+  }
+  .pipe-ref-item .rm::before {
+    content:"";position:absolute;top:3px;right:3px;width:20px;height:20px;
+    border-radius:50%;background:rgb(18 20 16 / 79%);box-shadow:inset 0 0 0 1px rgb(255 255 255 / 25%);
+  }
+  .pipe-ref-item .rm svg {position:absolute;top:8px;right:8px;width:10px;height:10px;pointer-events:none}
+  .pipe-ref-item .rm:active {transform:none}
+  .pipe-ref-item .rm:active::before {background:rgb(18 20 16 / 95%)}
+  .pipe-ref-item .rm:focus-visible {outline:none}
+  .pipe-ref-item .rm:focus-visible::before {outline:2px solid CanvasText;outline-offset:1px}
+}
+@media (forced-colors:active) {
+  .pipe-ref-item .rm::before{background:ButtonFace;outline:1px solid ButtonText}
+  .pipe-ref-item .rm{color:ButtonText}
+}
+
+/* Quiet interior surfaces. Keep paper behind dense rows and artwork
+   untouched; a list divider is not another elevated glass card. */
+.dir-workspace .dir-side {
+  background-color:var(--axia-well);border-inline-end-color:var(--axia-edge);
+}
+.art-shortcuts .menu-row {
+  background-color:var(--axia-well);background-image:var(--axia-bevel);
+  box-shadow:var(--axia-rim);border-radius:12px;
+}
+.art-shortcuts .menu-row:active {background-color:var(--sage-2)}
+.up-plan>div,.generation-compare :is(td,th),.channel-switch-row {border-color:var(--axia-edge)}
+.up-plan .tot,.generation-compare thead {background-color:var(--axia-well)}
+@media (forced-colors:active),(prefers-contrast:more),(prefers-reduced-transparency:reduce) {
+  .dir-workspace .dir-side,.up-plan .tot,.generation-compare thead,.art-shortcuts .menu-row {background:var(--surface);box-shadow:none}
+  .dir-workspace .dir-side,.up-plan>div,.generation-compare :is(td,th),.channel-switch-row {border-color:var(--line)}
+}
+/* The parameter inspector is absolutely positioned. Keep a real banner action
+   in the same unobscured workspace column as its composer, not behind it. */
+@media (min-width:600px) and (min-aspect-ratio:4/3) {
+  .app[data-page="create"][data-mode="gen"] #page>.banner-slot {
+    width:calc(100% - clamp(275px,34%,420px));min-width:0;
+  }
+}
+.banner>span {min-width:0;overflow-wrap:anywhere}
+.banner>button {flex:none;min-height:34px}
+@media (pointer:coarse),(max-width:600px) {.banner>button{min-width:44px;min-height:44px}}

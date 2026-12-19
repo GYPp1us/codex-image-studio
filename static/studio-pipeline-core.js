@@ -478,7 +478,65 @@
     return true;
   }
 
+  // Draft writes are per document. A server ACK for revision n may arrive
+  // after n+1 was edited; neither that ACK nor a slow background GET may
+  // replace the locally visible graph. Requests for one id are sent in order.
+  function createEditQueue({write,accept,report,wait=380,schedule=setTimeout,unschedule=clearTimeout}) {
+    const rows=new Map();
+    const row=id=>{
+      let job=rows.get(id);
+      if(!job){job={id,rev:0,ack:0,epoch:0,timer:null,flight:null,model:null,retired:false};rows.set(id,job)}
+      return job;
+    };
+    const revision=id=>rows.get(id)?.epoch||0;
+    const readable=(id,ticket=revision(id))=>{
+      const job=rows.get(id);return revision(id)===ticket&&(!job||job.ack===job.rev);
+    };
+    function flush(job){
+      if(job.retired)return Promise.resolve(false);
+      if(job.flight)return job.flight;
+      if(job.ack===job.rev)return Promise.resolve(true);
+      job.flight=(async()=>{
+        while(!job.retired&&job.ack<job.rev){
+          const version=job.rev;
+          try{
+            const saved=await write(job.model);
+            if(job.retired)return false;
+            job.ack=version;
+            if(job.rev===version){job.model=null;accept(saved)}
+          }catch(error){if(!job.retired)report(error);return false}
+        }
+        return !job.retired;
+      })().finally(()=>{job.flight=null});
+      return job.flight;
+    }
+    function edit(model,immediate=false){
+      if(!model?.id)return Promise.resolve(false);
+      const job=row(model.id);job.model=model;job.rev++;job.epoch++;
+      if(job.timer!==null){unschedule(job.timer);job.timer=null}
+      if(immediate)return flush(job);
+      job.timer=schedule(()=>{job.timer=null;void flush(job)},wait);
+    }
+    // Pending local step changes must finish before operations which read or
+    // replace steps on the server. Clean documents make no redundant PUT.
+    function settle(id){
+      const job=rows.get(id);
+      if(!job)return Promise.resolve(true);
+      if(job.timer!==null){unschedule(job.timer);job.timer=null}
+      return flush(job);
+    }
+    // Supersede background GETs issued before a confirmed server operation.
+    function confirm(id){if(id)row(id).epoch++}
+    function retire(id){
+      const job=rows.get(id);if(!job)return;
+      if(job.timer!==null)unschedule(job.timer);
+      job.retired=true;job.model=null;rows.delete(id);
+    }
+    return {revision,readable,edit,settle,confirm,retire};
+  }
+
   const api = {
+    createEditQueue,
     VALID_KINDS,
     LANE_GLYPHS,
     stepCode,

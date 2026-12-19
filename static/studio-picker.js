@@ -15,7 +15,7 @@ const StudioPicker=(()=>{
     const loadKey='reference-read:'+uid('operation');
 
     const L=openSheet({
-      stack:true,
+      stack:true,returnFocus:opt.returnFocus,
       cls:'reference-picker',
       title:opt.title||'选择参考图',
       html:`<div class="pk-topbar">
@@ -211,7 +211,7 @@ const StudioPicker=(()=>{
       ok.textContent=selected.size?`加入选中 · ${selected.size} 张`:initialCount?'移除全部参考图':'加入';
       $('[data-pk="upload"]',L).disabled=uploading;
       $('.pk-upload-label',L).textContent='上传';
-      grid.inert=uploading&&single;
+      StudioLayout.setInert(grid,uploading&&single);
       paintSelectedStrip();
       $$('#pk-seg button',L).forEach(b=>b.classList.toggle('on',b.dataset.v===tab));
       placeInd($('#pk-seg',L),true);
