@@ -15,7 +15,7 @@ const StudioPipeline = (() => {
   let refPopoverAnchor = null;
   let loaded = false;
   let loadingPromise = null;
-  let saveTimer = null;
+  let saves = null;
   let mobileSheet = null;
   let focusEditor = null;
   let resizeObs = null;
@@ -90,9 +90,13 @@ const StudioPipeline = (() => {
   async function load(force = false) {
     if (loadingPromise) return loadingPromise;
     if (loaded && !force && list.length) return list;
+    const tickets=new Map(list.map(p=>[p.id,editQueue().revision(p.id)]));
     loadingPromise = (async () => {
       const data = await StudioService.api("/api/pipelines", { background: true });
-      list = Array.isArray(data?.items) ? data.items : [];
+      const remote=Array.isArray(data?.items)?data.items:[];
+      const local=new Map(list.filter(p=>!editQueue().readable(p.id,tickets.get(p.id)||0)).map(p=>[p.id,p]));
+      list=remote.map(p=>local.get(p.id)||p);
+      for(const [id,p] of local)if(!list.some(other=>other.id===id))list.push(p);
       if (!list.length) {
         const created = await StudioService.api("/api/pipelines", { method: "POST", body: { name: "默认编排" } });
         list = [created];
@@ -117,10 +121,13 @@ const StudioPipeline = (() => {
     }
     if (!activeId) return;
     const p = current();
+    const id=p?.id,ticket=id&&editQueue().revision(id);
+    if(!id||!editQueue().readable(id,ticket))return;
     const hasPending = p && (p.steps || []).some(s => (s.pending_jobs || []).length > 0);
     if (!hasPending && S.tab !== "pipeline") return;
     try {
-      const fresh = await StudioService.api(`/api/pipelines/${encodeURIComponent(activeId)}`, { background: true });
+      const fresh = await StudioService.api(`/api/pipelines/${encodeURIComponent(id)}`, { background: true });
+      if(current()?.id!==id||!editQueue().readable(id,ticket))return;
       const activeEl = document.activeElement;
       const typingInPipe = activeEl && activeEl.classList?.contains("pipe-ta");
       if (!typingInPipe) {
@@ -130,33 +137,19 @@ const StudioPipeline = (() => {
     } catch {}
   }
 
-  function scheduleSave(immediate = false) {
-    const p = current();
-    if (!p?.id) return;
-    clearTimeout(saveTimer);
-    const run = async () => {
-      try {
-        const saved = await StudioService.api(`/api/pipelines/${encodeURIComponent(p.id)}`, {
-          method: "PUT",
-          body: {
-            name: p.name,
-            steps: p.steps,
-            snapshots: p.snapshots,
-            next_step_seq: p.next_step_seq,
-          },
-        });
-        const typing = document.activeElement?.classList?.contains("pipe-ta");
-        if (!typing) {
-          upsertInList(saved);
-          if (S.tab === "pipeline") paint();
-        }
-      } catch (err) {
-        StudioService.report(err);
-      }
-    };
-    if (immediate) return run();
-    saveTimer = setTimeout(run, 380);
+  function editQueue(){
+    if(saves)return saves;
+    saves=C().createEditQueue({
+      write:p=>StudioService.api(`/api/pipelines/${encodeURIComponent(p.id)}`,{method:"PUT",
+        body:{steps:p.steps,next_step_seq:p.next_step_seq}}),
+      accept:saved=>{
+        if(document.activeElement?.classList?.contains("pipe-ta"))return;
+        upsertInList(saved);if(S.tab==="pipeline")paint();
+      },report:err=>StudioService.report(err),
+    });
+    return saves;
   }
+  function scheduleSave(immediate=false){return editQueue().edit(current(),immediate);}
 
   function layout() {
     const p = current();
@@ -311,6 +304,9 @@ const StudioPipeline = (() => {
     const sp = core.activeSpecOf(s);
     const staleDeps = core.staleDepsOf(p.steps, s);
     const ordered = core.normalizeRefOrder(sp.deps || [], sp.static_refs || [], sp.ref_order);
+    // The image preview and the destructive corner are siblings. A single
+    // button wrapping both would hide the Remove action from assistive tech.
+    const preview=(asset,token,label)=>asset?`<button type="button" class="pipe-ref-preview" data-pipe-preview="${esc(token)}" data-axia-ignore aria-label="${esc(label)}，Alt 加左右键排序"></button>`:"";
     const itemsHTML = ordered.map((tok, idx) => {
       if (tok.startsWith("dep:")) {
         const did = tok.slice(4);
@@ -320,67 +316,119 @@ const StudioPipeline = (() => {
         const srcArt = core.activeArtOf(srcStep);
         const u = srcArt?.asset_id ? thumbOf(p, srcArt.asset_id) : "";
         const changed = staleDeps.includes(did);
-        return `<div class="pipe-ref-item dyn${changed ? " dyn-stale" : ""}" data-pipe-ref="${esc(tok)}" data-step-id="${esc(s.id)}" ${srcArt?.asset_id ? `data-asset-id="${esc(srcArt.asset_id)}"` : ""} tabindex="0" aria-label="前置参考 ${esc(srcStep.id)} 第 ${idx + 1} 位，长按或 Alt 加左右键排序">
+        return `<div class="pipe-ref-item dyn${changed ? " dyn-stale" : ""}" data-pipe-ref="${esc(tok)}" data-step-id="${esc(s.id)}" ${srcArt?.asset_id ? `data-asset-id="${esc(srcArt.asset_id)}"` : ""} role="group" tabindex="${srcArt?.asset_id ? "-1" : "0"}" aria-label="前置参考 ${esc(srcStep.id)} 第 ${idx + 1} 位，长按或 Alt 加左右键排序">
           ${u ? `<img src="${esc(u)}" alt="" draggable="false" loading="lazy" decoding="async">` : laneIcon(l, 20)}
           <span class="pipe-ref-idx">${idx + 1}</span>
           <span class="tag">${laneIcon(l, 8)}${esc(srcStep.id)} ${verHTML(srcStep.active_spec, srcStep.active_art || 0)}</span>
+          ${preview(srcArt?.asset_id,tok,`预览前置参考 ${srcStep.id}，第 ${idx+1} 位`)}
           <button type="button" class="rm" data-pipe="rm-dep" data-id="${esc(s.id)}" data-dep="${esc(did)}" aria-label="移除前置 ${esc(did)}">${icon("x", 10)}</button>
         </div>`;
       }
       if (tok.startsWith("static:")) {
         const aid = tok.slice(7);
         const u = thumbOf(p, aid);
-        return `<div class="pipe-ref-item" data-pipe-ref="${esc(tok)}" data-step-id="${esc(s.id)}" data-asset-id="${esc(aid)}" tabindex="0" aria-label="参考图第 ${idx + 1} 位，长按或 Alt 加左右键排序">
+        return `<div class="pipe-ref-item" data-pipe-ref="${esc(tok)}" data-step-id="${esc(s.id)}" data-asset-id="${esc(aid)}" role="group" tabindex="-1" aria-label="参考图第 ${idx + 1} 位，长按或 Alt 加左右键排序">
           ${u ? `<img src="${esc(u)}" alt="" draggable="false" loading="lazy" decoding="async">` : icon("assets", 20)}
           <span class="pipe-ref-idx">${idx + 1}</span>
+          ${preview(aid,tok,`预览参考图，第 ${idx+1} 位`)}
           <button type="button" class="rm" data-pipe="rm-static" data-id="${esc(s.id)}" data-asset="${esc(aid)}" aria-label="移除参考图">${icon("x", 10)}</button>
         </div>`;
       }
       return "";
     }).join("");
-    return `${itemsHTML}<button type="button" class="pipe-ref-add${refMenuOpen ? " open" : ""}" data-pipe="toggle-ref-menu" data-id="${esc(s.id)}" aria-expanded="${refMenuOpen}">${icon("plus", 18)}<span>添加</span></button>`;
+    return `${itemsHTML}<button type="button" class="pipe-ref-add" data-pipe="toggle-ref-menu" data-id="${esc(s.id)}" aria-haspopup="dialog" aria-expanded="false">${icon("plus", 18)}<span>添加</span></button>`;
   }
 
-  function closeRefPopover(repaintBtn = true) {
-    refMenuOpen = false;
-    refPopoverAnchor = null;
-    if (refPopoverEl) {
-      refPopoverEl.remove();
-      refPopoverEl = null;
+  let popFrame=0,descopePopover=null;
+  function visibleRefAnchor(id){
+    const fits=b=>{
+      if(!b?.isConnected||b.closest('[inert],[hidden]'))return false;
+      const a=b.getBoundingClientRect();
+      return a.width>0&&a.height>0&&a.right>0&&a.bottom>0&&a.left<window.innerWidth&&a.top<window.innerHeight;
+    };
+    if(refPopoverAnchor?.dataset.id===id&&fits(refPopoverAnchor))return refPopoverAnchor;
+    const selector='[data-pipe="toggle-ref-menu"]';
+    for(const host of [focusEditor,mobileSheet,app])if(host){
+      const button=[...host.querySelectorAll(selector)].find(b=>b.dataset.id===id&&fits(b));if(button)return button;
     }
-    if (repaintBtn) {
-      $$('[data-pipe="toggle-ref-menu"]').forEach(b => {
-        b.classList.remove("open");
-        b.setAttribute("aria-expanded", "false");
+    return null;
+  }
+  function activeRefAnchor(id){
+    let anchor=visibleRefAnchor(id);
+    if(anchor||!refMenuOpen||mobileSheet?.isConnected||S.tab!=="pipeline")return anchor;
+    // The desktop inspector disappears at the compact breakpoint. Carry the
+    // selected step and the open control into the real compact editor instead
+    // of stranding focus on BODY. Normal scrolling never opens another sheet.
+    const inspector=refPopoverAnchor?.closest?.(".pipe-inspector");
+    if(!inspector?.isConnected||inspector.getClientRects().length||typeof StudioLandscape==="undefined"||StudioLandscape.wide())return null;
+    const focus=refPopoverEl?.contains(document.activeElement)?document.activeElement:null;
+    openMobileStepSheet("edit",true);
+    if(!mobileSheet?.isConnected)return null;
+    globalThis.StudioGlass?.settleEntry?.(mobileSheet);
+    anchor=visibleRefAnchor(id);
+    if(anchor&&focus?.isConnected)focus.focus({preventScroll:true});
+    return anchor;
+  }
+  function ownRefAnchor(anchor){
+    refPopoverAnchor=anchor;
+    for(const b of $$('[data-pipe="toggle-ref-menu"]')){
+      const on=b===anchor;
+      b.classList.toggle("open",on);b.setAttribute("aria-expanded",String(on));
+      if(on)b.setAttribute("aria-controls",refPopoverEl.id);else b.removeAttribute("aria-controls");
+    }
+  }
+  function closeRefPopover(repaintBtn=true,restoreFocus=false) {
+    const anchor=restoreFocus&&visibleRefAnchor(selectedId);
+    refMenuOpen=false;refPopoverAnchor=null;
+    if(popFrame){cancelAnimationFrame(popFrame);popFrame=0;}
+    descopePopover?.();descopePopover=null;
+    if(refPopoverEl){refPopoverEl.remove();refPopoverEl=null;}
+    if(repaintBtn)for(const b of $$('[data-pipe="toggle-ref-menu"]')){
+      b.classList.remove("open");b.setAttribute("aria-expanded","false");b.removeAttribute("aria-controls");
+    }
+    if(anchor)anchor.focus({preventScroll:true});
+  }
+  function positionRefPopover(pop,anchor) {
+    if(!pop||!anchor?.isConnected)return;
+    const ar=anchor.getBoundingClientRect(),vis=window.visualViewport;
+    const x=vis?.offsetLeft||0,y=vis?.offsetTop||0,vw=vis?.width||window.innerWidth,vh=vis?.height||window.innerHeight;
+    const pad=12,w=Math.min(312,Math.max(1,vw-2*pad));
+    pop.style.width=w+"px";
+    // Dynamic viewports shrink with a virtual keyboard or pinch zoom, even
+    // on older engines without dvh. Keep the close control reachable.
+    const available=Math.max(1,Math.floor(vh-2*pad));pop.style.maxHeight=Math.min(300,available)+"px";
+    pop.style.overflowY=available<172?"auto":"";
+    const h=pop.offsetHeight||220;
+    const left=clamp(ar.left,x+pad,Math.max(x+pad,x+vw-pad-w));
+    const below=ar.bottom+8,above=ar.top-8-h;
+    const top=below+h<=y+vh-pad?below:above>=y+pad?above:clamp(below,y+pad,Math.max(y+pad,y+vh-pad-h));
+    pop.style.left=Math.round(left)+"px";pop.style.top=Math.round(top)+"px";
+  }
+  function watchRefPopover(pop){
+    const update=event=>{
+      if(popFrame||!refMenuOpen||event?.target?.nodeType&&pop.contains(event.target))return;
+      popFrame=requestAnimationFrame(()=>{
+        popFrame=0;const anchor=activeRefAnchor(selectedId);
+        if(anchor){if(refPopoverAnchor!==anchor)ownRefAnchor(anchor);positionRefPopover(pop,anchor);}else closeRefPopover();
       });
-    }
+    };
+    const key=e=>{
+      if(e.isComposing||e.defaultPrevented)return;
+      if(e.key==="Escape"){e.preventDefault();e.stopPropagation();closeRefPopover(true,true);return;}
+      if(e.key!=="Tab"||e.ctrlKey||e.altKey||e.metaKey)return;
+      const items=[...pop.querySelectorAll('button:not([disabled])')],i=items.indexOf(document.activeElement);
+      if(items.length&&((e.shiftKey&&i<=0)||(!e.shiftKey&&i===items.length-1))){
+        e.preventDefault();(e.shiftKey?items.at(-1):items[0]).focus({preventScroll:true});
+      }
+    };
+    pop.addEventListener('keydown',key);document.addEventListener('scroll',update,true);
+    const visual=window.visualViewport;visual?.addEventListener?.('resize',update);visual?.addEventListener?.('scroll',update);
+    descopePopover=()=>{pop.removeEventListener('keydown',key);document.removeEventListener('scroll',update,true);
+      visual?.removeEventListener?.('resize',update);visual?.removeEventListener?.('scroll',update);};
   }
-
-  function positionRefPopover(pop, anchor) {
-    if (!pop || !anchor || !anchor.isConnected) return;
-    const ar = anchor.getBoundingClientRect();
-    const vw = window.innerWidth || 390;
-    const vh = window.innerHeight || 800;
-    const pad = 12;
-    const w = Math.min(312, Math.max(236, vw - pad * 2));
-    pop.style.width = w + "px";
-    const ph = Math.min(280, pop.offsetHeight || 220);
-    let left = ar.left;
-    if (left + w > vw - pad) left = vw - pad - w;
-    if (left < pad) left = pad;
-    let top = ar.bottom + 8;
-    if (top + ph > vh - pad && ar.top - ph - 8 >= pad) {
-      top = ar.top - ph - 8;
-    } else if (top + ph > vh - pad) {
-      top = Math.max(pad, vh - pad - ph);
-    }
-    pop.style.left = Math.round(left) + "px";
-    pop.style.top = Math.round(top) + "px";
-  }
-
   function syncRefPopover() {
     if (!refMenuOpen) {
-      if (refPopoverEl) { refPopoverEl.remove(); refPopoverEl = null; }
+      if(refPopoverEl)closeRefPopover(false);
       return;
     }
     const p = current();
@@ -402,31 +450,35 @@ const StudioPipeline = (() => {
         const isDesc = blocked.has(c.id);
         const l = laneOf.get(c.id) ?? 0;
         const csp = core.activeSpecOf(c);
-        return `<button type="button" class="pipe-sub-row${on ? " on" : ""}" data-pipe="toggle-dep" data-id="${esc(s.id)}" data-dep="${esc(c.id)}" ${isDesc ? "disabled" : ""}>
+        return `<button type="button" class="pipe-sub-row${on ? " on" : ""}" data-pipe="toggle-dep" data-id="${esc(s.id)}" data-dep="${esc(c.id)}" aria-pressed="${on}" ${isDesc ? 'disabled title="此步骤依赖当前步骤，不能选为前置"' : ""}>
           <span class="pipe-sub-id" data-lane="${l % 4}">${laneIcon(l, 9)}${esc(c.id)}</span>
           <span class="sub-txt">${esc(snippet(csp.prompt, 16))}</span>
-          <span class="sub-tag">${isDesc ? "防环" : verHTML(c.active_spec, c.active_art || 0)}</span>
+          <span class="sub-tag">${isDesc ? "后续步骤" : verHTML(c.active_spec, c.active_art || 0)}</span>
           ${on ? icon("check", 13) : ""}
         </button>`;
       }).join("") : '<span class="pipe-sub-empty">暂无其他前置步骤</span>'}</div>
       <button type="button" class="pipe-sub-static" data-pipe="pick-static" data-id="${esc(s.id)}">${icon("imgplus", 14)}从资产 / 参考图库选择或上传</button>`;
 
-    if (!refPopoverEl || !refPopoverEl.isConnected) {
-      refPopoverEl = document.createElement("div");
-      refPopoverEl.className = "pipe-ref-submenu pipe-ref-popover";
-      refPopoverEl.id = "pipe-ref-submenu";
-      refPopoverEl.setAttribute("role", "dialog");
-      refPopoverEl.setAttribute("aria-label", "添加参考图或前置步骤");
-      app.append(refPopoverEl);
+    const fresh=!refPopoverEl||!refPopoverEl.isConnected;
+    if(fresh){
+      refPopoverEl=document.createElement("div");
+      refPopoverEl.className="pipe-ref-submenu pipe-ref-popover";refPopoverEl.id="pipe-ref-submenu";
+      refPopoverEl.setAttribute("role","dialog");refPopoverEl.setAttribute("aria-label","添加参考图或前置步骤");
+      app.append(refPopoverEl);watchRefPopover(refPopoverEl);
     }
-    refPopoverEl.innerHTML = inner;
-    hydrateIcons(refPopoverEl);
-    const anchor = refPopoverAnchor?.isConnected
-      ? refPopoverAnchor
-      : $(`[data-pipe="toggle-ref-menu"][data-id="${s.id}"]`);
-    if (anchor) {
-      refPopoverAnchor = anchor;
-      positionRefPopover(refPopoverEl, anchor);
+    const oldFocus=refPopoverEl.contains(document.activeElement)?document.activeElement:null;
+    if(refPopoverEl.studioHTML!==inner){
+      refPopoverEl.innerHTML=inner;refPopoverEl.studioHTML=inner;hydrateIcons(refPopoverEl);
+    }
+    const anchor=activeRefAnchor(s.id);
+    if(!anchor){closeRefPopover();return;}
+    ownRefAnchor(anchor);
+    positionRefPopover(refPopoverEl,anchor);
+    if(fresh){
+      refPopoverEl.querySelector('[data-pipe="close-ref-menu"]')?.focus({preventScroll:true});
+    }else if(oldFocus&&!oldFocus.isConnected){
+      const same=[...refPopoverEl.querySelectorAll('button:not([disabled])')].find(el=>el.dataset.pipe===oldFocus.dataset.pipe&&el.dataset.dep===oldFocus.dataset.dep);
+      (same||refPopoverEl.querySelector('button'))?.focus({preventScroll:true});
     }
   }
 
@@ -685,6 +737,36 @@ const StudioPipeline = (() => {
     return `${selBtn}${batchBtn}${deriveBtn}`;
   }
 
+  // A server event can repopulate an inspector while its user is navigating it.
+  // Cache generated content outside the DOM and retain the same business action,
+  // not the same stale button object. Never chase focus into a different panel.
+  const renderedPanels=new WeakMap();
+  const actionSelector="[data-pipe],[data-pipe-ref],[data-pipe-preview]";
+  const focusKey=["pipe","id","v","dep","asset","pipeRef","pipePreview","stepId","assetId"];
+  function paintPanel(host,markup){
+    if(!host||renderedPanels.get(host)===markup)return false;
+    const active=document.activeElement;
+    const mark=host.contains(active)&&active.matches?.(actionSelector)?active:null;
+    const removing=mark?.matches('[data-pipe="rm-dep"],[data-pipe="rm-static"]')?mark.closest(".pipe-ref-item"):null;
+    const place=removing?[...removing.parentElement.querySelectorAll(".pipe-ref-item")].indexOf(removing):-1;
+    host.innerHTML=markup;renderedPanels.set(host,markup);
+    if(mark&&!mark.isConnected&&document.activeElement===document.body){
+      const same=[...host.querySelectorAll(actionSelector)].find(el=>el.tagName===mark.tagName&&
+        !el.disabled&&!el.closest("[hidden],[inert],[aria-hidden=true]")&&
+        focusKey.every(key=>el.dataset[key]===mark.dataset[key]));
+      // If the focused control vanished with its reference, go to the next
+      // preview, not the next Remove button. Rapid Enter cannot delete twice.
+      let target=same;
+      if(!target&&place>=0){
+        const items=[...host.querySelectorAll(".pipe-ref-item")].filter(el=>el.dataset.stepId===mark.dataset.id);
+        const next=items[Math.min(place,items.length-1)];
+        target=next?.querySelector("[data-pipe-preview]")||next||[...host.querySelectorAll('[data-pipe="toggle-ref-menu"]')].find(el=>el.dataset.id===mark.dataset.id);
+      }
+      target?.focus({preventScroll:true});
+    }
+    return true;
+  }
+
   function paint() {
     if (S.tab !== "pipeline") return;
     const p = current();
@@ -737,7 +819,7 @@ const StudioPipeline = (() => {
       const inspBody = $("#pipe-insp-body");
       if (inspBody && (!inspBody.contains(document.activeElement) || !document.activeElement.classList?.contains("pipe-ta"))) {
         const bodyHTML = inspectorBodyHTML(p, curStep, laneOf);
-        if (inspBody.dataset.h !== bodyHTML) { inspBody.innerHTML = bodyHTML; inspBody.dataset.h = bodyHTML; }
+        paintPanel(inspBody,bodyHTML);
       }
       hydrateStepEditors(inspBody, p, curStep);
 
@@ -748,7 +830,7 @@ const StudioPipeline = (() => {
         $$('[data-pipe="insp-tab"]', mobileSheet).forEach(b => b.classList.toggle("on", b.dataset.v === inspTab));
         if (mBody && (!mBody.contains(document.activeElement) || !document.activeElement.classList?.contains("pipe-ta"))) {
           const bHtml = inspectorBodyHTML(p, curStep, laneOf);
-          if (mBody.dataset.h !== bHtml) { mBody.innerHTML = bHtml; mBody.dataset.h = bHtml; }
+          paintPanel(mBody,bHtml);
         }
         hydrateStepEditors(mBody, p, curStep);
       }
@@ -757,7 +839,7 @@ const StudioPipeline = (() => {
         const fStrip = $("[data-focus-pipe-refs]", focusEditor);
         if (fStrip && !refDrag) {
           const sHtml = refStripInnerHTML(p, curStep, laneOf);
-          if (fStrip.dataset.h !== sHtml) { fStrip.innerHTML = sHtml; fStrip.dataset.h = sHtml; hydrateIcons(fStrip); }
+          if(paintPanel(fStrip,sHtml))hydrateIcons(fStrip);
         }
       }
     }
@@ -775,15 +857,16 @@ const StudioPipeline = (() => {
     if (typeof updateChrome === "function") updateChrome();
   }
 
-  function openMobileStepSheet(tab = "edit") {
+  function openMobileStepSheet(tab = "edit",carryRef=false) {
     const p = current();
     if (!p) return;
     const s = p.steps.find(x => x.id === selectedId) || p.steps[0];
     if (!s) return;
     inspTab = tab;
-    closeRefPopover(false);
+    if(!carryRef)closeRefPopover(false);
     const { laneOf } = C().assignLanes(p.steps);
     const l = laneOf.get(s.id) ?? 0;
+    const bodyHTML=inspectorBodyHTML(p,s,laneOf);
     const html = `<div class="pipe-sheet-subhead">
         <span class="pipe-step-id" data-lane="${l % 4}" data-tone="sage">${laneIcon(l, 9.5)}${esc(s.id)}</span>
         <div class="pipe-insp-subtabs">
@@ -791,8 +874,10 @@ const StudioPipeline = (() => {
           <button type="button" class="pipe-sheet-ver-tab${inspTab === "versions" ? " on" : ""}" data-pipe="insp-tab" data-v="versions">版本 ${verHTML(s.active_spec, s.active_art || 0)}</button>
         </div>
       </div>
-      <div class="pipe-mobile-sheet-body">${inspectorBodyHTML(p, s, laneOf)}</div>`;
+      <div class="pipe-mobile-sheet-body">${bodyHTML}</div>`;
     mobileSheet = openSheet({ title: `步骤 ${s.id}`, cls: "pipe-step-sheet", html });
+    const body=$(".pipe-mobile-sheet-body",mobileSheet);
+    if(body)renderedPanels.set(body,bodyHTML);
     hydrateStepEditors(mobileSheet, p, s);
     mobileSheet.cleanup = () => { mobileSheet = null; closeRefPopover(false); };
   }
@@ -981,7 +1066,7 @@ const StudioPipeline = (() => {
         selectedId = nid;
       }
       inspTab = "edit";
-      await scheduleSave(true);
+      if(!await scheduleSave(true))return;
       await go("pipeline");
       toast(`已发送到「${p.name}」· 步骤 ${selectedId}`);
     };
@@ -1120,17 +1205,12 @@ const StudioPipeline = (() => {
           if (id) selectedId = id;
           refMenuOpen = true;
           refPopoverAnchor = el;
-          $$('[data-pipe="toggle-ref-menu"]').forEach(b => {
-            const on = b === el;
-            b.classList.toggle("open", on);
-            b.setAttribute("aria-expanded", String(on));
-          });
           syncRefPopover();
         }
         break;
       }
       case "close-ref-menu":
-        closeRefPopover();
+        closeRefPopover(true,true);
         break;
       case "toggle-dep": {
         if (!p) return;
@@ -1173,14 +1253,29 @@ const StudioPipeline = (() => {
         if (!p) return;
         const s = p.steps.find(x => x.id === id);
         if (!s) return;
+        const origin=refPopoverAnchor?.closest(".sheet-layer,.prompt-focus-card,#pipe-insp-body");
         closeRefPopover();
-        const sp = core.activeSpecOf(s);
+        const sp = core.activeSpecOf(s),prior=new Set(sp.static_refs||[]);
+        let returned=null;
         pickerSheet({
-          refs: [...(sp.static_refs || [])],
+          refs: [...prior],
           title: `步骤 ${s.id} · 选择静态参考图`,
+          returnFocus:()=>{
+            const hosts=[origin,focusEditor,mobileSheet,app].filter(el=>el?.isConnected&&!el.closest("[hidden],[inert]"));
+            for(const host of hosts){
+              const anchor=[...host.querySelectorAll('[data-pipe="toggle-ref-menu"]')].find(el=>el.dataset.id===id&&!el.closest("[hidden],[inert]")&&el.getBoundingClientRect().width>0);
+              if(!anchor)continue;
+              const strip=anchor.closest(".pipe-ref-strip");
+              const target=returned&&[...(strip?.querySelectorAll("[data-pipe-preview]")||[])].find(el=>el.dataset.pipePreview==="static:"+returned)||anchor;
+              target.scrollIntoView({block:"nearest",inline:"nearest",behavior:"instant"});
+              return target;
+            }
+            return null;
+          },
           onCommit: (refs) => {
             const curP = current();
             if (!curP) return;
+            returned=refs.find(asset=>!prior.has(asset))||null;
             const res = core.applyStepEdit(curP, id, { static_refs: refs });
             if (res.reusedSpec) toast(`配方哈希匹配，已复用 v${res.v}`);
             paint();
@@ -1310,7 +1405,7 @@ const StudioPipeline = (() => {
         await runLocked(`pipe:run-step:${id}`, el, async () => {
           const curP = current();
           if (!curP) return false;
-          await scheduleSave(true);
+          if(!await scheduleSave(true))return;
           const res = await StudioService.api(`/api/pipelines/${encodeURIComponent(curP.id)}/steps/${encodeURIComponent(id)}/run`, { method: "POST", body: {} });
           upsertInList(res.pipeline);
           paint();
@@ -1325,7 +1420,7 @@ const StudioPipeline = (() => {
         await runLocked("pipe:run-stale", el, async () => {
           const curP = current();
           if (!curP) return false;
-          await scheduleSave(true);
+          if(!await scheduleSave(true))return;
           const res = await StudioService.api(`/api/pipelines/${encodeURIComponent(curP.id)}/run-stale`, { method: "POST", body: {} });
           upsertInList(res.pipeline);
           paint();
@@ -1377,7 +1472,9 @@ const StudioPipeline = (() => {
           const name = new FormData(form).get("name").toString().trim();
           if (!name) return;
           runLocked(`pipe:rename-proj:${id}`, $('button[type="submit"]', form), async () => {
+            if(!await editQueue().settle(id))return;
             const saved = await StudioService.api(`/api/pipelines/${encodeURIComponent(id)}`, { method: "PUT", body: { name } });
+            editQueue().confirm(id);
             upsertInList(saved);
             await back();
             if (topSheet()) await back();
@@ -1390,7 +1487,7 @@ const StudioPipeline = (() => {
       case "del-proj": {
         await runLocked(`pipe:del-proj:${id}`, el, async () => {
           await StudioService.api(`/api/pipelines/${encodeURIComponent(id)}`, { method: "DELETE" });
-          list = list.filter(x => x.id !== id);
+          editQueue().retire(id);list = list.filter(x => x.id !== id);
           if (!list.length) await load(true);
           else if (activeId === id) activeId = list[0].id;
           selectedId = current()?.steps?.[0]?.id || null;
@@ -1408,7 +1505,7 @@ const StudioPipeline = (() => {
         await runLocked("pipe:snap-add", el, async () => {
           const curP = current();
           if (!curP) return;
-          await scheduleSave(true);
+          if(!await scheduleSave(true))return;
           const res = await StudioService.api(`/api/pipelines/${encodeURIComponent(curP.id)}/snapshots`, { method: "POST", body: {} });
           upsertInList(res.pipeline);
           if (topSheet()) await back();
@@ -1422,7 +1519,9 @@ const StudioPipeline = (() => {
         await runLocked(`pipe:restore-snap:${id}`, el, async () => {
           const curP = current();
           if (!curP) return;
+          if(!await editQueue().settle(curP.id))return;
           const res = await StudioService.api(`/api/pipelines/${encodeURIComponent(curP.id)}/snapshots/${encodeURIComponent(id)}/restore`, { method: "POST", body: {} });
+          editQueue().confirm(curP.id);
           upsertInList(res);
           if (topSheet()) await back();
           paint();
@@ -1435,7 +1534,7 @@ const StudioPipeline = (() => {
         await runLocked("pipe:fork", el, async () => {
           const curP = current();
           if (!curP) return;
-          await scheduleSave(true);
+          if(!await scheduleSave(true))return;
           const forked = await StudioService.api(`/api/pipelines/${encodeURIComponent(curP.id)}/fork`, { method: "POST", body: {} });
           upsertInList(forked);
           activeId = forked.id;
@@ -1501,7 +1600,7 @@ const StudioPipeline = (() => {
       d.box.classList.remove("reference-ordering");
       if (d.active) {
         suppressRefClickUntil = performance.now() + 550;
-        if (d.box.hasPointerCapture?.(d.pointer)) d.box.releasePointerCapture(d.pointer);
+        StudioLayout.releasePointer(d.box,d.pointer);
         const target = d.el.getBoundingClientRect();
         const ghost = d.ghost;
         if (!discard && ghost?.isConnected && !RM) {
@@ -1586,8 +1685,9 @@ const StudioPipeline = (() => {
           d.timer = setTimeout(() => {
             if (refDrag !== d || !d.box.isConnected || !d.el.isConnected) return finishRefDrag(true);
             const rect = d.el.getBoundingClientRect();
+            if(!StudioLayout.claimPointer(d.box,d.pointer))return finishRefDrag(true);
             Object.assign(d, { left: rect.left, top: rect.top, width: rect.width, dx: 0, active: true });
-            const ghost = d.el.cloneNode(true);
+            const ghost = StudioLayout.dragPreview(d.el);
             ghost.classList.add("reference-drag-ghost", "pipe-ref-ghost");
             ghost.classList.remove("reference-pressing");
             ghost.setAttribute("aria-hidden", "true");
@@ -1597,7 +1697,6 @@ const StudioPipeline = (() => {
             d.el.classList.remove("reference-pressing");
             d.el.classList.add("reference-dragging");
             d.box.classList.add("reference-ordering");
-            d.box.setPointerCapture?.(d.pointer);
             navigator.vibrate?.(8);
             paintRefDrag();
           }, holdMs);
@@ -1721,7 +1820,7 @@ const StudioPipeline = (() => {
     document.addEventListener("keydown", (e) => {
       if (e.key === "Escape") {
         if (refDrag) { e.preventDefault(); finishRefDrag(true); return; }
-        if (refMenuOpen) { e.preventDefault(); closeRefPopover(); return; }
+        if (refMenuOpen) { e.preventDefault(); closeRefPopover(true,true); return; }
       }
       const refItem = e.target.closest?.(".pipe-ref-item[data-pipe-ref]");
       if (refItem && e.altKey && ["ArrowLeft", "ArrowRight"].includes(e.key)) {
@@ -1749,7 +1848,12 @@ const StudioPipeline = (() => {
         const aid = refItem.dataset.assetId;
         if (aid && typeof openViewer === "function") {
           e.stopPropagation();
-          openViewer(aid, "single", { trigger: refItem });
+          const {pipeRef,stepId}=refItem.dataset;
+          const trigger=refItem.querySelector("[data-pipe-preview]")||refItem;
+          const scope=refItem.closest(".sheet-layer,.prompt-focus-card,#pipe-insp-body");
+          openViewer(aid,"single",{trigger,sourceImage:refItem.querySelector("img"),
+            resolveTrigger:()=>[...(scope?.querySelectorAll("[data-pipe-preview]")||[])].find(el=>
+              el.dataset.pipePreview===pipeRef&&el.closest("[data-step-id]")?.dataset.stepId===stepId)});
         }
         return;
       }

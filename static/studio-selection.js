@@ -20,7 +20,7 @@ const StudioSelection=(()=>{
     for(const tile of $$('#page .tile')){const selected=selecting&&ids.has(tile.dataset.id);tile.classList.toggle('batch-selected',selected);if(selecting)tile.setAttribute('aria-pressed',String(selected));else tile.removeAttribute('aria-pressed');}
     if(!selecting||S.tab!=='works'){$('#selection-toolbar')?.remove();return;}
     let bar=$('#selection-toolbar');
-    if(!bar){bar=document.createElement('footer');bar.id='selection-toolbar';bar.className='selection-toolbar';bar.innerHTML=globalThis.StudioFolders?`<button class="icon-btn dir-icon" data-selection="exit" aria-label="退出多选" title="退出多选">${icon('x')}</button><span class="selection-count" role="status" aria-live="polite"></span>${StudioFolders.button('move','移动所选作品','folder')}${StudioFolders.button('create','用所选作品新建分组','folderplus')}<button class="icon-btn dir-icon" title="选已加载" aria-label="选已加载" data-selection="all">${icon('select')}</button><button class="icon-btn dir-icon" aria-label="更多操作" title="更多操作" data-selection="menu">${icon('more')}</button>`:`<button class="ghost-btn" data-selection="exit">取消</button><span class="selection-count" role="status" aria-live="polite"></span><button class="ghost-btn" data-selection="all">选已加载</button><button class="pill-btn strong" data-selection="menu">操作${icon('chevd',14)}</button>`;page.append(bar);}
+    if(!bar){bar=document.createElement('footer');bar.id='selection-toolbar';bar.className='selection-toolbar';bar.innerHTML=globalThis.StudioFolders?`<button class="icon-btn dir-icon" data-selection="exit" aria-label="退出多选" title="退出多选">${icon('x')}</button><span class="selection-count" role="status" aria-live="polite"></span>${StudioFolders.button('move','移动所选作品','folder')}${StudioFolders.button('create','用所选作品新建分组','folderplus')}<button class="icon-btn dir-icon" title="选已加载" aria-label="选已加载" data-selection="all">${icon('select')}</button><button class="icon-btn dir-icon" aria-label="更多操作" title="更多操作" data-selection="menu">${icon('more')}</button>`:`<button class="ghost-btn" data-selection="exit">取消</button><span class="selection-count" role="status" aria-live="polite"></span><button class="ghost-btn" data-selection="all">选已加载</button><button class="pill-btn strong" data-selection="menu">操作${icon('chevd',14)}</button>`;page.append(bar);globalThis.StudioGlass?.selection(bar);}
     updateCount();
   }
   async function execute(op,button){
@@ -43,6 +43,17 @@ const StudioSelection=(()=>{
     const remove=starred?favorite('unfavorite','取消收藏',plain?`${starred} 张已收藏`:''):'';
     openSheet({title:`已选 ${ids.size} 张`,html:`${add}${remove}<button class="menu-row" data-selection="reference">${icon('imgplus',20)}<span>加入创作参考图</span><span class="rt">最多 8 张</span></button><div class="menu-sep"></div><button class="menu-row danger" data-selection="delete-confirm">${icon('trash',20)}<span>移到最近删除</span></button>`});
   }
+  // Desktop browsers do not consistently dispatch a contextmenu event for a
+  // focused HTML button. Keep the native menu key useful even in a long grid:
+  // choose the focused photo and open its real actions without traversing 240 peers.
+  app.addEventListener('keydown',event=>{
+    if(S.tab!=='works'||event.defaultPrevented||event.repeat||event.isComposing||event.ctrlKey||event.altKey||event.metaKey)return;
+    if(!(event.key==='ContextMenu'||(event.shiftKey&&event.key==='F10')))return;
+    const tile=event.target.closest?.('#page button.tile[data-id]');
+    if(!tile||tile!==document.activeElement)return;
+    event.preventDefault();event.stopPropagation();
+    begin(tile.dataset.id);menu();
+  });
   async function leave(){if(selecting)await back();}
   app.addEventListener('click',e=>{const button=e.target.closest('[data-selection]');if(!button)return;e.preventDefault();e.stopPropagation();const action=button.dataset.selection;
     Promise.resolve().then(async()=>{

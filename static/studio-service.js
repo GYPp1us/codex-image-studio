@@ -51,7 +51,7 @@ const StudioService=(()=>{
   }
   const trashRefresh=new WeakMap();
   const fieldWrites=new Map(),fieldStatus=new WeakMap();
-  const workState=tab=>{if(!workPages.has(tab))workPages.set(tab,{ids:[],offset:0,total:0,ready:false,loading:false,error:false});return workPages.get(tab);};
+  const workState=tab=>{if(!workPages.has(tab))workPages.set(tab,{ids:[],offset:0,total:0,ready:false,loading:false,error:false,retryOffset:null});return workPages.get(tab);};
   const workItems=tab=>workState(tab).ids.map(id=>assets.get(id)).filter(a=>a&&!a.deleted&&(tab==='favorites'?a.fav:a.kind==='reference'));
   async function loadWorks(tab,more=false){
     if(!['references','favorites'].includes(tab))return;const page=workState(tab);if(page.loading)return;const epoch=sessionEpoch,offset=more?page.offset:0;page.loading=true;page.error=false;
@@ -63,9 +63,44 @@ const StudioService=(()=>{
       const ids=d.items.map(a=>a.id);
       const keepLoaded=!more&&page.total===d.total&&page.offset>ids.length&&ids.every((id,i)=>page.ids[i]===id);
       if(!keepLoaded){page.ids=[...new Set(more?[...page.ids,...ids]:ids)];page.offset=offset+ids.length;}
-      page.total=d.total;page.ready=true;projectImages();
+      page.total=d.total;page.ready=true;page.retryOffset=null;projectImages();
     }
-    catch(error){page.error=true;throw error;}finally{page.loading=false;if(epoch===sessionEpoch&&S.tab==='works'&&!S.coll&&S.worksTab===tab&&!V.open)refresh();}
+    catch(error){if(epoch===sessionEpoch){page.error=true;page.retryOffset=offset;}throw error;}finally{page.loading=false;if(epoch===sessionEpoch&&S.tab==='works'&&!S.coll&&S.worksTab===tab&&!V.open)refresh();}
+  }
+  async function loadMoreWorks(trigger,event){
+    const tab=S.worksTab,page=workState(tab),append=page.error?page.retryOffset>0:page.ready;
+    if(!append||page.loading||event?.detail!==0||document.activeElement!==trigger){
+      return loadWorks(tab,append);
+    }
+    const prior=new Set(page.ids);
+    let movedOn=false;
+    const clearIntent=()=>{movedOn=true};
+    // A pending response must not steal a newer pointer or keyboard decision.
+    document.addEventListener('pointerdown',clearIntent,true);
+    document.addEventListener('keydown',clearIntent,true);
+    try{return await loadWorks(tab,true)}
+    finally{
+      document.removeEventListener('pointerdown',clearIntent,true);
+      document.removeEventListener('keydown',clearIntent,true);
+      const focused=document.activeElement;
+      if(!movedOn&&S.tab==='works'&&S.worksTab===tab&&!S.coll&&!V.open&&
+         (focused===document.body||focused===trigger||focused?.dataset.act==='works-more')){
+        const next=[...document.querySelectorAll('#works-grid .tile')].find(el=>!prior.has(el.dataset.id));
+        const retry=document.querySelector('[data-act="works-more"]:not([hidden]):not(:disabled)');
+        const target=next||retry;
+        if(target){
+          // Rebuilding the grid temporarily focuses body. Gecko can then forget
+          // the keyboard modality even though Enter initiated this entire read.
+          if(!target.hasAttribute('data-read-focus')){
+            target.setAttribute('data-read-focus','');
+            const clear=()=>{target.removeAttribute('data-read-focus');target.removeEventListener('blur',clear);target.removeEventListener('pointerdown',clear);};
+            target.addEventListener('blur',clear);target.addEventListener('pointerdown',clear);
+          }
+          target.focus({preventScroll:true,focusVisible:true});
+          target.scrollIntoView({block:'nearest',inline:'nearest',behavior:'instant'});
+        }
+      }
+    }
   }
   let batchOffset=0,batchTotal=0,historyRevision=null,stopped=false,firstSync=true,lastActive=new Set();
   const factor=v=>Number(String(v).replace('×',''))||0,ratio=v=>v==='自动'?'auto':v,size=v=>({'自动':'auto','1K':'1024','2K':'2048','4K':'4096'}[v]||v);
@@ -820,9 +855,21 @@ ${group("set-more","其他",sLink("最近删除","","trash")+sLink("安装应用
     }catch(error){if(valid())swapSheet(wait,'失败处理',`<p class="form-err">${esc(error.message)}</p><button class="secondary" data-act="task-info" data-id="${jid}">返回任务详情</button>`);else report(error);}
   }
   function fxView(t){const lv=t.up.levels[t.up.cur],d=FX.diag,[w,h]=d.input_size;
-    if(FX.cmp!==null){const x=lv.tiles.find(x=>x.i===FX.cmp),c=FX.comparison;return `<div class="cmp-bar"><button class="ghost-btn" data-act="fx-cmp-close">${icon('back',14)}全图</button><span>第 ${x.i+1} 块 · <b class="st-${x.state}">${TSTATE[x.state]}</b></span><span class="grow"></span><div class="mini-seg" data-layout="flex-wrap:nowrap"><button data-act="fx-side" data-v="input" class="${FX.side==='input'?'on':''}">输入</button><button data-act="fx-side" data-v="output" class="${FX.side==='output'?'on':''}">输出</button></div></div><div class="cmp side-${FX.side}" data-layout="aspect-ratio:${c?.input_size?.join('/')||'4/3'}"><div class="cmp-l in">${c?`<img src="${esc(c.images.input)}" alt="超分输入（含重叠）">`:'<span>正在读取对比…</span>'}</div><div class="cmp-l out">${c?.images.output?`<img src="${esc(c.images.output)}" alt="模型原始返回">`:`<span>${c?'此块尚未返回':'正在读取对比…'}</span>`}</div><span class="cmp-tag" id="cmp-tag">${FX.side==='input'?'输入（含重叠）':'模型原始返回'}</span></div><p class="fx-cap">${c?`输入 ${c.input_size.join('×')} · 输出 ${c.output_size?.join('×')||'未返回'} · `:''}${esc(x.reason)}</p>`;}
+    if(FX.cmp!==null){const x=lv.tiles.find(x=>x.i===FX.cmp),c=FX.comparison;return `<div class="cmp-bar"><button class="ghost-btn" data-act="fx-cmp-close">${icon('back',14)}全图</button><span>第 ${x.i+1} 块 · <b class="st-${x.state}">${TSTATE[x.state]}</b></span><span class="grow"></span><div class="mini-seg" role="group" aria-label="图块对比视图" data-layout="flex-wrap:nowrap"><button data-act="fx-side" data-v="input" aria-pressed="${FX.side==='input'}" class="${FX.side==='input'?'on':''}">输入</button><button data-act="fx-side" data-v="output" aria-pressed="${FX.side==='output'}" class="${FX.side==='output'?'on':''}">输出</button></div></div><div class="cmp side-${FX.side}" data-layout="aspect-ratio:${c?.input_size?.join('/')||'4/3'}"><div class="cmp-l in">${c?`<img src="${esc(c.images.input)}" alt="超分输入（含重叠）">`:'<span>正在读取对比…</span>'}</div><div class="cmp-l out">${c?.images.output?`<img src="${esc(c.images.output)}" alt="模型原始返回">`:`<span>${c?'此块尚未返回':'正在读取对比…'}</span>`}</div><span class="cmp-tag" id="cmp-tag">${FX.side==='input'?'输入（含重叠）':'模型原始返回'}</span></div><p class="fx-cap">${c?`输入 ${c.input_size.join('×')} · 输出 ${c.output_size?.join('×')||'未返回'} · `:''}${esc(x.reason)}</p>`;}
     return `<div class="fx-stage bounded-map pane-${FX.pane}" data-layout="aspect-ratio:${w}/${h}"><img src="${esc(d.images[FX.pane])}" alt="${PANE_CAP[FX.pane]}"><canvas data-failure-map tabindex="0" role="img" aria-label="诊断切图，点击图块选择"></canvas></div><p class="fx-cap">${PANE_CAP[FX.pane]} · 点击切图选择，或在下方按编号选择</p>`;}
-  async function compareTile(i){const id=FX.jid,version=failureVersion;FX.cmp=i;FX.side='output';FX.comparison=null;fxRender();const d=await api(`/api/upscale/jobs/${id}/comparison?level=${FX.level}&tile=${i}`);if(FX.jid!==id||FX.cmp!==i||failureVersion!==version||!FX.screen?.isConnected||FX.screen.style.pointerEvents==='none')return;FX.comparison=d;fxRender(FX.screen);$('#fx-view',FX.screen)?.scrollIntoView({block:'start',behavior:RM?'auto':'smooth'});}
+  async function compareTile(i){
+    const id=FX.jid,version=failureVersion,screen=FX.screen;
+    FX.cmp=i;FX.side='output';FX.comparison=null;fxRender(screen);
+    const view=$('#fx-view',screen);
+    view?.querySelector('[data-act="fx-side"][aria-pressed="true"]')?.focus({preventScroll:true});
+    revealFailureControl(view);
+    const d=await api(`/api/upscale/jobs/${id}/comparison?level=${FX.level}&tile=${i}`);
+    if(FX.jid!==id||FX.cmp!==i||failureVersion!==version||!screen?.isConnected||FX.screen!==screen||screen.style.pointerEvents==='none')return;
+    const active=view?.contains(document.activeElement)?document.activeElement:null;
+    const action=active?.dataset.act,side=active?.dataset.v;
+    FX.comparison=d;fxRender(screen);
+    if(action){const same=[...view.querySelectorAll('button')].find(n=>n.dataset.act===action&&n.dataset.v===side);same?.focus({preventScroll:true});}
+  }
   async function fxSubmit(){const el=topScreen(),btn=$('#fx-go',el);if(!FX.sel.size)return;btn.disabled=true;try{const selected=[...FX.sel].sort((a,b)=>a-b);await post(`/api/upscale/jobs/${FX.jid}/redraw`,{level:FX.level,tiles:selected,repair_request:$('#fx-inj',el).value.trim(),repair_template_source:FX.latest?'current':'task',append_system:FX.appendSystem});const bid=FX.bid;await back();await refreshData();S.expanded.add(bid);goBatch(bid);toast(`${selected.length} 块已加入重绘，其余图块保留`);}finally{btn.disabled=false;}}
   function download(id){const im=assets.get(id);if(!im)throw new Error('图片不存在');return StudioDownloads.open(im);}
   async function performAction(k,a,e){const id=a.dataset.id;
@@ -907,7 +954,7 @@ ${group("set-more","其他",sLink("最近删除","","trash")+sLink("安装应用
         if(tab!=='generated')await loadWorks(tab);
         break;
       }
-      case 'works-more':await loadWorks(S.worksTab,workState(S.worksTab).ready&&!workState(S.worksTab).error);break;
+      case 'works-more':await loadMoreWorks(a,e);break;
       case 'im-fav':{const layer=a.closest('.sheet-layer'),revision=layer?.dataset.revision;rememberAsset(await api('/api/assets/'+id,{method:'PATCH',body:{favorite:!assets.get(id).fav}}));projectImages();await closeOwnedSheet(layer,revision);if(S.worksTab==='favorites')await loadWorks('favorites');if(!V.open)refresh();toast(assets.get(id).fav?'已收藏':'已取消收藏');break;}
       case 'copy-prompt':await navigator.clipboard.writeText(assets.get(id)?.prompt||'');toast('提示词已复制');break;
       case 'copy-polished':{e?.preventDefault();e?.stopPropagation();const im=assets.get(id),j=im?.job_id?jobs.get(im.job_id):null;await navigator.clipboard.writeText(j?.polished_prompt||'');toast('润色后的提示词已复制');break;}

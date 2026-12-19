@@ -1,5 +1,6 @@
 "use strict";
-const CACHE='studio-offline-v1';
+// Update the fallback atomically when a checked-in offline asset changes.
+const CACHE='studio-offline-v2-9b42394307ec';
 const SHELL='studio-shell-v1';
 const SHELL_VERSION=/^[a-f0-9]{24}$/;
 const SHELL_ASSET=/^\/studio-shell\/([a-f0-9]{24})\.(css|js)$/;
@@ -166,7 +167,21 @@ function workspaceNavigation(event,url){
   event.waitUntil(response.then(page=>cacheShell(page.clone())).catch(()=>{}));
   return response;
 }
-self.addEventListener('install',event=>event.waitUntil(caches.open(CACHE).then(cache=>cache.addAll(OFFLINE)).then(()=>self.skipWaiting())));
+async function installOffline(){
+  const cache=await caches.open(CACHE);
+  try{
+    await cache.addAll(OFFLINE.map(path=>new Request(new URL(path,self.location.origin),{cache:'reload',credentials:'same-origin'})));
+  }catch(error){
+    // A failed first installation of this revision must leave the previous
+    // worker's coherent fallback intact. If another registration already owns
+    // a complete pack with this same content stamp, keep that pack.
+    const complete=(await Promise.all(OFFLINE.map(path=>cache.match(path)))).every(Boolean);
+    if(!complete)await caches.delete(CACHE);
+    throw error;
+  }
+  await self.skipWaiting();
+}
+self.addEventListener('install',event=>event.waitUntil(installOffline()));
 self.addEventListener('activate',event=>event.waitUntil((async()=>{
   await Promise.all((await caches.keys()).filter(k=>(k.startsWith('studio-offline-')&&k!==CACHE)||(k.startsWith('studio-images-')&&!k.startsWith(IMAGE_PREFIX))).map(k=>caches.delete(k)));
   await self.clients.claim();

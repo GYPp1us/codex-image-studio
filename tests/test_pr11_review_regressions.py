@@ -277,7 +277,11 @@ class ApiRegressions(unittest.TestCase):
                 response=self.helper.post('/api/jobs',payload)
             self.assertEqual(response.status_code,200,response.text)
             jid=response.json()['ids'][0];job=self.client.get('/api/jobs/'+jid).json()
-            self.assertEqual(job['options']['generation']['image_backend'],{'source':'subscription',**expected})
+            # The active subscription identity is resolved when a job is created
+            # (same contract as the core job snapshot test). Keep an exact dict comparison:
+            # neither a different identity nor any unexpected field is accepted.
+            self.assertEqual(job['options']['generation']['image_backend'],
+                             {'source':'subscription','subscription_id':'default',**expected})
             self.helper.post('/api/jobs/'+jid+'/cancel')
         self.assertEqual(self.studio.setting('image_backend',{}),baseline)
 

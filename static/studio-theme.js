@@ -16,7 +16,14 @@ const StudioTheme=(()=>{
     const luminance=c=>c.map(v=>{v/=255;return v<=.04045?v/12.92:((v+.055)/1.055)**2.4;}).reduce((sum,v,i)=>sum+v*[.2126,.7152,.0722][i],0);
     for(let i=0;i<15&&(dark?luminance(ink)<.55:luminance(ink)>.16);i++)ink=mix(ink,dark?[255,255,255]:[0,0,0],.12);
     const surface=mix(dark?[23,25,22]:[255,254,250],rgb,dark?.24:.14);
-    const strong=mix(dark?[23,25,22]:[255,254,250],rgb,dark?.42:.26);
+    let strong=mix(dark?[23,25,22]:[255,254,250],rgb,dark?.42:.26);
+    // Keep the chosen accent literal. Correct the derived ink/plate pair
+    // only when saturated or near-white themes leave too little contrast.
+    const contrast=()=>{const a=luminance(ink)+.05,b=luminance(strong)+.05;return Math.max(a,b)/Math.min(a,b);};
+    for(let i=0;i<12&&contrast()<4.85;i++){
+      if(dark)strong=mix(strong,[23,25,22],.065);
+      else ink=mix(ink,[0,0,0],.065);
+    }
     for(const [name,color] of Object.entries({'--sage':surface,'--sage-2':strong,'--sage-ink':ink,'--accent':rgb}))root.style.setProperty(name,hex(color));
     root.style.setProperty('--on-accent',dark?'#141612':'#fffefa');
     root.style.setProperty('--glass-tint',hex(mix(rgb,[0,0,0],.78))+'df');
